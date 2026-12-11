@@ -18,12 +18,18 @@ float specularAntiAliasing(float perceptualRoughness, vec3 n, float normalLength
     return sqrt(sqrt(clamp(r * r + kernelRoughness, 0.0, 1.0)));
 }
 
+vec3 safeNormalize(vec3 v, vec3 fallback) {
+    float len2 = dot(v, v);
+    return len2 > 1e-12 ? v * inversesqrt(len2) : fallback;
+}
+
 // GGX Normal Distribution Function
 float D_GGX(float dotNH, float roughness) {
-    float a = roughness * roughness;
+    float safeR = max(roughness, 0.045);
+    float a = safeR * safeR;
     float a2 = a * a;
-    float denom = (dotNH * dotNH * (a2 - 1.0) + 1.0);
-    return a2 / (3.14159265359 * denom * denom);
+    float d = (dotNH * a2 - dotNH) * dotNH + 1.0;
+    return a2 / max(3.14159265359 * d * d, 1e-7);
 }
 
 // Smith's Geometric Shadowing Function
@@ -176,7 +182,7 @@ vec3 anisotropyBentNormal(vec3 B, vec3 V, vec3 N, float strength, float roughnes
     vec3 bent = bentLen2 > 1e-12 ? bentRaw * inversesqrt(bentLen2) : N;
     float t = 1.0 - strength * (1.0 - roughness);
     float t2 = t * t;
-    return normalize(mix(bent, N, t2 * t2));
+    return safeNormalize(mix(bent, N, t2 * t2), N);
 }
 
 #endif

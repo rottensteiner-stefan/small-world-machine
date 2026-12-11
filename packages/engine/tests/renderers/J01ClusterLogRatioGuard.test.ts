@@ -14,17 +14,16 @@ const sites: Array<{ file: string; pattern: RegExp }> = [
   {
     // Shared I01 chunk consumed by lighting_pbr/lighting/glass_pbr_loops.
     file: join(CHUNKS, "web_gpu/chunks/cluster_index_lookup.wgsl"),
-    pattern:
-      /let clusterLogRatio = max\(log\(global\.cameraNearFar\.y \/ global\.cameraNearFar\.x\), 1e-6\);/,
+    pattern: /let clusterLogRatio = max\(log\(clusterSafeFar \/ clusterSafeNear\), 1e-6\);/,
   },
   {
     file: join(CHUNKS, "web_gpu/compute/cluster_cull.wgsl"),
-    pattern: /let logRatio = max\(log\(far \/ near\), 1e-6\);/,
+    pattern: /let logRatio = max\(log\(safeFar \/ safeNear\), 1e-6\);/,
   },
   {
     // WebGL2 twin of the cluster lookup (I01): the computeClusterCellIndex function.
     file: join(CHUNKS, "web_gl2/chunks/lights.frag.glsl"),
-    pattern: /float logRatio = max\(log\(cameraNearFar\.y \/ cameraNearFar\.x\), 1e-6\);/,
+    pattern: /float logRatio = max\(log\(safeFar \/ safeNear\), 1e-6\);/,
   },
 ];
 

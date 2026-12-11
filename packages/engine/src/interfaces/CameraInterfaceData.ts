@@ -55,6 +55,12 @@ export interface CameraInterfaceData {
   /** The combined view-projection matrix as a Matrix4 instance. */
   viewProjectionMatrix4: Matrix4;
 
+  /** The unjittered view-projection matrix as a Float32Array (before TAA sub-pixel jitter). */
+  readonly unjitteredViewProjectionMatrix: Float32Array;
+
+  /** The unjittered view-projection matrix as a Matrix4 instance (before TAA sub-pixel jitter). */
+  readonly unjitteredViewProjectionMatrix4: Matrix4;
+
   /** The view matrix as a Float32Array. */
   viewMatrix: Float32Array;
 

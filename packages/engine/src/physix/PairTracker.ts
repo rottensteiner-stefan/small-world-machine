@@ -34,6 +34,8 @@ export interface ContactPairState {
   normal: Vector3D;
   depth: number;
   impulse: number;
+  accNormalImpulse: number;
+  accFriction: Vector3D;
   /**
    * Set by {@link PairTracker.trackTrigger} / {@link PairTracker.trackCollision}: whether the pair
    * was already tracked last step (enter vs. stay). Lives on the pooled state so tracking a pair
@@ -191,6 +193,14 @@ export class PairTracker {
   }
 
   /**
+   * Retrieves the collision state tracked during the previous step for the given pair key, if any.
+   * Used by {@link ContactSolver} to warm-start accumulated PGS impulses on resting contacts.
+   */
+  public getPreviousCollisionState(key: number): ContactPairState | undefined {
+    return this._prevCollisionPairs.get(key);
+  }
+
+  /**
    * Ends the step's lifecycle bookkeeping: dispatches `exit` events for every previously tracked
    * pair that did not recur, releases the previous states back to the pool and rolls the current
    * maps into the previous slot for the next step. Must be called exactly once per step.
@@ -254,6 +264,8 @@ export class PairTracker {
     if (s) {
       s.depth = 0;
       s.impulse = 0;
+      s.accNormalImpulse = 0;
+      s.accFriction.set(0, 0, 0);
       s.wasPresent = false;
       s.normal.set(0, 0, 0);
       return s;
@@ -264,6 +276,8 @@ export class PairTracker {
       normal: new Vector3D(),
       depth: 0,
       impulse: 0,
+      accNormalImpulse: 0,
+      accFriction: new Vector3D(),
       wasPresent: false,
     };
   }

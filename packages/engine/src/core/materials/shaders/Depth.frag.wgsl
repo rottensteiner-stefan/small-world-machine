@@ -1,4 +1,4 @@
-@fragment fn fs(i: Out) -> @location(0) vec4f {
+@fragment fn fs(i: Out) {
 #ifdef USE_UV_TRANSFORMS
 #ifdef USE_UV1
     let swmUv1 = i.uv1;
@@ -17,5 +17,4 @@
     if (alpha < obj.extraParams.y) {
         discard;
     }
-    return vec4f(1.0);
 }

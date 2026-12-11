@@ -1,7 +1,7 @@
 {
   "name": "small-world-machine",
   "private": true,
-  "version": "0.129.3",
+  "version": "0.130.0",
   "description": "A lightweight 3D engine for hybrid WebGL/WebGPU rendering pipelines.",
   "type": "module",
   "license": "MIT",
@@ -30,6 +30,7 @@
     "lint:glsl": "tsx .agents/scripts/lint-glsl.ts",
     "lint:wgsl": "NODE_OPTIONS=\"--import ./.agents/scripts/_wgsl_register_loader.mjs\" tsx .agents/scripts/lint-wgsl.ts",
     "lint:assets": "tsx .agents/scripts/lint-assets.ts",
+    "check:characters": "node .agents/scripts/check-characters.mjs",
     "check:cycles": "madge --circular packages/engine/src",
     "check:markers": "node .agents/scripts/check-verified-markers.js",
     "check:doctrine": "tsx .agents/scripts/check-doctrine.ts",

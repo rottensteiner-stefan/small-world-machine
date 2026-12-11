@@ -2,6 +2,23 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.130.0] - 2026-12-11
+
+### "Mechanics is the paradise of the mathematical sciences, because by means of it one comes to the fruits of mathematics." - Leonardo da Vinci
+
+- **Features:**
+  - _Dedicated WebGPU cluster culling compute layout (`WebGPURenderer.ts`, `ClusterCullPassGPU.ts`):_ introduced isolated `_clusterCullInputBGL` and scoped bone matrices to the vertex stage, reducing compute storage buffers from 11 to 6 (strictly complying with the baseline WebGPU limit of 8 per stage across all devices).
+  - _Persistent contact manifold clipping & warm-starting (`ContactSolver.ts`, `PairTracker.ts`):_ implemented Sutherland-Hodgman clipping for 2–4 point contact manifolds on box/OBB collisions with feature-ID-keyed impulse warm-starting (factor 0.8–1.0) and post-solve position stabilization, stabilizing multi-body resting stacks without jitter.
+  - _WebGL texture unit & state caching (`AbstractWebGLRenderer.ts`, `WebGLProgramCache.ts`):_ added fast-path texture unit binding cache, link-time sampler assignment, conflict target unbinding (`TEXTURE_2D` vs `CUBE` vs `2D_ARRAY`), and shadow cull-face synchronization.
+- **Architecture & Bugfixes:**
+  - _Offscreen cluster grid isolation & HZB view scoping (`WebGPURenderer.ts`, `ClusterCullPassGPU.ts`, `RenderPassViewContext`):_ isolated offscreen target dimensions and near/far bounds during planar reflection and cube probe passes, and scoped HZB occlusion testing per-view with Frame N pyramid rebuilds after Phase-2 depth patching.
+  - _Zero-alloc physics hot-path & V8 fast properties (`PhysicsSystem.ts`, `EulerIntegrator.ts`, `RenderManifest.ts`):_ preallocated solver contexts, scratch structs, static comparators, and `hasListeners` fast paths, eliminating all per-substep GC allocations; replaced hot-path `delete` and spread allocations with `= undefined` assignments to preserve V8 hidden-class monomorphism.
+  - _Rotational CCD & canonical quaternion orientation (`RigidBody.ts`, `SweptSphereCCD.ts`, `EulerIntegrator.ts`):_ coupled angular motion into relative-velocity CCD sweeps with synchronized pose clamping, and established canonical quaternions on `RigidBody` to eliminate Euler round-trips and gimbal lock.
+  - _Cross-tier shader numerical stability & parity (`pbr_math.wgsl`, `lighting_pbr.wgsl`, `froxel_integrate.wgsl`, `ocean_ifft_pass.wgsl`):_ added `safeNormalize` for PBR half-vectors, guarded D_GGX denominators and Froxel Henyey-Greenstein asymmetry, clamped FP16 radiance to 65000, removed WebGL1 anisotropic visibility upper clamp, and implemented bank-conflict-free 256-thread Ocean IFFT.
+  - _True depth-only WebGPU pipelines (`GPUPipelineCache.ts`, `DepthPrePassGPU.ts`, `CascadedShadowPassGPU.ts`):_ enabled `colorAttachments: []` for opaque depth pre-pass and shadow passes, eliminating 32–64 MB of dummy `rgba16float` render target allocations.
+- **Housekeeping & Docs:**
+  - _SOTA engine audit verification ledger (`BACKLOG.md`):_ documented the complete resolution of all Wave 0, Wave 1, and Wave 2 audit findings with verified green passes across 537 test files and 21 multi-tier canary showcases.
+
 ## [0.129.3] - 2026-11-27
 
 ### "The human foot is a masterpiece of engineering and a work of art." - Leonardo da Vinci

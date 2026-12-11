@@ -25,7 +25,22 @@ export class BoundingBox implements BoundingVolumeShape {
     public min: Vector3D = new Vector3D(Infinity, Infinity, Infinity),
     public max: Vector3D = new Vector3D(-Infinity, -Infinity, -Infinity),
   ) {
-    this.center.copyFrom(min).add(max).scale(0.5);
+    if (this.isEmpty()) {
+      this.center.set(0, 0, 0);
+    } else {
+      this.center.copyFrom(min).add(max).scale(0.5);
+    }
+  }
+
+  /** Returns true if the box is empty (min > max or non-finite). */
+  public isEmpty(): boolean {
+    return (
+      this.min.x > this.max.x ||
+      this.min.y > this.max.y ||
+      this.min.z > this.max.z ||
+      !Number.isFinite(this.min.x) ||
+      !Number.isFinite(this.max.x)
+    );
   }
 
   /**
@@ -214,6 +229,9 @@ export class BoundingBox implements BoundingVolumeShape {
 
   /** @inheritdoc */
   public transform(matrix: Matrix4): void {
+    if (this.isEmpty()) {
+      return;
+    }
     const e = matrix.data;
     const minX = this.min.x;
     const minY = this.min.y;

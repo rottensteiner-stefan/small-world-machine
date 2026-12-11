@@ -7,6 +7,7 @@ import {
 } from "../../core/materials/index.js";
 import type { Texture } from "../../core/textures/index.js";
 import { MaterialType } from "../../enums/MaterialType.js";
+import { NormalTargetMode } from "../../enums/NormalTargetMode.js";
 import { Topology } from "../../enums/Topology.js";
 import type { WebGPURenderer } from "../WebGPU/WebGPURenderer.js";
 import {
@@ -81,14 +82,6 @@ export function pointShadowFaceReachesView(
 export class SpotShadowPassGPU implements RenderPass {
   public name = "SpotShadowPassGPU";
 
-  /** Keyed by format -- see `CascadedShadowPassGPU._dummyTargetViews`'s doc comment for why a
-   * single cached view (fixed at whichever format happened to be current the first time this
-   * pass ever ran) silently mismatched the depth material's pipeline in whichever context
-   * (main scene pass vs. a `PlanarReflectionNode` sub-render) didn't match that first one. */
-  private _dummyTargets = new Map<
-    GPUTextureFormat,
-    { tex: GPUTexture; view: GPUTextureView; resolution: number }
-  >();
   /** Consecutive frames without any shadow-casting spot light, see `SPOT_FBO_IDLE_FRAMES`. */
   private _idleFrames = 0;
   private _bindGroupNeedsShadowRebuild = true;
@@ -127,9 +120,6 @@ export class SpotShadowPassGPU implements RenderPass {
     if (++this._idleFrames < SPOT_FBO_IDLE_FRAMES) return;
     renderer.deferDestroyTexture(this._fbo);
     this._fbo = undefined;
-    // Dummy colour targets are shadowRes^2 per format; `execute` re-creates them on demand.
-    for (const dummy of this._dummyTargets.values()) renderer.deferDestroyTexture(dummy.tex);
-    this._dummyTargets.clear();
     this._spotShadowTexView = undefined;
     this._layerViews = [];
     this._bindGroupNeedsShadowRebuild = true;
@@ -188,20 +178,6 @@ export class SpotShadowPassGPU implements RenderPass {
     );
     // All atlas layers share shadowRes, so one texel is the same NDC size for every spot/face.
     this._lineDepthMaterial.shadowTexelNdc = 2 / shadowRes;
-
-    const dummyFormat = renderer.currentColorTargetFormat;
-    let dummy = this._dummyTargets.get(dummyFormat);
-    if (!dummy || dummy.resolution !== shadowRes) {
-      if (dummy) renderer.deferDestroyTexture(dummy.tex);
-      const tex = renderer.gpuDevice!.createTexture({
-        size: [shadowRes, shadowRes],
-        format: dummyFormat,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-      dummy = { tex, view: tex.createView(), resolution: shadowRes };
-      this._dummyTargets.set(dummyFormat, dummy);
-    }
-    const dummyTargetView = dummy.view;
 
     // The 12 point-face layers (ADR 0052) are only allocated while a point light casts and
     // dropped again after the idle grace period, so spot-only scenes keep the 4-layer atlas.
@@ -308,13 +284,7 @@ export class SpotShadowPassGPU implements RenderPass {
       );
 
       const rp = ce.beginRenderPass({
-        colorAttachments: [
-          {
-            view: dummyTargetView,
-            loadOp: "clear",
-            storeOp: "store",
-          },
-        ],
+        colorAttachments: [],
         depthStencilAttachment: {
           view: this._layerViews[j]!,
           depthClearValue: 1.0,
@@ -331,7 +301,7 @@ export class SpotShadowPassGPU implements RenderPass {
     }
 
     if (pointCount > 0) {
-      this._renderPointFaces(renderer, scene, ce, lights.pLights, pointCount, vp, dummyTargetView);
+      this._renderPointFaces(renderer, scene, ce, lights.pLights, pointCount, vp);
     }
 
     // GlobalUniforms was never touched by the loop above (only the dedicated view-slot buffer
@@ -445,7 +415,6 @@ export class SpotShadowPassGPU implements RenderPass {
     pLights: readonly PointLight[],
     pointCount: number,
     vp: Float32Array,
-    dummyTargetView: GPUTextureView,
   ): void {
     const casters = this._pointCasters;
     casters.reset();
@@ -485,13 +454,7 @@ export class SpotShadowPassGPU implements RenderPass {
         renderer._cullFieldShadowView(ce, VIEW_SLOT_POINT_SHADOW_BASE + m, mat.data);
 
         const rp = ce.beginRenderPass({
-          colorAttachments: [
-            {
-              view: dummyTargetView,
-              loadOp: "clear",
-              storeOp: "store",
-            },
-          ],
+          colorAttachments: [],
           depthStencilAttachment: {
             view: this._layerViews[pointShadowLayer(k, face)]!,
             depthClearValue: 1.0,
@@ -559,6 +522,8 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
         if (_scratchInstanced.length > 0) {
@@ -572,6 +537,8 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
         continue;
@@ -634,6 +601,8 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
         if (_scratchInstanced.length > 0) {
@@ -647,6 +616,8 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
       }
@@ -669,6 +640,8 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
         if (group.instanced.length > 0) {
@@ -682,12 +655,23 @@ export class SpotShadowPassGPU implements RenderPass {
             viewMatrix,
             topology,
             batch.wireframeMode,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
       }
       depthMaterial.diffuseMap = undefined;
       depthMaterial.diffuseTransform = undefined;
       depthMaterial.alphaTest = 0;
+    }
+  }
+
+  public destroy(): void {
+    if (this._fbo) {
+      this._fbo.destroy();
+      this._fbo = undefined;
+      this._spotShadowTexView = undefined;
+      this._layerViews = [];
     }
   }
 }

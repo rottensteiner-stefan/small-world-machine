@@ -88,7 +88,7 @@ export class SpatialQueries {
       if (closestCollider instanceof Object3D) {
         hit.object = closestCollider;
       } else {
-        delete hit.object;
+        hit.object = undefined;
       }
 
       MathPool.releaseVector(bestPt);
@@ -168,7 +168,7 @@ export class SpatialQueries {
         if (c instanceof Object3D) {
           h.object = c;
         } else {
-          delete h.object;
+          h.object = undefined;
         }
         hitCount++;
       }
@@ -257,7 +257,7 @@ export class SpatialQueries {
       if (closestCollider instanceof Object3D) {
         hit.object = closestCollider;
       } else {
-        delete hit.object;
+        hit.object = undefined;
       }
 
       if (closestCollider.bounds) {

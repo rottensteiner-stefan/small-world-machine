@@ -1,7 +1,13 @@
 import FULLSCREEN_VERT_WGSL from "../shaders/PostProcess.vert.wgsl?raw";
 import { PostEffectPipelineGate } from "../PostEffectPipelineGate.js";
 import type { PostEffectPass, PostEffectPassContext } from "../PostEffectPass.js";
-import { PostProcessingEffectType, TextureFilter, TextureWrap, Topology } from "../../../enums/index.js";
+import {
+  PostProcessingEffectType,
+  TextureFilter,
+  TextureWrap,
+  Topology,
+} from "../../../enums/index.js";
+import { Camera } from "../../../core/cameras/Camera.js";
 import { Matrix4 } from "../../../math/index.js";
 
 const REPROJECTED_TAA_FRAG_WGSL = /* wgsl */ `
@@ -15,6 +21,11 @@ struct HistoryBlendUniforms {
     invViewProj: mat4x4f,
     prevViewProj: mat4x4f,
     params: vec4f, // [feedback, hasHistory, useReprojection, 0.0]
+}
+
+fn sanitizeColor(c: vec3f) -> vec3f {
+    let finite = select(vec3f(0.0), c, c == c && abs(c) < vec3f(65000.0));
+    return clamp(finite, vec3f(0.0), vec3f(65000.0));
 }
 
 fn rgbToYCoCg(rgb: vec3f) -> vec3f {
@@ -33,30 +44,73 @@ fn yCoCgToRgb(ycocg: vec3f) -> vec3f {
     return max(vec3f(r, g, b), vec3f(0.0));
 }
 
+fn toneMapYCoCg(ycocg: vec3f) -> vec3f {
+    return ycocg / (1.0 + max(ycocg.x, 0.0));
+}
+
+fn unToneMapYCoCg(ycocg: vec3f) -> vec3f {
+    return ycocg / max(1.0 - ycocg.x, 1e-4);
+}
+
+fn clipAABB(aabbMin: vec3f, aabbMax: vec3f, p: vec3f, q: vec3f) -> vec3f {
+    let r = q - p;
+    let rLen = length(r);
+    if (rLen < 1e-6) {
+        return clamp(p, aabbMin, aabbMax);
+    }
+    let invR = 1.0 / r;
+    let t0 = (aabbMin - p) * invR;
+    let t1 = (aabbMax - p) * invR;
+    let tMin = min(t0, t1);
+    let tMax = max(t0, t1);
+    let enter = max(max(tMin.x, tMin.y), tMin.z);
+    let exit = min(min(tMax.x, tMax.y), tMax.z);
+    if (enter > exit || exit < 0.0) {
+        return clamp(p, aabbMin, aabbMax);
+    }
+    let t = clamp(enter, 0.0, 1.0);
+    return p + r * t;
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
-    let current = textureSample(currentTexture, taaSampler, uv).rgb;
+    let current = sanitizeColor(textureSample(currentTexture, taaSampler, uv).rgb);
 
     if (u.params.y < 0.5) {
         return vec4f(current, 1.0);
     }
 
     if (u.params.z < 0.5) {
-        let history = textureSample(historyTexture, taaSampler, uv).rgb;
-        return vec4f(mix(current, history, u.params.x), 1.0);
+        let history = sanitizeColor(textureSample(historyTexture, taaSampler, uv).rgb);
+        return vec4f(sanitizeColor(mix(current, history, u.params.x)), 1.0);
     }
 
     let dims = vec2i(textureDimensions(currentTexture, 0));
     let maxCoord = max(dims - vec2i(1), vec2i(0));
     let pixelCoord = clamp(vec2i(uv * vec2f(dims)), vec2i(0), maxCoord);
-    let depth = textureLoad(depthTexture, pixelCoord, 0);
+
+    // 3x3 closest-depth search to prevent background-velocity silhouette smearing
+    var bestDepth = 1.0;
+    var bestCoord = pixelCoord;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let tc = clamp(pixelCoord + vec2i(dx, dy), vec2i(0), maxCoord);
+            let d = textureLoad(depthTexture, tc, 0);
+            if (d < bestDepth) {
+                bestDepth = d;
+                bestCoord = tc;
+            }
+        }
+    }
+    let depth = bestDepth;
 
     if (depth >= 0.99999) {
         return vec4f(current, 1.0);
     }
 
-    let ndcX = uv.x * 2.0 - 1.0;
-    let ndcY = 1.0 - uv.y * 2.0;
+    let bestUv = (vec2f(bestCoord) + vec2f(0.5)) / vec2f(dims);
+    let ndcX = bestUv.x * 2.0 - 1.0;
+    let ndcY = 1.0 - bestUv.y * 2.0;
     let clipPos = vec4f(ndcX, ndcY, depth, 1.0);
     let worldH = u.invViewProj * clipPos;
     if (abs(worldH.w) < 1e-6) {
@@ -72,14 +126,14 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         return vec4f(current, 1.0);
     }
 
-    // 3x3 neighborhood YCoCg variance clipping (Salvi 2016, 1.25 sigma)
+    // 3x3 neighborhood YCoCg variance clipping (Salvi 2016, 1.25 sigma) with reversible Karis tonemapping
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let tc = clamp(pixelCoord + vec2i(dx, dy), vec2i(0), maxCoord);
-            let sampleRgb = textureLoad(currentTexture, tc, 0).rgb;
-            let sampleYCoCg = rgbToYCoCg(sampleRgb);
+            let sampleRgb = sanitizeColor(textureLoad(currentTexture, tc, 0).rgb);
+            let sampleYCoCg = toneMapYCoCg(rgbToYCoCg(sampleRgb));
             m1 += sampleYCoCg;
             m2 += sampleYCoCg * sampleYCoCg;
         }
@@ -91,12 +145,14 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     let boxMin = mean - gamma * stddev;
     let boxMax = mean + gamma * stddev;
 
-    let historyRgb = textureSample(historyTexture, taaSampler, prevUV).rgb;
-    let historyYCoCg = rgbToYCoCg(historyRgb);
-    let clampedYCoCg = clamp(historyYCoCg, boxMin, boxMax);
-    let clampedHistory = yCoCgToRgb(clampedYCoCg);
+    let historyRgb = sanitizeColor(textureSample(historyTexture, taaSampler, prevUV).rgb);
+    let historyYCoCg = toneMapYCoCg(rgbToYCoCg(historyRgb));
+    let clampedYCoCg = clipAABB(boxMin, boxMax, historyYCoCg, mean);
 
-    let resolved = mix(current, clampedHistory, u.params.x);
+    let curYCoCg = toneMapYCoCg(rgbToYCoCg(current));
+    let resolvedYCoCg = mix(curYCoCg, clampedYCoCg, u.params.x);
+    let resolved = sanitizeColor(yCoCgToRgb(unToneMapYCoCg(resolvedYCoCg)));
+
     return vec4f(resolved, 1.0);
 }
 `;
@@ -124,6 +180,7 @@ export class HistoryBlendPassGPU implements PostEffectPass {
   private _height = 0;
   private _hasHistory = false;
 
+  private readonly _scratchViewProjZO: Matrix4 = new Matrix4();
   private readonly _scratchInvViewProj: Matrix4 = new Matrix4();
   private readonly _prevViewProj: Float32Array = new Float32Array(16);
 
@@ -224,8 +281,9 @@ export class HistoryBlendPassGPU implements PostEffectPass {
     if (!this._pingPong || !this._pingPongViews) return null;
 
     const activeDepthView = depthView ?? this._dummyDepthView;
-    const useReprojection =
-      Boolean(depthView && depthView !== this._dummyDepthView && invViewProj && prevViewProj);
+    const useReprojection = Boolean(
+      depthView && depthView !== this._dummyDepthView && invViewProj && prevViewProj,
+    );
 
     if (
       !this._bindGroups ||
@@ -288,18 +346,19 @@ export class HistoryBlendPassGPU implements PostEffectPass {
    * @returns This frame's resolved HDR texture view (becomes history for the next call), or null if unavailable.
    */
   public execute(ctx: PostEffectPassContext): GPUTextureView | null {
-    const { ce, width, height, colorView, depthView, vp } = ctx;
+    const { ce, width, height, colorView, depthView, vp, unjitteredVp } = ctx;
+    const rawVp = unjitteredVp ?? vp;
     const config = ctx.element as unknown as { type?: PostProcessingEffectType; feedback: number };
     const isTaa = config.type === PostProcessingEffectType.TAA;
 
     let invVpData: Float32Array | undefined = undefined;
     let prevVpData: Float32Array | undefined = undefined;
 
-    if (isTaa && vp) {
-      this._scratchInvViewProj.data.set(vp);
-      if (Matrix4.invert(this._scratchInvViewProj, this._scratchInvViewProj)) {
+    if (isTaa && rawVp) {
+      Camera.applyWebGPUDepthRange(rawVp, this._scratchViewProjZO);
+      if (Matrix4.invert(this._scratchViewProjZO, this._scratchInvViewProj)) {
         invVpData = this._scratchInvViewProj.data;
-        prevVpData = this._hasHistory ? this._prevViewProj : vp;
+        prevVpData = this._hasHistory ? this._prevViewProj : this._scratchViewProjZO.data;
       }
     }
 
@@ -314,8 +373,10 @@ export class HistoryBlendPassGPU implements PostEffectPass {
       prevVpData,
     );
 
-    if (vp) {
-      this._prevViewProj.set(vp);
+    if (isTaa && invVpData) {
+      this._prevViewProj.set(this._scratchViewProjZO.data);
+    } else if (isTaa) {
+      this._hasHistory = false;
     }
     return out;
   }
@@ -336,4 +397,3 @@ export class HistoryBlendPassGPU implements PostEffectPass {
     this._dummyDepthTexture?.destroy();
   }
 }
-

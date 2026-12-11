@@ -279,14 +279,71 @@ export class ContactSolver {
 
     let kRotN = 0;
     if (invMassA > 0 && rbA && firstObj) {
-      kRotN += this._math.effectiveInvMass(rbA, firstObj.rotation, rA, normal);
+      kRotN += this._math.effectiveInvMass(
+        rbA,
+        firstObj.quaternion ?? firstObj.rotation,
+        rA,
+        normal,
+      );
     }
     if (invMassB > 0 && rbB && secondObj) {
-      kRotN += this._math.effectiveInvMass(rbB, secondObj.rotation, rB, normal);
+      kRotN += this._math.effectiveInvMass(
+        rbB,
+        secondObj.quaternion ?? secondObj.rotation,
+        rB,
+        normal,
+      );
     }
     pair.effInvMassN = totalInvMass + kRotN;
-    pair.accNormalImpulse = 0;
-    pair.accFriction.set(0, 0, 0);
+
+    const key = pairKey(pair.idA, pair.idB);
+    const prevState = ctx.tracker.getPreviousCollisionState(key);
+    if (prevState && (prevState.accNormalImpulse > 0 || prevState.accFriction.lengthSq() > 1e-8)) {
+      const normalAlignment = normal.dot(prevState.normal);
+      if (normalAlignment > 0.8) {
+        const WARM_START_RATIO = 0.85;
+        const warmNormal = prevState.accNormalImpulse * WARM_START_RATIO;
+        pair.accNormalImpulse = warmNormal;
+        pair.accFriction.copyFrom(prevState.accFriction).scale(WARM_START_RATIO);
+
+        const canWarmStartA = invMassA > 0 && rbA && firstObj && !rbA.isSleeping;
+        const canWarmStartB = invMassB > 0 && rbB && secondObj && !rbB.isSleeping;
+
+        if (
+          (canWarmStartA || canWarmStartB) &&
+          (warmNormal > 0 || pair.accFriction.lengthSq() > 1e-12)
+        ) {
+          s.impulse.set(
+            normal.x * warmNormal + pair.accFriction.x,
+            normal.y * warmNormal + pair.accFriction.y,
+            normal.z * warmNormal + pair.accFriction.z,
+          );
+          if (canWarmStartA) {
+            this._math.applyImpulseAtPoint(
+              rbA,
+              firstObj.quaternion ?? firstObj.rotation,
+              s.impulse,
+              rA,
+            );
+          }
+          if (canWarmStartB) {
+            s.impulse.scale(-1);
+            this._math.applyImpulseAtPoint(
+              rbB,
+              secondObj.quaternion ?? secondObj.rotation,
+              s.impulse,
+              rB,
+            );
+          }
+        }
+      } else {
+        pair.accNormalImpulse = 0;
+        pair.accFriction.set(0, 0, 0);
+      }
+    } else {
+      pair.accNormalImpulse = 0;
+      pair.accFriction.set(0, 0, 0);
+    }
   }
 
   /**
@@ -304,8 +361,12 @@ export class ContactSolver {
     const secondObj = second instanceof Object3D ? second : undefined;
     const rbA = firstObj?.rigidBody;
     const rbB = secondObj?.rigidBody;
-    const invMassA = rbA && rbA.inverseMass > 0 ? rbA.inverseMass : 0;
-    const invMassB = rbB && rbB.inverseMass > 0 ? rbB.inverseMass : 0;
+    const sleepA = rbA?.isSleeping === true;
+    const sleepB = rbB?.isSleeping === true;
+    if ((sleepA || !rbA) && (sleepB || !rbB)) return;
+
+    const invMassA = rbA && !sleepA && rbA.inverseMass > 0 ? rbA.inverseMass : 0;
+    const invMassB = rbB && !sleepB && rbB.inverseMass > 0 ? rbB.inverseMass : 0;
     const totalInvMass = invMassA + invMassB;
     if (totalInvMass <= 0) return;
 
@@ -313,17 +374,33 @@ export class ContactSolver {
       return;
     }
     const currentDepth = s.result.length();
-    const correctedDepth = (currentDepth - PENETRATION_SLOP) * factor;
+    if (currentDepth <= 1e-6) return;
+    const invCurrentDepth = 1 / currentDepth;
+    const normX = s.result.x * invCurrentDepth;
+    const normY = s.result.y * invCurrentDepth;
+    const normZ = s.result.z * invCurrentDepth;
+
+    const rawCorrected = (currentDepth - PENETRATION_SLOP) * factor;
+    const correctedDepth = Math.min(0.2, Math.max(0, rawCorrected));
     if (correctedDepth > 0) {
       const correction = correctedDepth / totalInvMass;
       if (invMassA > 0 && firstObj) {
-        s.posCorr.copyFrom(pair.normal).scale(correction * invMassA);
+        s.posCorr.set(
+          normX * correction * invMassA,
+          normY * correction * invMassA,
+          normZ * correction * invMassA,
+        );
         ctx.syncTransform(firstObj, s.posCorr);
       }
       if (invMassB > 0 && secondObj) {
-        s.posCorr.copyFrom(pair.normal).scale(-correction * invMassB);
+        s.posCorr.set(
+          -normX * correction * invMassB,
+          -normY * correction * invMassB,
+          -normZ * correction * invMassB,
+        );
         ctx.syncTransform(secondObj, s.posCorr);
       }
+      pair.normal.set(normX, normY, normZ);
     }
   }
 
@@ -342,8 +419,15 @@ export class ContactSolver {
     const secondObj = second instanceof Object3D ? second : undefined;
     const rbA = firstObj?.rigidBody;
     const rbB = secondObj?.rigidBody;
-    const invMassA = rbA && rbA.inverseMass > 0 ? rbA.inverseMass : 0;
-    const invMassB = rbB && rbB.inverseMass > 0 ? rbB.inverseMass : 0;
+
+    const sleepA = rbA?.isSleeping === true;
+    const sleepB = rbB?.isSleeping === true;
+    if ((sleepA || !rbA) && (sleepB || !rbB)) {
+      return;
+    }
+
+    const invMassA = rbA && !sleepA && rbA.inverseMass > 0 ? rbA.inverseMass : 0;
+    const invMassB = rbB && !sleepB && rbB.inverseMass > 0 ? rbB.inverseMass : 0;
 
     this._resolveContactImpulse(
       pair,
@@ -499,10 +583,9 @@ export class ContactSolver {
     //    sum is clamped to >= 0 (contacts push, never pull) while each iteration may *reduce*
     //    an earlier overshoot, so the SOR factor cannot inject energy.
     if (iter === 0) {
-      pair.accNormalImpulse = 0;
-      pair.accFriction.set(0, 0, 0);
       let bounce = 0;
-      if (velAlongNormal <= -0.5) {
+      const restSlop = -Math.max(0.5, ctx.gravityLength * ctx.fixedTimeStep * 2.0);
+      if (velAlongNormal <= restSlop) {
         const restA = rbA
           ? rbA.restitution
           : first instanceof StaticCollider
@@ -527,11 +610,21 @@ export class ContactSolver {
       if (applied !== 0) {
         s.impulse.copyFrom(normal).scale(applied);
         if (invMassA > 0 && rbA && firstObj) {
-          this._math.applyImpulseAtPoint(rbA, firstObj.rotation, s.impulse, s.rA);
+          this._math.applyImpulseAtPoint(
+            rbA,
+            firstObj.quaternion ?? firstObj.rotation,
+            s.impulse,
+            s.rA,
+          );
         }
         if (invMassB > 0 && rbB && secondObj) {
           s.impulse.scale(-1);
-          this._math.applyImpulseAtPoint(rbB, secondObj.rotation, s.impulse, s.rB);
+          this._math.applyImpulseAtPoint(
+            rbB,
+            secondObj.quaternion ?? secondObj.rotation,
+            s.impulse,
+            s.rB,
+          );
         }
       }
     }
@@ -569,10 +662,20 @@ export class ContactSolver {
 
       let kRotT = 0;
       if (invMassA > 0 && rbA && firstObj) {
-        kRotT += this._math.effectiveInvMass(rbA, firstObj.rotation, s.rA, s.relTangent);
+        kRotT += this._math.effectiveInvMass(
+          rbA,
+          firstObj.quaternion ?? firstObj.rotation,
+          s.rA,
+          s.relTangent,
+        );
       }
       if (invMassB > 0 && rbB && secondObj) {
-        kRotT += this._math.effectiveInvMass(rbB, secondObj.rotation, s.rB, s.relTangent);
+        kRotT += this._math.effectiveInvMass(
+          rbB,
+          secondObj.quaternion ?? secondObj.rotation,
+          s.rB,
+          s.relTangent,
+        );
       }
 
       const effInvMassT = invMassA + invMassB + kRotT;
@@ -591,38 +694,60 @@ export class ContactSolver {
         acc.set(cx * k, cy * k, cz * k);
         if (s.impulseT.lengthSq() > 1e-16) {
           if (invMassA > 0 && rbA && firstObj) {
-            this._math.applyImpulseAtPoint(rbA, firstObj.rotation, s.impulseT, s.rA);
+            this._math.applyImpulseAtPoint(
+              rbA,
+              firstObj.quaternion ?? firstObj.rotation,
+              s.impulseT,
+              s.rA,
+            );
           }
           if (invMassB > 0 && rbB && secondObj) {
             s.impulseT.scale(-1);
-            this._math.applyImpulseAtPoint(rbB, secondObj.rotation, s.impulseT, s.rB);
+            this._math.applyImpulseAtPoint(
+              rbB,
+              secondObj.quaternion ?? secondObj.rotation,
+              s.impulseT,
+              s.rB,
+            );
           }
         }
       }
     }
 
-    // 4. Dispatch collision event once on the first iteration. `normal` is the pooled pair vector:
-    //    listeners must copy it to keep it beyond the call.
-    if (iter === 0 && pair.colliding && (velAlongNormal < 0 || pair.depth > 0)) {
+    // 4. Record accumulated impulse into tracker for next-frame warm starting & event dispatch.
+    if (pair.colliding) {
       const key = pairKey(pair.idA, pair.idB);
       const state = ctx.tracker.trackCollision(key);
-      const wasPresent = state.wasPresent;
-      state.objectA = (firstObj ?? secondObj)!;
-      state.objectB = firstObj ? second : first;
+      state.accNormalImpulse = pair.accNormalImpulse;
+      state.accFriction.copyFrom(pair.accFriction);
       state.normal.copyFrom(normal);
       state.depth = pair.depth;
       state.impulse = jMag;
 
-      if (!wasPresent) {
-        events.dispatchEvent("physics:collision-enter", {
-          objectA: state.objectA,
-          objectB: state.objectB,
-          normal: normal,
-          depth: pair.depth,
-          impulse: jMag,
-        });
-      } else {
-        events.dispatchEvent("physics:collision-stay", {
+      if (iter === 0 && (velAlongNormal < 0 || pair.depth > 0)) {
+        const wasPresent = state.wasPresent;
+        state.objectA = (firstObj ?? secondObj)!;
+        state.objectB = firstObj ? second : first;
+
+        if (!wasPresent) {
+          events.dispatchEvent("physics:collision-enter", {
+            objectA: state.objectA,
+            objectB: state.objectB,
+            normal: normal,
+            depth: pair.depth,
+            impulse: jMag,
+          });
+        } else {
+          events.dispatchEvent("physics:collision-stay", {
+            objectA: state.objectA,
+            objectB: state.objectB,
+            normal: normal,
+            depth: pair.depth,
+            impulse: jMag,
+          });
+        }
+
+        events.dispatchEvent("physics:collision", {
           objectA: state.objectA,
           objectB: state.objectB,
           normal: normal,
@@ -630,14 +755,6 @@ export class ContactSolver {
           impulse: jMag,
         });
       }
-
-      events.dispatchEvent("physics:collision", {
-        objectA: state.objectA,
-        objectB: state.objectB,
-        normal: normal,
-        depth: pair.depth,
-        impulse: jMag,
-      });
     }
   }
 
@@ -770,7 +887,7 @@ export class ContactSolver {
     return Math.sqrt(spreadSq);
   }
 
-  /** Resting-contact velocity stabilization: clamp small discrete gravity drift on settled bodies. */
+  /** Resting-contact velocity stabilization: clamp small discrete gravity drift on settled bodies relative to support. */
   private _restingVelocityStabilization(pairs: ContactPair[], ctx: ContactSolverContext): void {
     const gravitySpeed = ctx.gravityLength * ctx.fixedTimeStep;
     const restThresholdSq = gravitySpeed * gravitySpeed * 1.5;
@@ -784,24 +901,46 @@ export class ContactSolver {
       const rbA = firstObj?.rigidBody;
       const rbB = secondObj?.rigidBody;
 
-      if (rbA && rbA.inverseMass > 0 && !rbA.isSleeping) {
-        if (rbA.velocity.lengthSq() < restThresholdSq) {
-          const vDotN = rbA.velocity.dot(pair.normal);
-          if (Math.abs(vDotN) < gravitySpeed * 1.2) {
-            rbA.velocity.x -= pair.normal.x * vDotN;
-            rbA.velocity.y -= pair.normal.y * vDotN;
-            rbA.velocity.z -= pair.normal.z * vDotN;
+      const isAStaticOrSleeping = !rbA || rbA.inverseMass === 0 || rbA.isSleeping;
+      const isBStaticOrSleeping = !rbB || rbB.inverseMass === 0 || rbB.isSleeping;
+
+      // Only stabilize when supported by a static, kinematic, or sleeping body
+      if (!isAStaticOrSleeping && isBStaticOrSleeping) {
+        // Body A is dynamic, supported by B
+        const vBx = rbB ? rbB.velocity.x : 0;
+        const vBy = rbB ? rbB.velocity.y : 0;
+        const vBz = rbB ? rbB.velocity.z : 0;
+
+        const relVx = rbA.velocity.x - vBx;
+        const relVy = rbA.velocity.y - vBy;
+        const relVz = rbA.velocity.z - vBz;
+        const relLenSq = relVx * relVx + relVy * relVy + relVz * relVz;
+
+        if (relLenSq < restThresholdSq) {
+          const relVDotN = relVx * pair.normal.x + relVy * pair.normal.y + relVz * pair.normal.z;
+          if (Math.abs(relVDotN) < gravitySpeed * 1.2) {
+            rbA.velocity.x -= pair.normal.x * relVDotN;
+            rbA.velocity.y -= pair.normal.y * relVDotN;
+            rbA.velocity.z -= pair.normal.z * relVDotN;
           }
         }
-      }
+      } else if (isAStaticOrSleeping && !isBStaticOrSleeping) {
+        // Body B is dynamic, supported by A
+        const vAx = rbA ? rbA.velocity.x : 0;
+        const vAy = rbA ? rbA.velocity.y : 0;
+        const vAz = rbA ? rbA.velocity.z : 0;
 
-      if (rbB && rbB.inverseMass > 0 && !rbB.isSleeping) {
-        if (rbB.velocity.lengthSq() < restThresholdSq) {
-          const vDotN = rbB.velocity.dot(pair.normal);
-          if (Math.abs(vDotN) < gravitySpeed * 1.2) {
-            rbB.velocity.x -= pair.normal.x * vDotN;
-            rbB.velocity.y -= pair.normal.y * vDotN;
-            rbB.velocity.z -= pair.normal.z * vDotN;
+        const relVx = rbB.velocity.x - vAx;
+        const relVy = rbB.velocity.y - vAy;
+        const relVz = rbB.velocity.z - vAz;
+        const relLenSq = relVx * relVx + relVy * relVy + relVz * relVz;
+
+        if (relLenSq < restThresholdSq) {
+          const relVDotN = relVx * pair.normal.x + relVy * pair.normal.y + relVz * pair.normal.z;
+          if (Math.abs(relVDotN) < gravitySpeed * 1.2) {
+            rbB.velocity.x -= pair.normal.x * relVDotN;
+            rbB.velocity.y -= pair.normal.y * relVDotN;
+            rbB.velocity.z -= pair.normal.z * relVDotN;
           }
         }
       }

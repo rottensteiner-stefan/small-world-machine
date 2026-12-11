@@ -7,6 +7,7 @@ import { FogVolume } from "../../src/core/objects/FogVolume.js";
 import { VolumetricTexture } from "../../src/core/textures/index.js";
 import { Color } from "../../src/core/colors/index.js";
 import { Matrix4, Vector3D } from "../../src/math/index.js";
+import { Camera } from "../../src/core/cameras/Camera.js";
 import { createFrameInfo } from "../../src/interfaces/index.js";
 import type { FrameInfo, LightDataInterface } from "../../src/interfaces/index.js";
 import type { PostEffectPassContext } from "../../src/renderers/post/PostEffectPass.js";
@@ -98,6 +99,11 @@ function makeViewProj(seed: number): Float32Array {
   m.data[12] = seed * 0.25;
   m.data[13] = -seed * 0.125;
   return Float32Array.from(m.data);
+}
+
+/** The pass uploads `prevViewProj` in WebGPU [0,1] depth range (C1), so expectations go through the same mapping. */
+function toWebGpuDepthRange(vp: Float32Array): Float32Array {
+  return Float32Array.from(Camera.applyWebGPUDepthRange(vp, new Matrix4()).data);
 }
 
 function makeComputePassMocks(): ComputePassMocks {
@@ -289,12 +295,12 @@ describe("VolumetricFogPassGPU temporal history warm-up", () => {
     expect(t1.frameIndex).toBe(1);
     expect(t1.weight).toBe(0);
     // No history exists yet, so the reproject uniform falls back to this frame's own matrix.
-    expect(t1.prevViewProj).toEqual(vp1);
+    expect(t1.prevViewProj).toEqual(toWebGpuDepthRange(vp1));
 
     // On the next frame, history is engaged using frame 1's view-projection.
     const t2 = stepFrame(scenario, writes, makeViewProj(2));
     expect(t2.weight).toBe(HISTORY_WEIGHT);
-    expect(t2.prevViewProj).toEqual(vp1);
+    expect(t2.prevViewProj).toEqual(toWebGpuDepthRange(vp1));
   });
 
   it("uses history weight 0.9 from the second frame on, blending against the exact previous frame matrix", () => {
@@ -308,11 +314,11 @@ describe("VolumetricFogPassGPU temporal history warm-up", () => {
 
     expect(t2.frameIndex).toBe(2);
     expect(t2.weight).toBe(HISTORY_WEIGHT);
-    expect(t2.prevViewProj).toEqual(vp1);
+    expect(t2.prevViewProj).toEqual(toWebGpuDepthRange(vp1));
 
     const t3 = stepFrame(scenario, writes, vp3);
     expect(t3.weight).toBe(HISTORY_WEIGHT);
-    expect(t3.prevViewProj).toEqual(vp2);
+    expect(t3.prevViewProj).toEqual(toWebGpuDepthRange(vp2));
   });
 
   it("keeps the history weight at 0 when jitter is disabled, even after warm-up", () => {
@@ -322,7 +328,7 @@ describe("VolumetricFogPassGPU temporal history warm-up", () => {
 
     expect(t2.weight).toBe(0);
     // The bookkeeping still advances -- only the EMA coefficient is gated on jitter.
-    expect(t2.prevViewProj).toEqual(makeViewProj(1));
+    expect(t2.prevViewProj).toEqual(toWebGpuDepthRange(makeViewProj(1)));
   });
 
   it("destroys and resets the history bookkeeping so the next pass is unwarmed again", () => {
@@ -336,7 +342,7 @@ describe("VolumetricFogPassGPU temporal history warm-up", () => {
     const vp3 = makeViewProj(3);
     const t3 = stepFrame(scenario, writes, vp3);
     expect(t3.weight).toBe(0);
-    expect(t3.prevViewProj).toEqual(vp3);
+    expect(t3.prevViewProj).toEqual(toWebGpuDepthRange(vp3));
   });
 });
 

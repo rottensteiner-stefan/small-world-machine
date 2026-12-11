@@ -39,9 +39,11 @@ struct FroxelIntegrationSettings {
 
 // Henyey-Greenstein phase function for the directional contribution.
 fn hgPhase(cosTheta: f32, g: f32) -> f32 {
-    let g2 = g * g;
-    let denom = 4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
-    return (1.0 - g2) / max(denom, 1e-5);
+    let safeG = clamp(g, -0.95, 0.95);
+    let g2 = safeG * safeG;
+    let base = max(1.0 + g2 - 2.0 * safeG * cosTheta, 1e-4);
+    let denom = 4.0 * 3.14159265359 * base * sqrt(base);
+    return (1.0 - g2) / denom;
 }
 
 // Slice depth calculation matching froxel.ts sliceCenterViewDepth single source of truth.
@@ -144,6 +146,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let cosTheta = dot(viewDir, sunDir);
     let phase = hgPhase(cosTheta, asymmetry);
 
+    let isOrtho =
+        abs(uni.invViewProj[0][3]) < 1e-6 &&
+        abs(uni.invViewProj[1][3]) < 1e-6 &&
+        abs(uni.invViewProj[2][3]) < 1e-6;
+    let invRange = 1.0 / max(far - near, 1e-6);
+
     // Slices are slabs of view-space depth; ray crosses slab off-axis over slabThickness * rayFactor
     let rayFactor = max(length(worldFar - uni.camPos.xyz) / max(far, 1e-6), 1.0);
 
@@ -179,9 +187,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
 
         // Reconstruct world position along the ray.
-        let worldPos = uni.camPos.xyz + viewDir * (zMid * rayFactor);
-        let clipZ = (far * (zMid - near)) / max(zMid * (far - near), 1e-6);
-        let stepLen = slabThickness * max(length(worldPos - uni.camPos.xyz) / max(zMid, 1e-6), 1.0);
+        let worldPos = select(
+            uni.camPos.xyz + viewDir * (zMid * rayFactor),
+            worldNear + rayDelta * ((zMid - near) * invRange),
+            isOrtho,
+        );
+        let stepLen = select(
+            slabThickness * max(length(worldPos - uni.camPos.xyz) / max(zMid, 1e-6), 1.0),
+            slabThickness,
+            isOrtho,
+        );
 
         // Directional sun in-scattering: sigma_s * L, with sigma_s == extinction (same convention
         // as the local lights in froxel_inject.wgsl), so the sun scales with density.
@@ -198,7 +213,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             for (var sub = 0u; sub < 3u; sub++) {
                 if (sub != 1u) {
                     let zSub = mix(zNear, zFar, select(0.833333, 0.166667, sub == 0u));
-                    let worldPosSub = uni.camPos.xyz + viewDir * (zSub * rayFactor);
+                    let worldPosSub = select(
+                        uni.camPos.xyz + viewDir * (zSub * rayFactor),
+                        worldNear + rayDelta * ((zSub - near) * invRange),
+                        isOrtho,
+                    );
                     shadow += sampleCascadeShadow(worldPosSub, zSub);
                 }
             }
@@ -216,19 +235,24 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
         // Analytic in-scatter integral S * (1 - T) / sigma_t over the full step and its first half.
         let totalScatter = localInScatter + sunScatter * powder;
-        var stepRadiance = totalScatter * stepLen;
-        var halfRadiance = totalScatter * (0.5 * stepLen);
-        if (extinction > 1e-5) {
+        var stepRadiance: vec3f;
+        var halfRadiance: vec3f;
+        if (stepTau > 1e-3) {
             stepRadiance = totalScatter * ((1.0 - stepTransmittance) / extinction);
             halfRadiance = totalScatter * ((1.0 - halfTransmittance) / extinction);
+        } else {
+            let halfTau = 0.5 * stepTau;
+            stepRadiance = totalScatter * (stepLen * (1.0 - 0.5 * stepTau + (stepTau * stepTau) * (1.0 / 6.0)));
+            halfRadiance = totalScatter * (0.5 * stepLen * (1.0 - 0.5 * halfTau + (halfTau * halfTau) * (1.0 / 6.0)));
         }
 
         // The stored value is the integral up to the slice CENTRE (where the composite samples
         // it), not the far slice boundary.
+        let midRadiance = clamp(accumulatedRadiance + accumulatedTransmittance * halfRadiance, vec3f(0.0), vec3f(65000.0));
         textureStore(
             integratedVolume,
             coord,
-            vec4f(accumulatedRadiance + accumulatedTransmittance * halfRadiance, accumulatedTransmittance * halfTransmittance),
+            vec4f(midRadiance, accumulatedTransmittance * halfTransmittance),
         );
         accumulatedRadiance += accumulatedTransmittance * stepRadiance;
         accumulatedTransmittance *= stepTransmittance;

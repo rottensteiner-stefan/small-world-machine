@@ -242,3 +242,112 @@ describe("Object3D behavior lifecycle", () => {
     expect(child.name).toBe("child");
   });
 });
+
+describe("Object3D static subtree dirty propagation (F37)", () => {
+  it("reparent/move static node updates worldMatrix on next frame", () => {
+    const parentA = new Object3D("parentA");
+    parentA.isStatic = true;
+    parentA.position.set(10, 0, 0);
+
+    const parentB = new Object3D("parentB");
+    parentB.isStatic = true;
+    parentB.position.set(0, 20, 0);
+
+    const child = new Object3D("child");
+    child.isStatic = true;
+    child.position.set(1, 2, 3);
+
+    parentA.add(child);
+    parentA.updateMatrixWorld();
+    parentB.updateMatrixWorld();
+
+    expect(child.getWorldPosition().x).toBeCloseTo(11);
+    expect(child.getWorldPosition().y).toBeCloseTo(2);
+    expect(child.getWorldPosition().z).toBeCloseTo(3);
+    expect(parentA.subtreeWorldDirty).toBe(false);
+
+    // 1. Move static child
+    child.setPosition(5, 6, 7);
+    expect(child.matrixWorldNeedsUpdate).toBe(true);
+    expect(parentA.subtreeWorldDirty).toBe(true);
+
+    parentA.updateMatrixWorld();
+    expect(child.getWorldPosition().x).toBeCloseTo(15);
+    expect(child.getWorldPosition().y).toBeCloseTo(6);
+    expect(child.getWorldPosition().z).toBeCloseTo(7);
+    expect(parentA.subtreeWorldDirty).toBe(false);
+
+    // 2. Reparent static child to parentB
+    parentB.add(child);
+    expect(parentB.subtreeWorldDirty).toBe(true);
+    expect(child.matrixWorldNeedsUpdate).toBe(true);
+
+    parentB.updateMatrixWorld();
+    expect(child.getWorldPosition().x).toBeCloseTo(5);
+    expect(child.getWorldPosition().y).toBeCloseTo(26);
+    expect(child.getWorldPosition().z).toBeCloseTo(7);
+    expect(parentB.subtreeWorldDirty).toBe(false);
+  });
+
+  it("5000-node static subtree visits O(1) nodes on steady-state frames", () => {
+    const root = new Object3D("root");
+    root.isStatic = true;
+
+    // Create 50 branch nodes with 100 leaf nodes each = 5000 nodes total
+    const branches: Object3D[] = [];
+    let leafTarget: Object3D | undefined;
+    for (let i = 0; i < 50; i++) {
+      const branch = new Object3D(`branch_${i}`);
+      branch.isStatic = true;
+      root.add(branch);
+      branches.push(branch);
+
+      for (let j = 0; j < 100; j++) {
+        const leaf = new Object3D(`leaf_${i}_${j}`);
+        leaf.isStatic = true;
+        branch.add(leaf);
+        if (i === 25 && j === 50) {
+          leafTarget = leaf;
+        }
+      }
+    }
+
+    // Initial frame updates all nodes
+    root.updateMatrixWorld();
+    expect(root.subtreeWorldDirty).toBe(false);
+
+    // Hook visit counter across all nodes
+    let visitCount = 0;
+    root.traverse((node) => {
+      const origUpdate = node.updateMatrixWorld.bind(node);
+      node.updateMatrixWorld = function (force: boolean = false): void {
+        visitCount++;
+        origUpdate(force);
+      };
+    });
+
+    // Frame 2: steady state with no changes
+    visitCount = 0;
+    root.updateMatrixWorld();
+    // Root itself is invoked once and immediately prunes recursion without visiting any children
+    expect(visitCount).toBe(1);
+
+    // Frame 3: mutate a single leaf
+    visitCount = 0;
+    leafTarget!.setPosition(42, 0, 0);
+    expect(root.subtreeWorldDirty).toBe(true);
+    expect(branches[25]!.subtreeWorldDirty).toBe(true);
+
+    root.updateMatrixWorld();
+    // Root (1) + 50 branches + 100 leaf children under branch[25] = 151 visits,
+    // leaving 49 branches x 100 leaves (4900 nodes) unvisited and completely pruned!
+    expect(visitCount).toBeLessThan(200);
+    expect(leafTarget!.getWorldPosition().x).toBeCloseTo(42);
+    expect(root.subtreeWorldDirty).toBe(false);
+
+    // Frame 4: back to steady state
+    visitCount = 0;
+    root.updateMatrixWorld();
+    expect(visitCount).toBe(1);
+  });
+});

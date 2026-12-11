@@ -36,6 +36,75 @@ export class CollisionSweepSolver {
   // Stand-in sphere for hull targets (see `sweep`: hulls sweep as their bounding sphere).
   private static _sweepScratchSphere: BoundingSphere | undefined;
 
+  private static readonly _sat15State = {
+    tFirst: 0,
+    tLast: 0,
+    minOverlap: 0,
+    minInward: 0,
+  };
+
+  private static _testSatAxis(
+    lx: number,
+    ly: number,
+    lz: number,
+    hA: Vector3D,
+    hB: Vector3D,
+    a0: Vector3D,
+    a1: Vector3D,
+    a2: Vector3D,
+    b0: Vector3D,
+    b1: Vector3D,
+    b2: Vector3D,
+    d0x: number,
+    d0y: number,
+    d0z: number,
+    delta: Vector3D,
+    state: { tFirst: number; tLast: number; minOverlap: number; minInward: number },
+  ): boolean {
+    const lenSq = lx * lx + ly * ly + lz * lz;
+    if (lenSq <= 1e-8) {
+      return true;
+    }
+    const invLen = Math.abs(lenSq - 1.0) > 1e-6 ? 1.0 / Math.sqrt(lenSq) : 1.0;
+    const nx = lx * invLen;
+    const ny = ly * invLen;
+    const nz = lz * invLen;
+
+    const rA =
+      hA.x * Math.abs(nx * a0.x + ny * a0.y + nz * a0.z) +
+      hA.y * Math.abs(nx * a1.x + ny * a1.y + nz * a1.z) +
+      hA.z * Math.abs(nx * a2.x + ny * a2.y + nz * a2.z);
+    const rB =
+      hB.x * Math.abs(nx * b0.x + ny * b0.y + nz * b0.z) +
+      hB.y * Math.abs(nx * b1.x + ny * b1.y + nz * b1.z) +
+      hB.z * Math.abs(nx * b2.x + ny * b2.y + nz * b2.z);
+    const R = rA + rB;
+    const p0 = d0x * nx + d0y * ny + d0z * nz;
+    const v = -(delta.x * nx + delta.y * ny + delta.z * nz);
+
+    const overlap = R - Math.abs(p0);
+    if (overlap < state.minOverlap) {
+      state.minOverlap = overlap;
+      state.minInward = p0 >= 0 ? -v : v;
+    }
+
+    if (Math.abs(v) <= 1e-10) {
+      return Math.abs(p0) <= R;
+    }
+
+    const invV = 1.0 / v;
+    let t0 = (-R - p0) * invV;
+    let t1 = (R - p0) * invV;
+    if (t0 > t1) {
+      const tmp = t0;
+      t0 = t1;
+      t1 = tmp;
+    }
+    if (t0 > state.tFirst) state.tFirst = t0;
+    if (t1 < state.tLast) state.tLast = t1;
+    return state.tFirst <= state.tLast && state.tLast >= 0;
+  }
+
   /**
    * Sweeps a moving sphere against a static sphere, used for Continuous Collision Detection
    * (CCD) of fast-moving bodies that could otherwise tunnel through thin/small geometry in a
@@ -315,87 +384,343 @@ export class CollisionSweepSolver {
     const d0y = centerB.y - origin.y;
     const d0z = centerB.z - origin.z;
 
-    let tFirst = -Infinity;
-    let tLast = Infinity;
-    let minOverlap = Infinity;
-    let minInward = 0;
+    const state = CollisionSweepSolver._sat15State;
+    state.tFirst = -Infinity;
+    state.tLast = Infinity;
+    state.minOverlap = Infinity;
+    state.minInward = 0;
 
-    const testAxis = (lx: number, ly: number, lz: number): boolean => {
-      const lenSq = lx * lx + ly * ly + lz * lz;
-      if (lenSq <= 1e-8) {
-        return true;
-      }
-      const invLen = Math.abs(lenSq - 1.0) > 1e-6 ? 1.0 / Math.sqrt(lenSq) : 1.0;
-      const nx = lx * invLen;
-      const ny = ly * invLen;
-      const nz = lz * invLen;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a0.x,
+        a0.y,
+        a0.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a1.x,
+        a1.y,
+        a1.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a2.x,
+        a2.y,
+        a2.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
 
-      const rA =
-        hA.x * Math.abs(nx * a0.x + ny * a0.y + nz * a0.z) +
-        hA.y * Math.abs(nx * a1.x + ny * a1.y + nz * a1.z) +
-        hA.z * Math.abs(nx * a2.x + ny * a2.y + nz * a2.z);
-      const rB =
-        hB.x * Math.abs(nx * b0.x + ny * b0.y + nz * b0.z) +
-        hB.y * Math.abs(nx * b1.x + ny * b1.y + nz * b1.z) +
-        hB.z * Math.abs(nx * b2.x + ny * b2.y + nz * b2.z);
-      const R = rA + rB;
-      const p0 = d0x * nx + d0y * ny + d0z * nz;
-      const v = -(delta.x * nx + delta.y * ny + delta.z * nz);
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        b0.x,
+        b0.y,
+        b0.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        b1.x,
+        b1.y,
+        b1.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        b2.x,
+        b2.y,
+        b2.z,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
 
-      const overlap = R - Math.abs(p0);
-      if (overlap < minOverlap) {
-        minOverlap = overlap;
-        // Normal pointing from A towards B has sign(p0); inward velocity of A towards B is -v * sign(p0)
-        minInward = p0 >= 0 ? -v : v;
-      }
+    // 9 cross product axes without array allocations
+    // a0 x b
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a0.y * b0.z - a0.z * b0.y,
+        a0.z * b0.x - a0.x * b0.z,
+        a0.x * b0.y - a0.y * b0.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a0.y * b1.z - a0.z * b1.y,
+        a0.z * b1.x - a0.x * b1.z,
+        a0.x * b1.y - a0.y * b1.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a0.y * b2.z - a0.z * b2.y,
+        a0.z * b2.x - a0.x * b2.z,
+        a0.x * b2.y - a0.y * b2.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    // a1 x b
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a1.y * b0.z - a1.z * b0.y,
+        a1.z * b0.x - a1.x * b0.z,
+        a1.x * b0.y - a1.y * b0.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a1.y * b1.z - a1.z * b1.y,
+        a1.z * b1.x - a1.x * b1.z,
+        a1.x * b1.y - a1.y * b1.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a1.y * b2.z - a1.z * b2.y,
+        a1.z * b2.x - a1.x * b2.z,
+        a1.x * b2.y - a1.y * b2.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    // a2 x b
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a2.y * b0.z - a2.z * b0.y,
+        a2.z * b0.x - a2.x * b0.z,
+        a2.x * b0.y - a2.y * b0.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a2.y * b1.z - a2.z * b1.y,
+        a2.z * b1.x - a2.x * b1.z,
+        a2.x * b1.y - a2.y * b1.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
+    if (
+      !CollisionSweepSolver._testSatAxis(
+        a2.y * b2.z - a2.z * b2.y,
+        a2.z * b2.x - a2.x * b2.z,
+        a2.x * b2.y - a2.y * b2.x,
+        hA,
+        hB,
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        d0x,
+        d0y,
+        d0z,
+        delta,
+        state,
+      )
+    )
+      return -1;
 
-      if (Math.abs(v) <= 1e-10) {
-        return Math.abs(p0) <= R;
-      }
-
-      const invV = 1.0 / v;
-      let t0 = (-R - p0) * invV;
-      let t1 = (R - p0) * invV;
-      if (t0 > t1) {
-        const tmp = t0;
-        t0 = t1;
-        t1 = tmp;
-      }
-      if (t0 > tFirst) tFirst = t0;
-      if (t1 < tLast) tLast = t1;
-      return tFirst <= tLast && tLast >= 0;
-    };
-
-    if (!testAxis(a0.x, a0.y, a0.z)) return -1;
-    if (!testAxis(a1.x, a1.y, a1.z)) return -1;
-    if (!testAxis(a2.x, a2.y, a2.z)) return -1;
-
-    if (!testAxis(b0.x, b0.y, b0.z)) return -1;
-    if (!testAxis(b1.x, b1.y, b1.z)) return -1;
-    if (!testAxis(b2.x, b2.y, b2.z)) return -1;
-
-    const aAxes = [a0, a1, a2] as const;
-    const bAxes = [b0, b1, b2] as const;
-    for (let i = 0; i < 3; i++) {
-      const u = aAxes[i]!;
-      for (let j = 0; j < 3; j++) {
-        const w = bAxes[j]!;
-        const cx = u.y * w.z - u.z * w.y;
-        const cy = u.z * w.x - u.x * w.z;
-        const cz = u.x * w.y - u.y * w.x;
-        if (!testAxis(cx, cy, cz)) return -1;
-      }
-    }
-
-    if (tFirst > tLast || tLast < 0) {
+    if (state.tFirst > state.tLast || state.tLast < 0) {
       return -1;
     }
 
-    if (minOverlap >= 0) {
-      return minInward > minOverlap + CCD_PENETRATION_TOLERANCE ? 0 : -1;
+    if (state.minOverlap >= 0) {
+      return state.minInward > state.minOverlap + CCD_PENETRATION_TOLERANCE ? 0 : -1;
     }
 
-    return tFirst >= 0 && tFirst <= 1 ? tFirst : -1;
+    return state.tFirst >= 0 && state.tFirst <= 1 ? state.tFirst : -1;
   }
 
   private static readonly _AXIS_X = new Vector3D(1, 0, 0);

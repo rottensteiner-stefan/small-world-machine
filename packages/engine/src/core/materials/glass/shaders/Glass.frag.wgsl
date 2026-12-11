@@ -49,10 +49,15 @@
     // exactly the Standard volume ray (lighting_pbr.wgsl). Unit-scale models are unaffected;
     // non-uniformly scaled meshes now match Standard instead of diverging.
     let modelScale = vec3f(length(obj.model[0].xyz), length(obj.model[1].xyz), length(obj.model[2].xyz));
-    let refrDir = refract(-V, N, 1.0 / ior);
+    let safeIor = max(ior, 1e-4);
+    var refrDir = refract(-V, N, 1.0 / safeIor);
+    if (dot(refrDir, refrDir) < 1e-4) {
+        refrDir = reflect(-V, N);
+    }
     let refrMarch = refrDir * thickness * modelScale;
     let exitClip = global.vp * vec4f(i.wp + refrMarch, 1.0);
-    let exitNdc = exitClip.xy / exitClip.w;
+    let exitW = max(exitClip.w, 1e-5);
+    let exitNdc = exitClip.xy / exitW;
     // WebGPU texture space is y-down; NDC is y-up.
     let screenUv = clamp(vec2f(exitNdc.x * 0.5 + 0.5, 0.5 - exitNdc.y * 0.5), vec2f(0.001), vec2f(0.999));
     

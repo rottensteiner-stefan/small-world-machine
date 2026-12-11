@@ -16,6 +16,12 @@ const IDENTITY_MATRIX: Float32Array = new Float32Array([
   1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 ]);
 
+interface CachedInstancedVAO {
+  vao: WebGLVertexArrayObject;
+  matrixBuf: WebGLBuffer;
+  dataBuf: WebGLBuffer | undefined;
+}
+
 export type WebGL2InstanceState = GLInstanceBufferState;
 
 /**
@@ -26,7 +32,13 @@ export class WebGL2InstanceManager {
   private readonly _instanceBuffers: GLInstanceBufferCache = new GLInstanceBufferCache(true);
   /** Auto-instancing (ADR 0046): one streamed matrix buffer for every run, plus its CPU staging. */
   private _runMatrixBuffer: WebGLBuffer | undefined = undefined;
+  private _runMatrixCapacityBytes = 0;
   private _runStaging: Float32Array = new Float32Array(1024 * 16);
+
+  /** Cached VAOs per InstancedMesh and per auto-instanced Mesh. */
+  private readonly _instancedVaos: WeakMap<InstancedMesh, CachedInstancedVAO> = new WeakMap();
+  private readonly _runVaos: WeakMap<Mesh, WebGLVertexArrayObject> = new WeakMap();
+  private readonly _vaos: Set<WebGLVertexArrayObject> = new Set();
 
   // Reused scratch outputs for batch partitioning & run building (no per-frame allocation).
   private readonly _scratchRunObjects: Object3D[] = [];
@@ -74,8 +86,8 @@ export class WebGL2InstanceManager {
   }
 
   /**
-   * Instanced draw for one `InstancedMesh`: upper-bound validation, manual attribute setup on the
-   * DEFAULT VAO, instanced draw, and attribute divisor reset.
+   * Instanced draw for one `InstancedMesh`: upper-bound validation, cached VAO binding,
+   * instanced draw, avoiding per-batch GL state churn.
    */
   public renderInstancedObject(
     gl: WebGL2RenderingContext,
@@ -103,8 +115,6 @@ export class WebGL2InstanceManager {
       );
     }
 
-    gl.bindVertexArray(null);
-
     const uModel = cache.uniforms.get("u_model");
     if (uModel) gl.uniformMatrix4fv(uModel, false, instMesh.worldMatrix.data);
 
@@ -115,18 +125,92 @@ export class WebGL2InstanceManager {
     }
 
     const mesh = geometry.getOrCreateMesh(instMesh, instMesh.geometry!);
-    this._drawInstanced(
-      gl,
-      mesh,
-      cache,
-      matrixBuf,
-      instMesh.instanceCount,
-      topology,
-      wireframeMode,
-      ribbon,
-      dataBuf,
-      instMesh.instanceDataSize,
-    );
+
+    if (ribbon) {
+      // Dynamic line ribbons draw on default VAO
+      gl.bindVertexArray(null);
+      this._drawInstanced(
+        gl,
+        mesh,
+        cache,
+        matrixBuf,
+        instMesh.instanceCount,
+        topology,
+        wireframeMode,
+        ribbon,
+        dataBuf,
+        instMesh.instanceDataSize,
+      );
+      return;
+    }
+
+    let cached = this._instancedVaos.get(instMesh);
+    if (!cached || cached.matrixBuf !== matrixBuf || cached.dataBuf !== dataBuf) {
+      if (cached) {
+        gl.deleteVertexArray(cached.vao);
+        this._vaos.delete(cached.vao);
+      }
+      const vao = gl.createVertexArray();
+      if (vao) {
+        this._vaos.add(vao);
+        gl.bindVertexArray(vao);
+        mesh.bind(
+          cache.attributes.get("a_position") ?? 0,
+          cache.attributes.get("a_normal") ?? 1,
+          cache.attributes.get("a_uv") ?? 2,
+          cache.attributes.get("a_tangent") ?? 3,
+          cache.attributes.get("a_joints") ?? -1,
+          cache.attributes.get("a_weights") ?? -1,
+          cache.attributes.get("a_color") ?? -1,
+          undefined,
+          undefined,
+          undefined,
+          cache.attributes.get("a_uv1") ?? -1,
+        );
+
+        const loc = cache.attributes.get("a_instanceMatrix") ?? 6;
+        gl.bindBuffer(gl.ARRAY_BUFFER, matrixBuf);
+        for (let i = 0; i < 4; i++) {
+          const attribLoc = loc + i;
+          gl.enableVertexAttribArray(attribLoc);
+          gl.vertexAttribPointer(attribLoc, 4, gl.FLOAT, false, 64, i * 16);
+          gl.vertexAttribDivisor(attribLoc, 1);
+        }
+
+        if (dataBuf) {
+          const dataLoc = cache.attributes.get("a_instanceData") ?? 10;
+          gl.bindBuffer(gl.ARRAY_BUFFER, dataBuf);
+          gl.enableVertexAttribArray(dataLoc);
+          gl.vertexAttribPointer(dataLoc, instMesh.instanceDataSize || 4, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribDivisor(dataLoc, 1);
+        }
+
+        gl.bindVertexArray(null);
+        cached = { vao, matrixBuf, dataBuf };
+        this._instancedVaos.set(instMesh, cached);
+      }
+    }
+
+    if (cached) {
+      gl.bindVertexArray(cached.vao);
+      const drawMode = topology === TopologyEnum.LINE_LIST ? gl.LINES : gl.TRIANGLES;
+      mesh.drawInstanced(drawMode, instMesh.instanceCount, wireframeMode);
+      gl.bindVertexArray(null);
+    } else {
+      gl.bindVertexArray(null);
+      this._drawInstanced(
+        gl,
+        mesh,
+        cache,
+        matrixBuf,
+        instMesh.instanceCount,
+        topology,
+        wireframeMode,
+        ribbon,
+        dataBuf,
+        instMesh.instanceDataSize,
+      );
+    }
   }
 
   /**
@@ -144,7 +228,11 @@ export class WebGL2InstanceManager {
     wireframeMode?: WireframeMode,
   ): void {
     const count = end - start;
-    if (this._runStaging.length < count * 16) this._runStaging = new Float32Array(count * 32);
+    if (count <= 0) return;
+    const requiredFloats = count * 16;
+    if (this._runStaging.length < requiredFloats) {
+      this._runStaging = new Float32Array(Math.max(requiredFloats, this._runStaging.length * 2));
+    }
     const staging = this._runStaging;
     let mesh: Mesh | undefined;
     for (let i = 0; i < count; i++) {
@@ -153,31 +241,95 @@ export class WebGL2InstanceManager {
       mesh = geometry.getOrCreateMesh(o, o.geometry!);
     }
 
-    gl.bindVertexArray(null);
     const uModel = cache.uniforms.get("u_model");
     if (uModel) gl.uniformMatrix4fv(uModel, false, IDENTITY_MATRIX);
 
-    this._runMatrixBuffer ??= gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._runMatrixBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, staging.subarray(0, count * 16), gl.STREAM_DRAW);
+    const neededBytes = count * 64;
+    let runBufferReallocated = false;
+    if (!this._runMatrixBuffer || this._runMatrixCapacityBytes < neededBytes) {
+      this._runMatrixBuffer ??= gl.createBuffer()!;
+      this._runMatrixCapacityBytes = Math.max(neededBytes, 1024 * 64);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._runMatrixBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, this._runMatrixCapacityBytes, gl.STREAM_DRAW);
+      runBufferReallocated = true;
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._runMatrixBuffer);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, staging.subarray(0, requiredFloats));
 
-    this._drawInstanced(gl, mesh!, cache, this._runMatrixBuffer, count, topology, wireframeMode);
+    let runVao = runBufferReallocated ? undefined : this._runVaos.get(mesh!);
+    if (!runVao) {
+      const oldVao = this._runVaos.get(mesh!);
+      if (oldVao) {
+        gl.deleteVertexArray(oldVao);
+        this._vaos.delete(oldVao);
+      }
+      runVao = gl.createVertexArray() ?? undefined;
+      if (runVao) {
+        this._vaos.add(runVao);
+        gl.bindVertexArray(runVao);
+        mesh!.bind(
+          cache.attributes.get("a_position") ?? 0,
+          cache.attributes.get("a_normal") ?? 1,
+          cache.attributes.get("a_uv") ?? 2,
+          cache.attributes.get("a_tangent") ?? 3,
+          cache.attributes.get("a_joints") ?? -1,
+          cache.attributes.get("a_weights") ?? -1,
+          cache.attributes.get("a_color") ?? -1,
+          undefined,
+          undefined,
+          undefined,
+          cache.attributes.get("a_uv1") ?? -1,
+        );
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._runMatrixBuffer);
+        const loc = cache.attributes.get("a_instanceMatrix") ?? 6;
+        for (let i = 0; i < 4; i++) {
+          const attribLoc = loc + i;
+          gl.enableVertexAttribArray(attribLoc);
+          gl.vertexAttribPointer(attribLoc, 4, gl.FLOAT, false, 64, i * 16);
+          gl.vertexAttribDivisor(attribLoc, 1);
+        }
+        gl.bindVertexArray(null);
+        this._runVaos.set(mesh!, runVao);
+      }
+    }
+
+    if (runVao) {
+      gl.bindVertexArray(runVao);
+      const drawMode = topology === TopologyEnum.LINE_LIST ? gl.LINES : gl.TRIANGLES;
+      mesh!.drawInstanced(drawMode, count, wireframeMode);
+      gl.bindVertexArray(null);
+    } else {
+      gl.bindVertexArray(null);
+      this._drawInstanced(gl, mesh!, cache, this._runMatrixBuffer, count, topology, wireframeMode);
+    }
   }
 
   /** Deletes the per-instance matrix/data GL buffers of a removed `InstancedMesh`. */
   public releaseInstanceBuffers(gl: WebGL2RenderingContext, instMesh: InstancedMesh): void {
+    const cached = this._instancedVaos.get(instMesh);
+    if (cached) {
+      gl.deleteVertexArray(cached.vao);
+      this._vaos.delete(cached.vao);
+      this._instancedVaos.delete(instMesh);
+    }
     this._instanceBuffers.release(gl, instMesh);
   }
 
   public resetOnContextRestored(): void {
     this._instanceBuffers.resetOnContextRestored();
     this._runMatrixBuffer = undefined;
+    this._runMatrixCapacityBytes = 0;
+    this._vaos.clear();
   }
 
   public destroy(gl: WebGL2RenderingContext): void {
     this._instanceBuffers.destroy(gl);
     if (this._runMatrixBuffer) gl.deleteBuffer(this._runMatrixBuffer);
     this._runMatrixBuffer = undefined;
+    this._runMatrixCapacityBytes = 0;
+    for (const vao of this._vaos) gl.deleteVertexArray(vao);
+    this._vaos.clear();
   }
 
   private _drawInstanced(
@@ -202,7 +354,7 @@ export class WebGL2InstanceManager {
         cache.attributes.get("a_tangent")!,
         cache.attributes.get("a_joints") ?? -1,
         cache.attributes.get("a_weights") ?? -1,
-        -1,
+        cache.attributes.get("a_color") ?? -1,
         undefined,
         undefined,
         undefined,

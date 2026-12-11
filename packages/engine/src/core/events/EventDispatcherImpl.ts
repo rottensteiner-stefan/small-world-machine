@@ -47,6 +47,14 @@ export class EventDispatcherImpl implements Events {
   /**
    * @inheritdoc
    */
+  public hasListeners(type: string | EventType): boolean {
+    const listeners: EventHandler[] | undefined = this._listeners.get(type as string);
+    return listeners !== undefined && 0 < listeners.length;
+  }
+
+  /**
+   * @inheritdoc
+   */
   public dispatchEvent(type: string | EventType, eventData: Record<string, unknown> = {}): void {
     const eventName: string = type as string;
     const listeners: EventHandler[] | undefined = this._listeners.get(eventName);

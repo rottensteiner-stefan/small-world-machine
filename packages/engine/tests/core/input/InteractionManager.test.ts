@@ -302,4 +302,43 @@ describe("InteractionManager click threshold and pointer lock", () => {
     expect(log).toEqual(["up"]);
     expect(manager.activeObject).toBeNull();
   });
+
+  it("caches getBoundingClientRect across frames to eliminate layout reflow (F35)", () => {
+    const scene = new Scene();
+    const camera = new Camera(new PerspectiveProjection());
+    camera.position.set(0, 0, 5);
+    camera.target.set(0, 0, 0);
+    camera.updateProjectionMatrix();
+    camera.updateViewMatrix();
+
+    let rectCalls = 0;
+    const canvas = {
+      clientWidth: 800,
+      clientHeight: 600,
+      getBoundingClientRect: () => {
+        rectCalls++;
+        return {
+          left: 0,
+          top: 0,
+          width: 800,
+          height: 600,
+          right: 800,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: (): void => {},
+        };
+      },
+    } as unknown as HTMLCanvasElement;
+
+    const input = new MockInput();
+    const manager = new InteractionManager(scene, camera, canvas, input);
+
+    for (let i = 0; i < 10; i++) {
+      manager.update();
+    }
+    expect(rectCalls).toBe(1);
+
+    manager.destroy();
+  });
 });

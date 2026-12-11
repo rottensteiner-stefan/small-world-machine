@@ -64,6 +64,10 @@ export abstract class AbstractWebGLRenderer extends AbstractRenderer {
   protected _stateBlendDst: number = -1;
   protected _stateDepthMask: boolean | null = null;
   protected _stateDepthTest: boolean | null = null;
+  protected _activeTextureUnit: number = -1;
+  protected readonly _boundTex2D: (WebGLTexture | null)[] = new Array(32).fill(null);
+  protected readonly _boundTexCube: (WebGLTexture | null)[] = new Array(32).fill(null);
+  protected readonly _boundTex2DArray: (WebGLTexture | null)[] = new Array(32).fill(null);
 
   /** Scratch upload buffer for the per-object model matrix (billboarded for sprites) -- shared by
    * both renderers' `_uploadModelMatrix()`, which copies the object's world matrix into it so the
@@ -311,7 +315,8 @@ export abstract class AbstractWebGLRenderer extends AbstractRenderer {
     this.extractFogVolumes(scene);
     // ADR 0059: main-view field cull BEFORE any pass (shadow views consume the main buckets).
     this._cullInstanceFieldMainViews();
-    const renderList = scene.getVisibleObjectsSorted(vp, camPos);
+    const isOffscreen = this.isOffscreenRenderTarget;
+    const renderList = scene.getVisibleObjectsSorted(vp, camPos, isOffscreen, isOffscreen);
     this._registerRenderListProviders(renderList);
     if (renderList.decals.length > 0 && !this.isOffscreenRenderTarget) this.requestNormalBuffer();
     this._prepareFrameRenderResources(scene, renderList, extractedLights);
@@ -374,6 +379,99 @@ export abstract class AbstractWebGLRenderer extends AbstractRenderer {
     this._stateBlendDst = -1;
     this._stateDepthMask = null;
     this._stateDepthTest = null;
+    this._activeTextureUnit = -1;
+    this._boundTex2D.fill(null);
+    this._boundTexCube.fill(null);
+    this._boundTex2DArray.fill(null);
+  }
+
+  public setActiveTexture(unit: number): void {
+    if (this._activeTextureUnit !== unit) {
+      const gl =
+        this.gl ??
+        (this as unknown as { webglContext?: WebGLRenderingContext | WebGL2RenderingContext })
+          .webglContext;
+      if (gl?.activeTexture) {
+        gl.activeTexture((gl.TEXTURE0 ?? 0x84c0) + unit);
+      }
+      this._activeTextureUnit = unit;
+    }
+  }
+
+  public setCullFaceEnabled(enabled: boolean): void {
+    if (this._stateCullFaceEnabled !== enabled) {
+      const gl =
+        this.gl ??
+        (this as unknown as { webglContext?: WebGLRenderingContext | WebGL2RenderingContext })
+          .webglContext;
+      if (gl) {
+        const cullFace = gl.CULL_FACE ?? 0x0b44;
+        if (enabled) gl.enable?.(cullFace);
+        else gl.disable?.(cullFace);
+      }
+      this._stateCullFaceEnabled = enabled;
+    }
+  }
+
+  public bindTextureUnit(unit: number, target: number, texture: WebGLTexture | null): void {
+    const gl =
+      this.gl ??
+      (this as unknown as { webglContext?: WebGLRenderingContext | WebGL2RenderingContext })
+        .webglContext;
+    if (!gl) return;
+    const tex2D = gl.TEXTURE_2D ?? 0x0de1;
+    const texCube = gl.TEXTURE_CUBE_MAP ?? 0x8513;
+    const tex2DArray = 0x8c1a;
+
+    if (unit < 0 || unit >= 32) {
+      gl.activeTexture?.((gl.TEXTURE0 ?? 0x84c0) + unit);
+      gl.bindTexture?.(target, texture);
+      return;
+    }
+    this.setActiveTexture(unit);
+
+    if (target === tex2D) {
+      if (this._boundTexCube[unit] !== null) {
+        gl.bindTexture?.(texCube, null);
+        this._boundTexCube[unit] = null;
+      }
+      if (this._boundTex2DArray[unit] !== null) {
+        gl.bindTexture?.(tex2DArray, null);
+        this._boundTex2DArray[unit] = null;
+      }
+      if (this._boundTex2D[unit] !== texture) {
+        gl.bindTexture?.(tex2D, texture);
+        this._boundTex2D[unit] = texture;
+      }
+    } else if (target === texCube) {
+      if (this._boundTex2D[unit] !== null) {
+        gl.bindTexture?.(tex2D, null);
+        this._boundTex2D[unit] = null;
+      }
+      if (this._boundTex2DArray[unit] !== null) {
+        gl.bindTexture?.(tex2DArray, null);
+        this._boundTex2DArray[unit] = null;
+      }
+      if (this._boundTexCube[unit] !== texture) {
+        gl.bindTexture?.(texCube, texture);
+        this._boundTexCube[unit] = texture;
+      }
+    } else if (target === tex2DArray) {
+      if (this._boundTex2D[unit] !== null) {
+        gl.bindTexture?.(tex2D, null);
+        this._boundTex2D[unit] = null;
+      }
+      if (this._boundTexCube[unit] !== null) {
+        gl.bindTexture?.(texCube, null);
+        this._boundTexCube[unit] = null;
+      }
+      if (this._boundTex2DArray[unit] !== texture) {
+        gl.bindTexture?.(target, texture);
+        this._boundTex2DArray[unit] = texture;
+      }
+    } else {
+      gl.bindTexture?.(target, texture);
+    }
   }
 
   /**

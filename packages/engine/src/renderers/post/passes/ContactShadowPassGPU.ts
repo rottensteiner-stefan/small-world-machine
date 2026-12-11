@@ -120,6 +120,11 @@ export class ContactShadowPassGPU implements PostEffectPass {
     lyV /= len;
     lzV /= len;
 
+    // Detect orthographic projection (projMatrix[15] === 1; perspective has 0)
+    const isOrtho = Math.abs(projMatrix[15] ?? 0) > 0.5 ? 1.0 : 0.0;
+    const projOffsetX = isOrtho > 0.5 ? (projMatrix[12] ?? 0.0) : 0.0;
+    const projOffsetY = isOrtho > 0.5 ? (projMatrix[13] ?? 0.0) : 0.0;
+
     // Pack uniform data
     this._uniformData[0] = near;
     this._uniformData[1] = far;
@@ -134,9 +139,9 @@ export class ContactShadowPassGPU implements PostEffectPass {
     this._uniformData[10] = cs.fadeDistance;
     this._uniformData[11] = cs.bias;
     this._uniformData[12] = cs.raySteps;
-    this._uniformData[13] = 0.0;
-    this._uniformData[14] = 0.0;
-    this._uniformData[15] = 0.0;
+    this._uniformData[13] = isOrtho;
+    this._uniformData[14] = projOffsetX;
+    this._uniformData[15] = projOffsetY;
     this._device.queue.writeBuffer(this._uniformBuffer, 0, this._uniformData);
 
     const pass = ce.beginComputePass({ label: "ContactShadowPassGPU" });

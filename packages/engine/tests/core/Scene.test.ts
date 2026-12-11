@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Scene } from "../../src/core/Scene.js";
 import { Object3D } from "../../src/core/Object3D.js";
 import { Behavior } from "../../src/core/behaviors/Behavior.js";
+import { BoundingBox } from "../../src/physix/BoundingBox.js";
+import { Vector3D } from "../../src/math/Vector3D.js";
+import { Cube } from "../../src/geometry/Cube.js";
 
 /** Minimal countable behavior for lifecycle tests. */
 class CountingBehavior extends Behavior {
@@ -212,5 +215,62 @@ describe("Scene.update matrix pass", () => {
     expect(child.position.x).toBe(2);
     expect(child.getWorldPosition().x).toBeCloseTo(3);
     expect(parent.getWorldPosition().x).toBeCloseTo(1);
+  });
+});
+
+describe("Scene.updateDynamicOctree fat-AABB hysteresis", () => {
+  it("skips stationary dynamic objects and avoids traversing static subtrees", () => {
+    const scene = new Scene();
+    scene.initOctrees(new BoundingBox(new Vector3D(-100, -100, -100), new Vector3D(100, 100, 100)));
+
+    // 100 static meshes
+    const cubeGeo = new Cube({ size: 1 }).getGeometryData();
+    for (let i = 0; i < 100; i++) {
+      const staticMesh = new Object3D(`static_${i}`);
+      staticMesh.isStatic = true;
+      staticMesh.geometry = cubeGeo;
+      staticMesh.position.set(i * 2 - 100, 0, 0);
+      scene.add(staticMesh);
+    }
+
+    // 20 dynamic meshes
+    const dynamicObjects: Object3D[] = [];
+    for (let i = 0; i < 20; i++) {
+      const dyn = new Object3D(`dyn_${i}`);
+      dyn.isStatic = false;
+      dyn.geometry = cubeGeo;
+      dyn.position.set(0, i * 2, 0);
+      scene.add(dyn);
+      dynamicObjects.push(dyn);
+    }
+
+    // First frame populates the dynamic octree
+    scene.update(1 / 60);
+    expect(scene.dynamicOctree).toBeDefined();
+
+    const initialHits: Object3D[] = [];
+    scene.dynamicOctree!.queryVolume(
+      new BoundingBox(new Vector3D(-5, -5, -5), new Vector3D(5, 50, 5)),
+      initialHits,
+    );
+    expect(initialHits.length).toBeGreaterThanOrEqual(10);
+
+    // Track calls to Octree.insert during stationary frames
+    const insertSpy = vi.spyOn(scene.dynamicOctree!, "insert");
+    const removeSpy = vi.spyOn(scene.dynamicOctree!, "remove");
+
+    // Second frame: objects are stationary, so fat-AABB hysteresis skips all octree insertions/removals
+    scene.update(1 / 60);
+    expect(insertSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    // Move one dynamic object far outside its fat margin
+    dynamicObjects[0]!.position.set(50, 50, 50);
+    dynamicObjects[0]!.updateMatrixWorld();
+    scene.update(1 / 60);
+
+    // Only the moved object is reinserted
+    expect(removeSpy).toHaveBeenCalledWith(dynamicObjects[0]);
+    expect(insertSpy).toHaveBeenCalledWith(dynamicObjects[0]);
   });
 });

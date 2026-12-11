@@ -78,6 +78,15 @@ uniform vec4 u_fogVolumeMaskInfo[16]; // x: 1 when this volume has a bound mask,
 
 out vec4 fragColor;
 
+// Henyey-Greenstein phase function with guarded base to prevent NaNs
+float hgPhase(float cosTheta, float g) {
+    float safeG = clamp(g, -0.95, 0.95);
+    float g2 = safeG * safeG;
+    float base = max(1.0 + g2 - 2.0 * safeG * cosTheta, 1e-4);
+    float denom = 12.566370614359172 * base * sqrt(base);
+    return (1.0 - g2) / denom;
+}
+
 // Shadow term of spot `s` at a point in the air: 2x2 hardware PCF, same projection/depth convention as
 // the lit surfaces in light_calc.frag.glsl, no normal offset (the sample is not on a surface). Points
 // outside the map count as lit.
@@ -152,8 +161,10 @@ float sampleShadow(vec3 pos) {
     }
 
     int numCascades = int(u_dirShadowInfo.w);
+    vec4 fwdW = u_invViewProj * vec4(0.0, 0.0, 1.0, 1.0);
+    vec3 camFwd = normalize(fwdW.xyz / fwdW.w - u_camPos);
+    float viewDist = dot(pos - u_camPos, camFwd);
     int cascadeIndex = numCascades - 1;
-    float viewDist = length(u_camPos - pos);
 
     for (int c = 0; c < 4; c++) {
         if (c >= numCascades) break;
@@ -222,11 +233,12 @@ void main() {
     // the samples sit at fixed mid-step positions (deterministic volume for golden screenshots).
     // The sun phase depends only on the ray direction: evaluate it once, not per step.
     float cosSun = dot(rayDir, normalize(u_sunDir));
-    float sunPhase = (1.0 - g * g) / (12.566370614359172 * max(pow(1.0 + g * g - 2.0 * g * cosSun, 1.5), 0.00001));
+    float sunPhase = hgPhase(cosSun, g);
 
     float jitter = mix(0.5, getIGN(gl_FragCoord.xy), clamp(u_jitter * 4.0, 0.0, 1.0));
     vec3 accumulatedLight = vec3(0.0);
     float transmittance = 1.0;
+    float accumTau = 0.0;
 
     for (int i = 0; i < 32; i++) {
         if (i >= steps) break;
@@ -339,7 +351,7 @@ void main() {
             float maxRange = u_pointLightPos[p].w;
             if (maxRange > 0.0 && lightDist >= maxRange) continue;
             vec3 ldir = toLight / lightDist;
-            float phase = (1.0 - g * g) / (12.566370614359172 * max(pow(1.0 + g * g - 2.0 * g * dot(ldir, rayDir), 1.5), 0.00001));
+            float phase = hgPhase(dot(ldir, rayDir), g);
             float ratio = lightDist / max(maxRange, 0.001);
             float window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
             float atten = (window * window) / (1.0 + lightDist * lightDist);
@@ -359,8 +371,8 @@ void main() {
             float cosOuter = u_spotLightParams[s].x;
             float cosInner = u_spotLightParams[s].y;
             if (theta <= cosOuter) continue;
-            float cone = smoothstep(cosOuter, cosInner, theta);
-            float phase = (1.0 - g * g) / (12.566370614359172 * max(pow(1.0 + g * g - 2.0 * g * dot(ldir, rayDir), 1.5), 0.00001));
+            float cone = clamp((theta - cosOuter) / max(cosInner - cosOuter, 0.0001), 0.0, 1.0);
+            float phase = hgPhase(dot(ldir, rayDir), g);
             float atten = 1.0 / (1.0 + lightDist * lightDist);
             if (maxDist > 0.0) {
                 atten *= pow(clamp(1.0 - lightDist / maxDist, 0.0, 1.0), max(u_spotLightParams[s].w, 1.0));
@@ -376,18 +388,27 @@ void main() {
         float stepTau = clamp(stepOpticalDepth, 0.0, 10.0);
         float stepTransmittance = exp(-stepTau);
 
-        // Decima Powder effect: forward-scattering highlights along edges
-        float powder = mix(1.0, 1.0 - exp(-stepTau * 2.0), 0.35);
+        // Decima Powder effect: cumulative optical depth (slice-count-invariant), applies only to sun in-scattering
+        float powder = mix(1.0, 1.0 - exp(-2.0 * (accumTau + stepTau)), 0.35);
 
         // Directional sunlight in-scattering
         vec3 sunScattering = shadow * u_sunColor * sunPhase * elemFactorG;
 
-        vec3 directScattering = (localLightScatter + sunScattering) * powder;
+        vec3 directScattering = localLightScatter + sunScattering * powder;
         vec3 ambientScattering = skyAmbient * (u_ambientInject * u_fogColor) * elemFactorG + volumeScatter;
-        vec3 stepLight = directScattering + ambientScattering;
+        vec3 totalScatter = directScattering + ambientScattering;
 
-        accumulatedLight += transmittance * stepLight * (1.0 - stepTransmittance);
+        // Analytic in-scatter integral S * (1 - T) / sigma_t with 3-term Taylor fallback for small stepTau
+        vec3 stepRadiance;
+        if (stepTau > 1e-3) {
+            stepRadiance = totalScatter * ((1.0 - stepTransmittance) / max(localDensity, 1e-6));
+        } else {
+            stepRadiance = totalScatter * (dt * (1.0 - 0.5 * stepTau + (stepTau * stepTau) * (1.0 / 6.0)));
+        }
+
+        accumulatedLight += transmittance * stepRadiance;
         transmittance *= stepTransmittance;
+        accumTau += stepTau;
 
         if (transmittance < 0.001) break;
     }

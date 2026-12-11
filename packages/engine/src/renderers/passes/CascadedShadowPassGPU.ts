@@ -7,7 +7,7 @@ import {
 } from "../../core/materials/index.js";
 import { EvsmMomentMaterial } from "../../core/materials/EvsmMomentMaterial.js";
 import type { Texture } from "../../core/textures/index.js";
-import { MaterialType, ShadowMode, Topology } from "../../enums/index.js";
+import { MaterialType, NormalTargetMode, ShadowMode, Topology } from "../../enums/index.js";
 import type { WebGPURenderer } from "../WebGPU/WebGPURenderer.js";
 import { VIEW_SLOT_CASCADE_BASE } from "../WebGPU/WebGPURenderer.js";
 import type { RenderPass } from "../index.js";
@@ -45,10 +45,6 @@ export class CascadedShadowPassGPU implements RenderPass {
    * pipeline (built fresh per call from the SAME `currentColorTargetFormat`) in whichever context
    * didn't match that first one, which WebGPU rejects as an attachment-state mismatch.
    */
-  private _dummyTargets = new Map<
-    GPUTextureFormat,
-    { tex: GPUTexture; view: GPUTextureView; resolution: number }
-  >();
   private _dirShadowTexView?: GPUTextureView;
   private _cascadeLayerViews: GPUTextureView[] = [];
   private _cachedFbo?: GPUTexture | undefined;
@@ -447,22 +443,6 @@ export class CascadedShadowPassGPU implements RenderPass {
     // Every cascade is a full shadowResolution² layer, so one texel is the same NDC size in all.
     this._lineDepthMaterial.shadowTexelNdc = 2 / dLight.shadowResolution;
 
-    // The dummy color attachment must match the depth attachment's size, so it follows the
-    // shadow resolution (a resolution change used to leave the first frame's size in place).
-    const dummyFormat = renderer.currentColorTargetFormat;
-    let dummy = this._dummyTargets.get(dummyFormat);
-    if (!dummy || dummy.resolution !== dLight.shadowResolution) {
-      if (dummy) renderer.deferDestroyTexture(dummy.tex);
-      const tex = renderer.gpuDevice!.createTexture({
-        size: [dLight.shadowResolution, dLight.shadowResolution],
-        format: dummyFormat,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-      dummy = { tex, view: tex.createView(), resolution: dLight.shadowResolution };
-      this._dummyTargets.set(dummyFormat, dummy);
-    }
-    const dummyTargetView = dummy.view;
-
     let fbo = renderer.shadowMaps.get(dLight) as GPUTexture | undefined;
     // Resolution / cascade count are live properties of the light: a map built for other values
     // would be sampled with the wrong layout (or fail `createView` on a missing array layer).
@@ -566,13 +546,7 @@ export class CascadedShadowPassGPU implements RenderPass {
       );
 
       const rp = ce.beginRenderPass({
-        colorAttachments: [
-          {
-            view: dummyTargetView,
-            loadOp: "clear",
-            storeOp: "store",
-          },
-        ],
+        colorAttachments: [],
         depthStencilAttachment: {
           view: this._cascadeLayerViews[i]!,
           depthClearValue: 1.0,
@@ -627,6 +601,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
           if (_split.instanced.length > 0) {
@@ -640,6 +616,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
           continue;
@@ -694,6 +672,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
           if (_split.instanced.length > 0) {
@@ -707,6 +687,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
         }
@@ -729,6 +711,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
           if (group.instanced.length > 0) {
@@ -742,6 +726,8 @@ export class CascadedShadowPassGPU implements RenderPass {
               cascadeCam.viewMatrix,
               topology,
               batch!.wireframeMode,
+              NormalTargetMode.NONE,
+              "depth-only",
             );
           }
         }
@@ -843,5 +829,16 @@ export class CascadedShadowPassGPU implements RenderPass {
       this._bindGroupNeedsShadowRebuild = false;
       this._evsmBindGroupNeedsRebuild = false;
     }
+  }
+
+  public destroy(): void {
+    if (this._evsmTex) {
+      this._evsmTex.destroy();
+      this._evsmTex = undefined;
+      this._evsmTexView = undefined;
+      this._evsmLayerViews = [];
+    }
+    this._cachedFbo = undefined;
+    this._cascadeLayerViews = [];
   }
 }

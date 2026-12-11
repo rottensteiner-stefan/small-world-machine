@@ -111,10 +111,20 @@ int computeClusterCellIndex(vec3 viewPos, vec3 worldPos, vec4 clusterDims, vec2 
     int cellY = min(int(gl_FragCoord.y / tileSizePx.y), dims.y - 1);
     vec3 vpR3 = vec3(u_vp[0][3], u_vp[1][3], u_vp[2][3]);
     vec3 vpR2 = -vec3(u_vp[0][2], u_vp[1][2], u_vp[2][2]);
-    vec3 camFwd = dot(vpR3, vpR3) > 1e-8 ? vpR3 : (vpR2 / max(length(vpR2), 1e-6));
-    float viewDist = clamp(dot(worldPos - viewPos, camFwd), cameraNearFar.x, cameraNearFar.y);
-    float logRatio = max(log(cameraNearFar.y / cameraNearFar.x), 1e-6);
-    float sliceF = floor(log(viewDist / cameraNearFar.x) * clusterDims.z / logRatio);
+    bool isOrtho = dot(vpR3, vpR3) <= 1e-8;
+    vec3 camFwd = isOrtho ? (vpR2 / max(length(vpR2), 1e-6)) : vpR3;
+    float rawViewDist = dot(worldPos - viewPos, camFwd);
+    float sliceF;
+    if (isOrtho) {
+        float t = clamp((rawViewDist - cameraNearFar.x) / max(cameraNearFar.y - cameraNearFar.x, 1e-6), 0.0, 1.0);
+        sliceF = floor(t * clusterDims.z);
+    } else {
+        float safeNear = max(cameraNearFar.x, 1e-4);
+        float safeFar = max(cameraNearFar.y, safeNear + 1e-3);
+        float viewDist = clamp(rawViewDist, safeNear, safeFar);
+        float logRatio = max(log(safeFar / safeNear), 1e-6);
+        sliceF = floor(log(viewDist / safeNear) * clusterDims.z / logRatio);
+    }
     int cellZ = min(int(max(sliceF, 0.0)), dims.z - 1);
     return cellX + dims.x * (cellY + dims.y * cellZ);
 }

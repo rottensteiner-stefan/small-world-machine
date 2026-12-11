@@ -236,6 +236,10 @@ export interface WaterQuadtreeStats {
   readonly activeTriangleCount: number;
   readonly originX: number;
   readonly originZ: number;
+  /** Number of 2:1 balancing splits aborted due to node pool exhaustion. */
+  readonly balanceAborted: number;
+  /** Number of visible frustum leaves dropped due to leaf tile pool exhaustion. */
+  readonly leavesDropped: number;
 }
 
 /**
@@ -293,6 +297,21 @@ export class WaterQuadtree {
   private _originZ: number = 0;
   private _activeLeafCount: number = 0;
   private _activeTriangleCount: number = 0;
+  private readonly _stats: {
+    activeLeafCount: number;
+    activeTriangleCount: number;
+    originX: number;
+    originZ: number;
+    balanceAborted: number;
+    leavesDropped: number;
+  } = {
+    activeLeafCount: 0,
+    activeTriangleCount: 0,
+    originX: 0,
+    originZ: 0,
+    balanceAborted: 0,
+    leavesDropped: 0,
+  };
 
   constructor(options: WaterQuadtreeOptions = {}) {
     const {
@@ -320,7 +339,11 @@ export class WaterQuadtree {
 
     this._variants = buildWaterTileVariants(this.tileSegments, this.maxWaveHeight);
     this._maxLeaves = Math.max(16, Math.floor(maxActiveLeaves));
-    this._maxNodes = Math.max(DEFAULT_MAX_NODES, this._maxLeaves * 6);
+    this._maxNodes = Math.max(
+      DEFAULT_MAX_NODES,
+      this._maxLeaves * 6,
+      (1 << Math.min(this.maxLevel, 6)) * 32,
+    );
 
     this._nodeCx = new Float64Array(this._maxNodes);
     this._nodeCz = new Float64Array(this._maxNodes);
@@ -411,13 +434,14 @@ export class WaterQuadtree {
 
     let changed = true;
     let balancePass = 0;
+    let balanceAborted = 0;
     while (changed && balancePass < this.maxLevel) {
       changed = false;
       balancePass++;
       for (let i = 0; i < this._nodeCount; i++) {
         if (this._nodeIsLeaf[i] !== 1) continue;
         const level = this._nodeLevel[i]!;
-        if (level >= this.maxLevel || this._nodeCount + 4 > this._maxNodes) continue;
+        if (level >= this.maxLevel) continue;
 
         const cx = this._nodeCx[i]!;
         const cz = this._nodeCz[i]!;
@@ -448,14 +472,19 @@ export class WaterQuadtree {
         }
 
         if (needsSplit) {
-          this._splitNode(i);
-          changed = true;
+          if (this._nodeCount + 4 <= this._maxNodes) {
+            this._splitNode(i);
+            changed = true;
+          } else {
+            balanceAborted++;
+          }
         }
       }
     }
 
     // 3. Emit visible frustum-culled leaves with exact N/E/S/W edge-stitching bitmasks.
     let activeCount = 0;
+    let leavesDropped = 0;
     let totalTris = 0;
     const probeEps = this._finestCellHalf() * 0.5;
 
@@ -470,7 +499,10 @@ export class WaterQuadtree {
       if (this.frustumCulling && !this._intersectsNodeFrustum(cx, cz, half)) {
         continue;
       }
-      if (activeCount >= this._maxLeaves) break;
+      if (activeCount >= this._maxLeaves) {
+        leavesDropped++;
+        continue;
+      }
 
       const level = this._nodeLevel[i]!;
       let edgeMask = WaterTileEdge.NONE;
@@ -521,12 +553,15 @@ export class WaterQuadtree {
     this._activeLeafCount = activeCount;
     this._activeTriangleCount = totalTris;
 
-    return {
-      activeLeafCount: activeCount,
-      activeTriangleCount: totalTris,
-      originX: this._originX,
-      originZ: this._originZ,
-    };
+    const stats = this._stats;
+    stats.activeLeafCount = activeCount;
+    stats.activeTriangleCount = totalTris;
+    stats.originX = this._originX;
+    stats.originZ = this._originZ;
+    stats.balanceAborted = balanceAborted;
+    stats.leavesDropped = leavesDropped;
+
+    return stats;
   }
 
   private _finestCellHalf(): number {
@@ -553,10 +588,12 @@ export class WaterQuadtree {
     const distSq = dx * dx + dy * dy + dz * dz;
     const splitRange = size * this.lodDistanceFactor;
 
+    // Reserve balance headroom so top-down passes don't starve 2:1 neighbor balancing
+    const balanceReserve = Math.min(256, Math.floor(this._maxNodes * 0.25));
     if (
       level >= this.maxLevel ||
       distSq > splitRange * splitRange ||
-      this._nodeCount + 4 > this._maxNodes
+      this._nodeCount + 4 > this._maxNodes - balanceReserve
     ) {
       this._nodeIsLeaf[nodeIdx] = 1;
       return;

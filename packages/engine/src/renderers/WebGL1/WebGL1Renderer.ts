@@ -667,35 +667,23 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
 
     // --- 3. Bind Textures ---
     if (shaderId === MaterialType.SKYBOX) {
-      this.gl.activeTexture(this.gl.TEXTURE0);
-      this.gl.bindTexture(this.gl.TEXTURE_2D, null); // Unbind 2D to prevent conflict
       const skyTex = texs["u_skybox"] as CubeTexture;
-      this.gl.bindTexture(
-        this.gl.TEXTURE_CUBE_MAP,
-        skyTex
-          ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
-          : this.defaultCubeTexture,
-      );
-      const uSkybox = u.get("u_skybox");
-      if (uSkybox) this.gl.uniform1i(uSkybox, 0);
+      const tex = skyTex
+        ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
+        : this.defaultCubeTexture;
+      this.bindTextureUnit(0, this.gl.TEXTURE_CUBE_MAP, tex);
     } else {
       for (const [uniformName, unit] of cache.samplerUnits) {
         const loc = u.get(uniformName);
         if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
 
-        this.gl.activeTexture(this.gl.TEXTURE0 + unit);
-        // Cube-vs-2D is a property of the sampler's declared GLSL type, not its name -- any
-        // samplerCube uniform (u_envMap today, potentially others in future materials) needs
-        // the cube-texture fallback path, not just one hardcoded name.
         if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
-          this.gl.bindTexture(this.gl.TEXTURE_2D, null);
           const ct = texs[uniformName] as CubeTexture;
-          this.gl.bindTexture(
-            this.gl.TEXTURE_CUBE_MAP,
-            ct ? this._textures.getWebGLCubeTexture(ct, this._quality) : this.defaultCubeTexture,
-          );
+          const tex = ct
+            ? this._textures.getWebGLCubeTexture(ct, this._quality)
+            : this.defaultCubeTexture;
+          this.bindTextureUnit(unit, this.gl.TEXTURE_CUBE_MAP, tex);
         } else {
-          this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, null);
           const t = (uniformName === "u_brdfLUT" ? scene.brdfLUT : texs[uniformName]) as Texture;
           let fallback: WebGLTexture = this.defaultTexture;
           if (uniformName === "u_normalMap") {
@@ -703,12 +691,9 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
           } else if (uniformName === "u_opaqueMap") {
             fallback = this._opaqueTexture ?? this.defaultTexture;
           }
-          this.gl.bindTexture(
-            this.gl.TEXTURE_2D,
-            t ? this._textures.getWebGLTexture(t, this._quality) : fallback,
-          );
+          const tex = t ? this._textures.getWebGLTexture(t, this._quality) : fallback;
+          this.bindTextureUnit(unit, this.gl.TEXTURE_2D, tex);
         }
-        this.gl.uniform1i(loc, unit);
       }
     }
 
@@ -843,10 +828,15 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
 
         if (isSkinnedMesh(o) && o.skeleton) {
           const boneMatrices = o.boneMatrices;
-          const boneLoc =
-            u.get("u_boneMatrices[0]") ??
-            this.gl.getUniformLocation(cache.prog, "u_boneMatrices") ??
-            undefined;
+          let boneLoc = u.get("u_boneMatrices[0]");
+          if (boneLoc === undefined) {
+            if (!u.has("u_boneMatrices")) {
+              boneLoc = this.gl.getUniformLocation(cache.prog, "u_boneMatrices") ?? undefined;
+              u.set("u_boneMatrices", boneLoc);
+            } else {
+              boneLoc = u.get("u_boneMatrices");
+            }
+          }
           if (boneLoc) {
             // Clamp to the shader's fixed-size array (u_boneMatrices[64]); uploading past the
             // declared size would write over following uniforms. Mirror of WebGL2Renderer.
@@ -1277,33 +1267,26 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
     manifest: RenderManifest,
     scene: Scene | undefined,
   ): void {
-    const gl = this.gl;
     const u = cache.uniforms;
     const texs = manifest.textures;
     for (const [uniformName, unit] of cache.samplerUnits) {
       const loc = u.get(uniformName);
       if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      if (gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
-        gl.bindTexture(gl.TEXTURE_2D, null);
+      if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
         const ct = texs[uniformName] as CubeTexture;
-        gl.bindTexture(
-          gl.TEXTURE_CUBE_MAP,
-          ct ? this._textures.getWebGLCubeTexture(ct, this._quality) : this.defaultCubeTexture,
-        );
+        const tex = ct
+          ? this._textures.getWebGLCubeTexture(ct, this._quality)
+          : this.defaultCubeTexture;
+        this.bindTextureUnit(unit, this.gl.TEXTURE_CUBE_MAP, tex);
       } else {
-        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
         const t = (uniformName === "u_brdfLUT" ? scene?.brdfLUT : texs[uniformName]) as Texture;
         let fallback: WebGLTexture = this.defaultTexture;
         if (uniformName === "u_normalMap") fallback = this.defaultNormalMap;
         else if (uniformName === "u_opaqueMap")
           fallback = this._opaqueTexture ?? this.defaultTexture;
-        gl.bindTexture(
-          gl.TEXTURE_2D,
-          t ? this._textures.getWebGLTexture(t, this._quality) : fallback,
-        );
+        const tex = t ? this._textures.getWebGLTexture(t, this._quality) : fallback;
+        this.bindTextureUnit(unit, this.gl.TEXTURE_2D, tex);
       }
-      gl.uniform1i(loc, unit);
     }
   }
 

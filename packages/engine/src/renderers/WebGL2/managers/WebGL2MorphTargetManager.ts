@@ -143,6 +143,8 @@ export class WebGL2MorphTargetManager {
   private readonly _tfPrograms = new Map<number, TFProgramEntry>();
   private readonly _visitedThisFrame = new Set<Object3D>();
   private readonly _dirtyEntries: ObjectMorphEntry[] = [];
+  private readonly _tfScratch: ObjectMorphEntry[] = [];
+  private readonly _cpuScratch: ObjectMorphEntry[] = [];
 
   private _useTransformFeedback: boolean | undefined = undefined;
   private _maxTexSize: number = 2048;
@@ -164,55 +166,84 @@ export class WebGL2MorphTargetManager {
     scene: Scene,
     lights: LightDataInterface,
   ): void {
+    const morphed = scene.morphedMeshes;
+    if (morphed !== undefined && morphed.length === 0) {
+      return;
+    }
+
     this._ensureCapabilities(gl);
     this._visitedThisFrame.clear();
     let dirtyCount = 0;
 
-    const batches = renderList.opaqueBatches;
-    for (let i = 0; i < batches.length; i++) {
-      const objs = batches[i]!.objects;
-      for (let j = 0; j < objs.length; j++) {
-        const entry = this._evaluateObject(gl, objs[j]!);
+    if (morphed !== undefined) {
+      for (let i = 0; i < morphed.length; i++) {
+        const obj = morphed[i]!;
+        if (!obj.isVisible) continue;
+        const entry = this._evaluateObject(gl, obj);
         if (entry) this._dirtyEntries[dirtyCount++] = entry;
       }
-    }
-
-    const transparent = renderList.transparent;
-    for (let i = 0; i < transparent.length; i++) {
-      const entry = this._evaluateObject(gl, transparent[i]!);
-      if (entry) this._dirtyEntries[dirtyCount++] = entry;
-    }
-
-    let hasShadows = lights.dLight?.castShadow === true;
-    if (!hasShadows) {
-      for (let i = 0; i < lights.sLights.length; i++) {
-        if (lights.sLights[i]!.castShadow) {
-          hasShadows = true;
-          break;
+    } else {
+      const batches = renderList.opaqueBatches;
+      for (let i = 0; i < batches.length; i++) {
+        const objs = batches[i]!.objects;
+        for (let j = 0; j < objs.length; j++) {
+          const entry = this._evaluateObject(gl, objs[j]!);
+          if (entry) this._dirtyEntries[dirtyCount++] = entry;
         }
       }
-    }
-    if (!hasShadows) {
-      for (let i = 0; i < lights.pLights.length; i++) {
-        if (lights.pLights[i]!.castShadow) {
-          hasShadows = true;
-          break;
+
+      const transparent = renderList.transparent;
+      for (let i = 0; i < transparent.length; i++) {
+        const entry = this._evaluateObject(gl, transparent[i]!);
+        if (entry) this._dirtyEntries[dirtyCount++] = entry;
+      }
+
+      let hasShadows = lights.dLight?.castShadow === true;
+      if (!hasShadows) {
+        for (let i = 0; i < lights.sLights.length; i++) {
+          if (lights.sLights[i]!.castShadow) {
+            hasShadows = true;
+            break;
+          }
         }
       }
-    }
-    if (hasShadows) {
-      dirtyCount = this._collectShadowCasters(gl, scene.root, dirtyCount);
+      if (!hasShadows) {
+        for (let i = 0; i < lights.pLights.length; i++) {
+          if (lights.pLights[i]!.castShadow) {
+            hasShadows = true;
+            break;
+          }
+        }
+      }
+      if (hasShadows) {
+        dirtyCount = this._collectShadowCasters(gl, scene.root, dirtyCount);
+      }
     }
 
     this._dirtyEntries.length = dirtyCount;
     if (dirtyCount === 0) return;
 
-    if (this._useTransformFeedback) {
-      this._runTransformFeedbackPass(gl, geometryMgr, dirtyCount);
-    } else {
-      this._runCpuFallbackPass(gl, dirtyCount);
+    this._tfScratch.length = 0;
+    this._cpuScratch.length = 0;
+    for (let i = 0; i < dirtyCount; i++) {
+      const entry = this._dirtyEntries[i]!;
+      if (entry.cpuOut) {
+        this._cpuScratch.push(entry);
+      } else {
+        this._tfScratch.push(entry);
+      }
     }
+
+    if (this._tfScratch.length > 0) {
+      this._runTransformFeedbackPass(gl, geometryMgr, this._tfScratch);
+    }
+    if (this._cpuScratch.length > 0) {
+      this._runCpuFallbackPass(gl, this._cpuScratch);
+    }
+
     this._dirtyEntries.length = 0;
+    this._tfScratch.length = 0;
+    this._cpuScratch.length = 0;
   }
 
   private _collectShadowCasters(
@@ -332,15 +363,15 @@ export class WebGL2MorphTargetManager {
   private _runTransformFeedbackPass(
     gl: WebGL2RenderingContext,
     geometryMgr: WebGLBufferManager,
-    count: number,
+    entries: readonly ObjectMorphEntry[],
   ): void {
     gl.bindVertexArray(null);
     gl.enable(gl.RASTERIZER_DISCARD);
 
     let lastProg: WebGLProgram | undefined;
 
-    for (let i = 0; i < count; i++) {
-      const entry = this._dirtyEntries[i]!;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
       const staticGeo = this._geoEntries.get(entry.geo)!;
       if (staticGeo.vertexCount === 0) continue;
 
@@ -436,9 +467,12 @@ export class WebGL2MorphTargetManager {
     gl.disable(gl.RASTERIZER_DISCARD);
   }
 
-  private _runCpuFallbackPass(gl: WebGL2RenderingContext, count: number): void {
-    for (let i = 0; i < count; i++) {
-      const entry = this._dirtyEntries[i]!;
+  private _runCpuFallbackPass(
+    gl: WebGL2RenderingContext,
+    entries: readonly ObjectMorphEntry[],
+  ): void {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
       const out = entry.cpuOut!;
       MorphTargetBlender.blend(entry.geo, entry.cachedWeights, out);
 
@@ -499,6 +533,25 @@ export class WebGL2MorphTargetManager {
     const totalTexels = Math.max(1, totalSlices * vertexCount);
     const deltaTexWidth = Math.min(this._maxTexSize, totalTexels);
     const deltaTexHeight = Math.max(1, Math.ceil(totalTexels / deltaTexWidth));
+
+    if (deltaTexHeight > this._maxTexSize) {
+      console.warn(
+        `[WebGL2MorphTargetManager] Morph target texture height (${deltaTexHeight}) exceeds maxTexSize (${this._maxTexSize}); falling back to CPU blending.`,
+      );
+      staticGeo = {
+        vertexCount,
+        targetCount,
+        hasNormals,
+        hasTangents,
+        deltaTex: undefined,
+        deltaTexWidth: 1,
+        metaTex: undefined,
+        refCount: 1,
+      };
+      this._geoEntries.set(geo, staticGeo);
+      return staticGeo;
+    }
+
     const deltaData = new Float32Array(deltaTexWidth * deltaTexHeight * 4);
     const metaData = new Int32Array(Math.max(1, targetCount) * 4);
     let texelCursor = 0;
@@ -625,7 +678,8 @@ export class WebGL2MorphTargetManager {
   ): ObjectMorphEntry {
     const staticGeo = this._getOrCreateStaticGeo(gl, geo);
     const vCount = staticGeo.vertexCount;
-    const usage = this._useTransformFeedback ? gl.DYNAMIC_COPY : gl.DYNAMIC_DRAW;
+    const useTF = this._useTransformFeedback && staticGeo.deltaTex !== undefined;
+    const usage = useTF ? gl.DYNAMIC_COPY : gl.DYNAMIC_DRAW;
 
     const outPosVbo = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, outPosVbo);
@@ -651,7 +705,7 @@ export class WebGL2MorphTargetManager {
     const weightsTexHeight = Math.max(1, Math.ceil(staticGeo.targetCount / weightsTexWidth));
     const stagingWeights = new Float32Array(weightsTexWidth * weightsTexHeight);
 
-    if (this._useTransformFeedback) {
+    if (useTF) {
       weightsTex = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, weightsTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -672,7 +726,7 @@ export class WebGL2MorphTargetManager {
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
-    const cpuOut: MorphBlendTarget | undefined = this._useTransformFeedback
+    const cpuOut: MorphBlendTarget | undefined = useTF
       ? undefined
       : {
           positions: new Float32Array(vCount * 3),

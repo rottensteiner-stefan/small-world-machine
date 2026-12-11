@@ -72,6 +72,7 @@ export class PostFxChain {
     width: 0,
     height: 0,
     vp: new Float32Array(16),
+    unjitteredVp: undefined,
     vMat: undefined,
     camPos: Vector3D.ZERO,
     near: 0.1,
@@ -189,6 +190,7 @@ export class PostFxChain {
     far: number,
     projMatrix: Float32Array | undefined,
     lights: LightDataInterface,
+    unjitteredVp?: Float32Array,
   ): void {
     this._frame++;
     const renderer = this._host;
@@ -206,6 +208,7 @@ export class PostFxChain {
     ctx.width = renderer.gpuCanvasContext.canvas.width;
     ctx.height = renderer.gpuCanvasContext.canvas.height;
     ctx.vp = vp;
+    ctx.unjitteredVp = unjitteredVp ?? vp;
     ctx.vMat = vMat;
     ctx.camPos = camPos;
     ctx.near = near;
@@ -277,7 +280,8 @@ export class PostFxChain {
       this._autoExposureView = undefined;
     }
 
-    if (hbaoNode && hbaoNode.enabled && renderer.opaqueDepthView && projMatrix) {
+    const isPerspective = projMatrix !== undefined && Math.abs(projMatrix[15] ?? 0) < 0.5;
+    if (hbaoNode && hbaoNode.enabled && renderer.opaqueDepthView && isPerspective) {
       ctx.element = hbaoNode;
       const p = this._getOrCreatePass(PostProcessingEffectType.HBAO, AOPassGPU);
       this._hbaoTextureView = p.execute(ctx) ?? undefined;

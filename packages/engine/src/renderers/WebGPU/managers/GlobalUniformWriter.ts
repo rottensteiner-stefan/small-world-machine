@@ -319,21 +319,36 @@ export class GlobalUniformWriter {
     gData[glob.cameraNearFar.index + 1] = far;
 
     // Clustered light culling metadata (see docs/adr/0007-clustered-lighting-webgl2-webgpu-only.md).
-    // resolution/tileSizePx/clusterDims must exactly match what ClusterCullPassGPU used to build
-    // pointClusterGrid/spotClusterGrid this frame -- see setSize()/_allocateClusterBuffers().
-    gData[glob.resolution.index] = this._host.gpuCanvasContext.canvas.width;
-    gData[glob.resolution.index + 1] = this._host.gpuCanvasContext.canvas.height;
-    // No projMatrix = orthographic / offscreen-reflection render (callers legitimately omit it):
-    // projScale is then the documented neutral 1.0 (the cluster/HZB footprint math has no
-    // perspective to undo). A *present* but malformed matrix already threw above.
+    // resolution/tileSizePx/clusterDims must exactly match what ClusterCullPassGPU uses to build
+    // pointClusterGrid/spotClusterGrid this pass -- main canvas uses canvas dims & configured
+    // tileSizePx; offscreen targets resolve active dims clamped to buffer capacity without realloc.
+    const activeTarget = this._host.activeRenderTarget ?? null;
+    const targetW = activeTarget
+      ? Math.max(1, activeTarget.width)
+      : this._host.gpuCanvasContext.canvas.width;
+    const targetH = activeTarget
+      ? Math.max(1, activeTarget.height)
+      : this._host.gpuCanvasContext.canvas.height;
+    const activeDims = activeTarget
+      ? (this._host.activeClusterDims ?? this._host.clusterDims)
+      : this._host.clusterDims;
+    const tileSizePx = activeTarget
+      ? this._host.activeClusterTileSizePx
+      : (this._host.quality.clusteredLighting?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE);
+    const tileSizeX = tileSizePx ? tileSizePx[0] : targetW / activeDims.x;
+    const tileSizeY = tileSizePx ? tileSizePx[1] : targetH / activeDims.y;
+
+    gData[glob.resolution.index] = targetW;
+    gData[glob.resolution.index + 1] = targetH;
+    // No projMatrix: projScale defaults to neutral 1.0. Perspective and orthographic cameras both
+    // pass projMatrix so projScale carries [2/(r-l), 2/(t-b)] or [cot(fovX/2), cot(fovY/2)].
     gData[glob.projScale.index] = projMatrix ? projMatrix[0]! : 1.0;
     gData[glob.projScale.index + 1] = projMatrix ? projMatrix[5]! : 1.0;
-    const tileSizePx = this._host.quality.clusteredLighting?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE;
-    gData[glob.tileSizePx.index] = tileSizePx[0];
-    gData[glob.tileSizePx.index + 1] = tileSizePx[1];
-    gData[glob.clusterDims.index] = this._host.clusterDims.x;
-    gData[glob.clusterDims.index + 1] = this._host.clusterDims.y;
-    gData[glob.clusterDims.index + 2] = this._host.clusterDims.z;
+    gData[glob.tileSizePx.index] = tileSizeX;
+    gData[glob.tileSizePx.index + 1] = tileSizeY;
+    gData[glob.clusterDims.index] = activeDims.x;
+    gData[glob.clusterDims.index + 1] = activeDims.y;
+    gData[glob.clusterDims.index + 2] = activeDims.z;
     gData[glob.clusterDims.index + 3] = this._host.clusterMaxLightsPerCluster;
 
     // shadowSoftness (WebGPU PCSS tuning): [penumbraScale, pcfMaxRadius, pad, pad].
@@ -400,7 +415,7 @@ export class GlobalUniformWriter {
         l.decay,
       );
     }
-    device.queue.writeBuffer(this._pointLightBuffer, 0, plData.subarray(0, plDataSize));
+    device.queue.writeBuffer(this._pointLightBuffer, 0, plData, 0, plDataSize);
 
     const slDataSize = Math.max(lights.sLights.length * SPOT_LIGHT_FLOATS, SPOT_LIGHT_FLOATS);
     if (this._scratchSpotLightData.length < slDataSize) {
@@ -432,7 +447,7 @@ export class GlobalUniformWriter {
       );
       MathPool.releaseVector(dir);
     }
-    device.queue.writeBuffer(this._spotLightBuffer, 0, slData.subarray(0, slDataSize));
+    device.queue.writeBuffer(this._spotLightBuffer, 0, slData, 0, slDataSize);
 
     const alDataSize = Math.max(lights.aLights.length * AREA_LIGHT_FLOATS, AREA_LIGHT_FLOATS);
     if (this._scratchAreaLightData.length < alDataSize) {
@@ -457,7 +472,7 @@ export class GlobalUniformWriter {
       setVec4(alData, off + 16, m[8]!, m[9]!, m[10]!, 0);
       setVec4(alData, off + 20, l.width / 2, l.height / 2, l.distance, l.decay);
     }
-    device.queue.writeBuffer(this._areaLightBuffer, 0, alData.subarray(0, alDataSize));
+    device.queue.writeBuffer(this._areaLightBuffer, 0, alData, 0, alDataSize);
   }
 
   public dispose(): void {

@@ -14,8 +14,8 @@
 #define GLASS_SPOT_SHADOW(i) 1.0
 #endif
     // --- Directional Light ---
-    vec3 L = normalize(u_dirLightDir);
-    vec3 H = normalize(V + L);
+    vec3 L = safeNormalize(u_dirLightDir, vec3(0.0, 1.0, 0.0));
+    vec3 H = safeNormalize(V + L, N);
     float dotNL = max(dot(N, L), 0.0);
     float dotNH = max(dot(N, H), 0.0);
     float dotVH = max(dot(V, H), 0.0);
@@ -39,8 +39,8 @@
         if (i >= u_numPointLights) break;
         vec3 lightVec = GLASS_POINT_POS(i) - v_worldPos;
         float dist = length(lightVec);
-        vec3 L_p = normalize(lightVec);
-        vec3 H_p = normalize(V + L_p);
+        vec3 L_p = lightVec / max(dist, 0.0001);
+        vec3 H_p = safeNormalize(V + L_p, N);
 
         // Same range window + decay law as the opaque PBR path (light_calc_pbr), so glass in front
         // of a surface is lit by the same light the surface is.
@@ -71,8 +71,8 @@
         if (i >= u_numSpotLights) break;
         vec3 lightVec = GLASS_SPOT_POS(i) - v_worldPos;
         float dist = length(lightVec);
-        vec3 L_s = normalize(lightVec);
-        vec3 H_s = normalize(V + L_s);
+        vec3 L_s = lightVec / max(dist, 0.0001);
+        vec3 H_s = safeNormalize(V + L_s, N);
 
         vec3 spotDir = normalize(GLASS_SPOT_DIR(i));
         float cosOuter = GLASS_SPOT_PARAMS(i).x;

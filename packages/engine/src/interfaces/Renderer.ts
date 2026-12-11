@@ -37,8 +37,10 @@ export interface Renderer {
     viewMatrix?: Float32Array,
     near?: number,
     far?: number,
-    /** The camera's raw projection matrix, used by HBAO to reconstruct view-space position from depth. */
+    /** The camera's raw projection matrix (perspective or orthographic) for depth-based passes. */
     projMatrix?: Float32Array,
+    /** The unjittered view-projection matrix (before TAA sub-pixel jitter) for temporal reprojection. */
+    unjitteredVpMatrix?: Float32Array,
   ): void;
 
   /**

@@ -110,7 +110,7 @@ export class HingeJoint extends Joint {
   private _axialInvInertia(body: Object3D | null, u: Vector3D): number {
     const rb = body?.rigidBody;
     if (!rb || rb.inverseMass <= 0) return 0;
-    return this._math.angularInvMass(rb, body!.rotation, u);
+    return this._math.angularInvMass(rb, body!.quaternion ?? body!.rotation, u);
   }
 
   /** Applies an angular impulse `j` along world axis `u`: +j to bodyA, -j to bodyB. */
@@ -120,12 +120,16 @@ export class HingeJoint extends Joint {
       const rbA = this.bodyA.rigidBody;
       if (rbA && rbA.inverseMass > 0) {
         torque.set(u.x * j, u.y * j, u.z * j);
-        this._math.applyAngularMomentum(rbA, this.bodyA.rotation, torque);
+        this._math.applyAngularMomentum(rbA, this.bodyA.quaternion ?? this.bodyA.rotation, torque);
       }
       const rbB = this.bodyB?.rigidBody;
       if (rbB && rbB.inverseMass > 0) {
         torque.set(-u.x * j, -u.y * j, -u.z * j);
-        this._math.applyAngularMomentum(rbB, this.bodyB!.rotation, torque);
+        this._math.applyAngularMomentum(
+          rbB,
+          this.bodyB!.quaternion ?? this.bodyB!.rotation,
+          torque,
+        );
       }
     } finally {
       MathPool.releaseVector(torque);

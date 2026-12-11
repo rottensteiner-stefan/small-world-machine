@@ -133,7 +133,7 @@ describe("GPUObjectRingBuffer", () => {
     expect(ring.pendingDestroy).toEqual([]);
   });
 
-  it("grows mid-frame on overflow instead of reusing a slot, keeping every draw on a unique offset", () => {
+  it("grows mid-frame on overflow without re-uploading dead prefix, resetting slot offset for the new buffer", () => {
     const device = makeMockDevice();
     const ring = new GPUObjectRingBuffer(
       device,
@@ -142,9 +142,16 @@ describe("GPUObjectRingBuffer", () => {
     );
     const oldBuffer = ring.buffer;
 
-    const offsets = ["A", "B", "C", "D"].map((k) => ring.acquireSlot(k).offset);
+    const slotA = ring.acquireSlot("A").offset;
+    const slotB = ring.acquireSlot("B").offset;
+    expect(slotA).toBe(0);
+    expect(slotB).toBe(ring.stride);
 
-    expect(new Set(offsets).size).toBe(4);
+    // Growing mid-frame allocates on the new buffer starting from offset 0
+    const slotC = ring.acquireSlot("C").offset;
+    const slotD = ring.acquireSlot("D").offset;
+    expect(slotC).toBe(0);
+    expect(slotD).toBe(ring.stride);
     expect(ring.capacity).toBeGreaterThanOrEqual(4);
     expect(ring.buffer).not.toBe(oldBuffer);
     expect(oldBuffer.destroy).not.toHaveBeenCalled();

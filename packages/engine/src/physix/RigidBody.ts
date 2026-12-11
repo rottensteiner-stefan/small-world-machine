@@ -1,4 +1,4 @@
-import { Vector3D, MathPool } from "../math/index.js";
+import { Vector3D, Quaternion, MathPool } from "../math/index.js";
 import { sharedRigidBodyMath } from "./RigidBodyMath.js";
 
 /**
@@ -16,6 +16,7 @@ export class RigidBody {
   public set mass(value: number) {
     this._mass = value;
     this._inverseMass = value > 0 ? 1.0 / value : 0;
+    this.invInertiaWorldValid = false;
   }
 
   /** Precalculated inverse mass for performance. */
@@ -63,29 +64,53 @@ export class RigidBody {
   private _cachedRotX: number = NaN;
   private _cachedRotY: number = NaN;
   private _cachedRotZ: number = NaN;
+  private _cachedRotW: number = NaN;
+  private _cachedRotIsQuat: boolean = false;
+  private _cachedInvMass: number = NaN;
+  private _cachedInvIx: number = NaN;
+  private _cachedInvIy: number = NaN;
+  private _cachedInvIz: number = NaN;
 
-  public updateInertiaWorld(rotation: Vector3D): void {
-    if (
-      this.invInertiaWorldValid &&
-      this._cachedRotX === rotation.x &&
-      this._cachedRotY === rotation.y &&
-      this._cachedRotZ === rotation.z
-    ) {
-      return;
-    }
-    this._cachedRotX = rotation.x;
-    this._cachedRotY = rotation.y;
-    this._cachedRotZ = rotation.z;
-
+  public updateInertiaWorld(orientation: Vector3D | Quaternion): void {
     const ix = this.inverseInertiaTensor.x;
     const iy = this.inverseInertiaTensor.y;
     const iz = this.inverseInertiaTensor.z;
+    const isQuat = orientation instanceof Quaternion;
+
+    if (
+      this.invInertiaWorldValid &&
+      this._cachedRotIsQuat === isQuat &&
+      this._cachedRotX === orientation.x &&
+      this._cachedRotY === orientation.y &&
+      this._cachedRotZ === orientation.z &&
+      (!isQuat || this._cachedRotW === orientation.w) &&
+      this._cachedInvMass === this._inverseMass &&
+      this._cachedInvIx === ix &&
+      this._cachedInvIy === iy &&
+      this._cachedInvIz === iz
+    ) {
+      return;
+    }
+
+    this._cachedRotIsQuat = isQuat;
+    this._cachedRotX = orientation.x;
+    this._cachedRotY = orientation.y;
+    this._cachedRotZ = orientation.z;
+    this._cachedRotW = isQuat ? orientation.w : NaN;
+    this._cachedInvMass = this._inverseMass;
+    this._cachedInvIx = ix;
+    this._cachedInvIy = iy;
+    this._cachedInvIz = iz;
+
     if (this._inverseMass <= 0 || (ix === 0 && iy === 0 && iz === 0)) {
       this.invInertiaWorld.fill(0);
       this.invInertiaWorldValid = true;
       return;
     }
-    if ((rotation.x === 0 && rotation.y === 0 && rotation.z === 0) || (ix === iy && iy === iz)) {
+    if (
+      (orientation.x === 0 && orientation.y === 0 && orientation.z === 0) ||
+      (ix === iy && iy === iz)
+    ) {
       this.invInertiaWorld[0] = ix;
       this.invInertiaWorld[1] = iy;
       this.invInertiaWorld[2] = iz;
@@ -96,21 +121,33 @@ export class RigidBody {
       return;
     }
 
-    // Convert YXZ Euler angles to unit quaternion
-    const rx = rotation.x * 0.5;
-    const ry = rotation.y * 0.5;
-    const rz = rotation.z * 0.5;
-    const cx = Math.cos(rx),
-      sx = Math.sin(rx);
-    const cy = Math.cos(ry),
-      sy = Math.sin(ry);
-    const cz = Math.cos(rz),
-      sz = Math.sin(rz);
+    let qx: number;
+    let qy: number;
+    let qz: number;
+    let qw: number;
 
-    const qx = cy * sx * cz + sy * cx * sz;
-    const qy = sy * cx * cz - cy * sx * sz;
-    const qz = cy * cx * sz - sy * sx * cz;
-    const qw = cy * cx * cz + sy * sx * sz;
+    if (isQuat) {
+      qx = orientation.x;
+      qy = orientation.y;
+      qz = orientation.z;
+      qw = orientation.w;
+    } else {
+      // Convert YXZ Euler angles to unit quaternion
+      const rx = orientation.x * 0.5;
+      const ry = orientation.y * 0.5;
+      const rz = orientation.z * 0.5;
+      const cx = Math.cos(rx),
+        sx = Math.sin(rx);
+      const cy = Math.cos(ry),
+        sy = Math.sin(ry);
+      const cz = Math.cos(rz),
+        sz = Math.sin(rz);
+
+      qx = cy * sx * cz + sy * cx * sz;
+      qy = sy * cx * cz - cy * sx * sz;
+      qz = cy * cx * sz - sy * sx * cz;
+      qw = cy * cx * cz + sy * sx * sz;
+    }
 
     // Rotation matrix elements from unit quaternion
     const x2 = qx + qx,
@@ -163,6 +200,7 @@ export class RigidBody {
     this._inverseInertia = value > 0 ? 1.0 / value : 0;
     this.inertiaTensor.set(value, value, value);
     this.inverseInertiaTensor.set(this._inverseInertia, this._inverseInertia, this._inverseInertia);
+    this.invInertiaWorldValid = false;
   }
 
   /** Precalculated inverse scalar inertia. */
@@ -177,6 +215,7 @@ export class RigidBody {
    * @param depth Size along Z axis.
    */
   public setInertiaForBox(width: number, height: number, depth: number): void {
+    this.invInertiaWorldValid = false;
     const m = this._mass;
     if (m <= 0) {
       this.inertiaTensor.set(0, 0, 0);
@@ -205,6 +244,7 @@ export class RigidBody {
    * @param radius Sphere radius.
    */
   public setInertiaForSphere(radius: number): void {
+    this.invInertiaWorldValid = false;
     const m = this._mass;
     if (m <= 0) {
       this.inertiaTensor.set(0, 0, 0);
@@ -227,6 +267,7 @@ export class RigidBody {
    * @param height Cylinder height along Y axis.
    */
   public setInertiaForCylinder(radius: number, height: number): void {
+    this.invInertiaWorldValid = false;
     const m = this._mass;
     if (m <= 0) {
       this.inertiaTensor.set(0, 0, 0);
@@ -280,6 +321,10 @@ export class RigidBody {
   public prevPosition: Vector3D = new Vector3D();
   /** Rotation (Euler, radians) counterpart to `prevPosition` -- see its doc for details. */
   public prevRotation: Vector3D = new Vector3D();
+  /** Quaternion counterpart to `prevPosition` when the owning Object3D uses quaternion orientation. */
+  public prevQuaternion: Quaternion = new Quaternion();
+  /** True when `prevQuaternion` was populated on the last substep instead of `prevRotation`. */
+  public hasPrevQuaternion: boolean = false;
 
   /**
    * @param mass The initial mass. Use 0 for static objects.
@@ -368,7 +413,7 @@ export class RigidBody {
     impulse: Vector3D,
     worldPoint: Vector3D,
     centerOfMass: Vector3D,
-    rotation?: Vector3D,
+    rotation?: Vector3D | Quaternion,
   ): void {
     if (this.inverseMass === 0) return;
     if (this.isSleeping) {

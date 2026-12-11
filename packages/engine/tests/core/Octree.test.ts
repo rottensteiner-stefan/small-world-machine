@@ -125,6 +125,50 @@ describe("Octree", () => {
     );
   });
 
+  it("allows objects straddling world origin planes to descend to depth >= 2 via loose bounds", () => {
+    const octree = new Octree(
+      new BoundingBox(new Vector3D(-50, -50, -50), new Vector3D(50, 50, 50)),
+      { maxObjects: 2, maxDepth: 4, looseFactor: 1.5 },
+    );
+
+    // Straddles world origin (x=0, y=0, z=0) with size 1
+    const centerObj = new Object3D("centerObj");
+    centerObj.geometry = new Cube({ size: 1 }).getGeometryData();
+    centerObj.position.set(0, 0, 0);
+    centerObj.updateMatrixWorld();
+    centerObj.computeBounds();
+    octree.insert(centerObj);
+
+    // Insert extra objects in the same area to trigger subdivision down to depth 2
+    for (let i = 0; i < 6; i++) {
+      const extra = new Object3D(`extra_${i}`);
+      extra.geometry = new Cube({ size: 0.5 }).getGeometryData();
+      extra.position.set(0.1 * (i + 1), 0.1 * (i + 1), 0.1 * (i + 1));
+      extra.updateMatrixWorld();
+      extra.computeBounds();
+      octree.insert(extra);
+    }
+
+    // centerObj must NOT be trapped in root.objects
+    expect(octree.root.objects).not.toContain(centerObj);
+
+    // Helper to find the depth of a specific object in the tree
+    function findDepth(
+      node: import("../../src/core/culling/Octree.js").OctreeNode,
+      depth: number,
+    ): number {
+      if (node.objects.includes(centerObj)) return depth;
+      for (const child of node.children) {
+        const d = findDepth(child, depth + 1);
+        if (d >= 0) return d;
+      }
+      return -1;
+    }
+
+    const depth = findDepth(octree.root, 0);
+    expect(depth).toBeGreaterThanOrEqual(2);
+  });
+
   // Decision D7 / schwerpunkt_4 §101-102: accept-and-document. Known structural limitation --
   // `Octree.insert` grows the root AABB for out-of-extent objects, but an already-subdivided
   // tree keeps the old child bounds, so such an object stays in `root.objects` and the spatial

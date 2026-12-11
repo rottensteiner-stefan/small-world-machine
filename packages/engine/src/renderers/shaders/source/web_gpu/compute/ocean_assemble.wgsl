@@ -47,7 +47,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
     let t = vec3f(1.0 + chop * dxx, sx, chop * dxz);
     let bVec = vec3f(chop * dxz, sz, 1.0 + chop * dzz);
-    let nrm = normalize(cross(bVec, t));
+
+    var unnormN = cross(bVec, t);
+    // At wave crest folds (j <= 0), prevent normal inversion and clamp Y upward
+    unnormN.y = max(unnormN.y, 0.05);
+    let lenSq = dot(unnormN, unnormN);
+    let nrm = select(vec3f(0.0, 1.0, 0.0), unnormN * inverseSqrt(lenSq), lenSq > 1e-8);
 
     let coords = vec2<i32>(i32(gid.x), i32(gid.y));
     textureStore(outDisp, coords, vec4f(chop * dx, h, chop * dz, fold));

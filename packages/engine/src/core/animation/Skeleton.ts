@@ -14,8 +14,14 @@ export const MAX_SKINNED_BONES = 64;
 export class Skeleton {
   /** The ordered list of bones belonging to this skeleton. */
   public bones: Bone[];
-  /** Flattened array containing the 16-element transform matrix for each bone. */
+  /**
+   * @derived Flattened array containing the 16-element transform matrix for each bone.
+   */
   public boneMatrices: Float32Array;
+  /**
+   * @derived Flattened array containing the 16-element world skinning matrix (bone.worldMatrix * invBind) for each bone.
+   */
+  public boneWorldMatrices: Float32Array;
   /** Inverse bind matrices for each bone. */
   public boneInverses: Matrix4[];
 
@@ -41,6 +47,7 @@ export class Skeleton {
     }
 
     this.boneMatrices = new Float32Array(Math.max(1, this.bones.length) * 16);
+    this.boneWorldMatrices = new Float32Array(Math.max(1, this.bones.length) * 16);
   }
 
   /**
@@ -68,6 +75,7 @@ export class Skeleton {
     const boneCount = bones.length;
     const boneInverses = this.boneInverses;
     const boneMatrices = outMatrices ?? this.boneMatrices;
+    const boneWorldMatrices = this.boneWorldMatrices;
 
     for (let i = 0; i < boneCount; i++) {
       const bone = bones[i];
@@ -76,11 +84,12 @@ export class Skeleton {
       const invBind = boneInverses[i] ?? bone.inverseBindMatrix;
 
       // bone.worldMatrix * invBind
-      Matrix4.multiply(bone.worldMatrix, invBind, tempMat);
+      Matrix4.multiplyAffine(bone.worldMatrix, invBind, tempMat);
+      boneWorldMatrices.set(tempMat.data, i * 16);
 
       // invMeshWorld * (bone.worldMatrix * invBind)
       if (meshWorldMatrix) {
-        Matrix4.multiply(invMeshWorld, tempMat, finalMat);
+        Matrix4.multiplyAffine(invMeshWorld, tempMat, finalMat);
         boneMatrices.set(finalMat.data, i * 16);
       } else {
         boneMatrices.set(tempMat.data, i * 16);

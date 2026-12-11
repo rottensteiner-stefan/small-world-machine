@@ -37,8 +37,10 @@ export interface PostEffectPassContext {
   depthView: GPUTextureView;
   width: number;
   height: number;
-  /** The frame's (already ZO-corrected) view-projection matrix. */
+  /** The frame's raw (OpenGL [-1, 1] Z, possibly TAA-jittered) view-projection matrix. */
   vp: Float32Array;
+  /** The frame's raw (OpenGL [-1, 1] Z) unjittered view-projection matrix; falls back to `vp` when omitted. */
+  unjitteredVp?: Float32Array | undefined;
   vMat: Float32Array | undefined;
   camPos: Vector3D;
   near: number;

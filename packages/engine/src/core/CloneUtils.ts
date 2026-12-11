@@ -23,7 +23,16 @@ import { Color } from "./colors/index.js";
  * `bounds`/the transform matrices itself.
  */
 export function shallowCloneWithValueTypes<T extends object>(source: T): T {
-  const copy = Object.create(Object.getPrototypeOf(source) as object) as T;
+  let copy: T;
+  try {
+    const ctor = (source as { constructor?: new () => T }).constructor;
+    copy =
+      typeof ctor === "function"
+        ? new ctor()
+        : (Object.create(Object.getPrototypeOf(source) as object) as T);
+  } catch {
+    copy = Object.create(Object.getPrototypeOf(source) as object) as T;
+  }
   Object.assign(copy, source);
 
   for (const key of Object.keys(copy) as (keyof T)[]) {

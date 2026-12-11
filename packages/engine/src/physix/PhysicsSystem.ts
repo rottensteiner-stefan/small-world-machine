@@ -10,11 +10,24 @@ import { PhysicsBroadphase } from "./broadphase/PhysicsBroadphase.js";
 import { SweptVolumeCCD } from "./ccd/SweptSphereCCD.js";
 import { EulerIntegrator } from "./solvers/EulerIntegrator.js";
 import { ContactSolver } from "./solvers/ContactSolver.js";
+import type { ContactSolverContext } from "./solvers/ContactSolver.js";
 import { PairTracker } from "./PairTracker.js";
+import type { ContactPair } from "./PairTracker.js";
 import { SpatialQueries } from "./solvers/SpatialQueries.js";
 import type { Ray } from "./Ray.js";
 import type { RaycastHit } from "./RaycastHit.js";
 import type { Joint } from "./joints/Joint.js";
+
+/** Reference 60 Hz timestep for timestep-invariant linear/angular damping scaling. */
+const DAMPING_REFERENCE_DT: number = 1 / 60;
+
+function compareDynamicBodies(a: Object3D, b: Object3D): number {
+  return a.id - b.id;
+}
+
+function compareContactPairs(p1: ContactPair, p2: ContactPair): number {
+  return p1.idA !== p2.idA ? p1.idA - p2.idA : p1.idB - p2.idB;
+}
 
 /**
  * A lightweight physics solver using Semi-Implicit Euler integration and spatial broadphase acceleration.
@@ -62,6 +75,8 @@ export class PhysicsSystem {
   private readonly _contactSolver = new ContactSolver();
   private readonly _tracker = new PairTracker();
   private readonly _spatialQueries = new SpatialQueries(this._broadphase);
+  private readonly _boundSyncTransform: (obj: Object3D, posCorr: Vector3D) => void;
+  private readonly _solverContext: ContactSolverContext;
 
   /**
    * Returns a stable integer ID for any Collidable object.
@@ -85,7 +100,19 @@ export class PhysicsSystem {
    * Creates a new PhysicsSystem.
    * @param events The event bus to dispatch collision events.
    */
-  constructor(private events: EventDispatcherImpl) {}
+  constructor(private events: EventDispatcherImpl) {
+    this._boundSyncTransform = (obj: Object3D, posCorr: Vector3D): void => {
+      this._syncObjectTransformAndBounds(obj, posCorr);
+    };
+    this._solverContext = {
+      events: this.events,
+      fixedTimeStep: this.fixedTimeStep,
+      gravityLength: 0,
+      solverIterations: this.solverIterations,
+      tracker: this._tracker,
+      syncTransform: this._boundSyncTransform,
+    };
+  }
 
   public addFluidVolume(fv: FluidVolume): void {
     if (!this._fluidVolumes.includes(fv)) {
@@ -103,8 +130,14 @@ export class PhysicsSystem {
   /**
    * Collects dynamic rigidbodies and collidable objects from a scene-registered physics node.
    */
-  private _collectNode(obj: Object3D, bodies: Object3D[], colliders: Collidable[]): void {
-    if (!obj.isCollidable) return;
+  private _collectNode(
+    obj: Object3D,
+    bodies: Object3D[],
+    colliders: Collidable[],
+    bodyCount: number,
+    colliderCount: number,
+  ): number {
+    if (!obj.isCollidable) return bodyCount;
     if (
       obj.rigidBody &&
       obj.rigidBody.inverseMass > 0 &&
@@ -121,20 +154,19 @@ export class PhysicsSystem {
       this._warnedObjects.add(obj);
     }
     if (obj.bounds) {
-      colliders.push(obj);
+      colliders[colliderCount] = obj;
     }
     if (obj.rigidBody && obj.rigidBody.inverseMass > 0) {
-      bodies.push(obj);
+      bodies[bodyCount++] = obj;
     } else if (obj.bounds && !obj.rigidBody && !this._warnedObjects.has(obj)) {
       console.warn(
         `[PhysicsSystem] Warning: Object '${obj.name}' is collidable but lacks a RigidBody. Treating as static (mass=0). Add 'obj.rigidBody = new RigidBody(0);' to suppress this warning.`,
       );
       this._warnedObjects.add(obj);
     }
+    return bodyCount;
   }
 
-  /**
-   * Steps the physics simulation forward.
   /**
    * Adds a joint to the physics simulation.
    */
@@ -179,33 +211,43 @@ export class PhysicsSystem {
     const bodies = this._bodies;
     const allColliders = this._allColliders;
     const allJoints = this._allJoints;
-    bodies.length = 0;
-    allColliders.length = 0;
-    allJoints.length = 0;
+    let bodyCount = 0;
+    let colliderCount = 0;
+    let jointCount = 0;
 
     const physicsNodes = scene.physicsNodes;
     for (let i = 0; i < physicsNodes.length; i++) {
-      this._collectNode(physicsNodes[i]!, bodies, allColliders);
+      const obj = physicsNodes[i]!;
+      const prevBodyCount = bodyCount;
+      bodyCount = this._collectNode(obj, bodies, allColliders, prevBodyCount, colliderCount);
+      if (obj.isCollidable && obj.bounds) {
+        colliderCount++;
+      }
     }
 
-    for (let i = 0; i < scene.staticColliders.length; i++) {
-      const c = scene.staticColliders[i]!;
+    const staticColliders = scene.staticColliders;
+    for (let i = 0; i < staticColliders.length; i++) {
+      const c = staticColliders[i]!;
       if (c.bounds) {
-        allColliders.push(c);
+        allColliders[colliderCount++] = c;
       }
     }
 
     for (let i = 0; i < this.joints.length; i++) {
-      allJoints.push(this.joints[i]!);
+      allJoints[jointCount++] = this.joints[i]!;
     }
     if (scene.joints) {
       for (let i = 0; i < scene.joints.length; i++) {
-        allJoints.push(scene.joints[i]!);
+        allJoints[jointCount++] = scene.joints[i]!;
       }
     }
 
+    bodies.length = bodyCount;
+    allColliders.length = colliderCount;
+    allJoints.length = jointCount;
+
     // Sort dynamic bodies deterministically by ID to ensure order-independent integration & CCD
-    bodies.sort((a, b) => this.getColliderId(a) - this.getColliderId(b));
+    bodies.sort(compareDynamicBodies);
 
     let subSteps = 0;
     while (this._accumulator >= this.fixedTimeStep && subSteps < this.maxSubSteps) {
@@ -221,8 +263,8 @@ export class PhysicsSystem {
       this._accumulator %= this.fixedTimeStep;
     }
 
-    for (const obj of bodies) {
-      obj.rigidBody!.clearForces();
+    for (let i = 0; i < bodies.length; i++) {
+      bodies[i]!.rigidBody!.clearForces();
     }
   }
 
@@ -312,17 +354,30 @@ export class PhysicsSystem {
       }
 
       rb.prevPosition.copyFrom(obj.position);
-      rb.prevRotation.copyFrom(obj.rotation);
+      if (obj.quaternion) {
+        rb.prevQuaternion.copyFrom(obj.quaternion);
+        rb.hasPrevQuaternion = true;
+      } else {
+        rb.prevRotation.copyFrom(obj.rotation);
+        rb.hasPrevQuaternion = false;
+      }
 
       const fluidForces = BuoyancySolver.applyFluidForces(obj, this._fluidVolumes, this.gravity);
 
-      EulerIntegrator.integrateVelocity(obj, this.gravity, fluidForces.linearDrag, dt, deltaP);
+      EulerIntegrator.integrateVelocity(
+        obj,
+        this.gravity,
+        fluidForces.linearDrag,
+        dt,
+        deltaP,
+        DAMPING_REFERENCE_DT,
+      );
 
-      this._ccd.checkCandidate(obj, deltaP, this.ccdMotionThreshold);
+      this._ccd.checkCandidate(obj, deltaP, this.ccdMotionThreshold, dt);
 
       EulerIntegrator.applyDisplacement(obj, deltaP);
 
-      EulerIntegrator.integrateAngular(obj, fluidForces.angularDrag, dt);
+      EulerIntegrator.integrateAngular(obj, fluidForces.angularDrag, dt, DAMPING_REFERENCE_DT);
 
       obj.updateMatrixWorld();
       obj.computeBounds();
@@ -335,13 +390,16 @@ export class PhysicsSystem {
       const obj = bodies[i]!;
       const rb = obj.rigidBody!;
       if (!rb.isSleeping && rb.inverseMass > 0) {
-        rb.updateInertiaWorld(obj.rotation);
+        rb.updateInertiaWorld(obj.quaternion ?? obj.rotation);
       }
     }
 
     this._resolveCollisions(bodies, allColliders, allJoints, dt);
 
     // Sleep evaluation at the end of substep (after integration and collision resolution)
+    const hasSleepListener = this.events.hasListeners
+      ? this.events.hasListeners("physics:sleep")
+      : true;
     for (let i = 0; i < bodies.length; i++) {
       const obj = bodies[i]!;
       const rb = obj.rigidBody!;
@@ -356,7 +414,9 @@ export class PhysicsSystem {
           rb._sleepTimer += dt;
           if (rb._sleepTimer >= rb.sleepTimeThreshold) {
             rb.putToSleep();
-            this.events.dispatchEvent("physics:sleep", { object: obj });
+            if (hasSleepListener) {
+              this.events.dispatchEvent("physics:sleep", { object: obj });
+            }
           }
         } else {
           rb._sleepTimer = 0;
@@ -462,18 +522,13 @@ export class PhysicsSystem {
     }
 
     // Deterministic canonical sorting by (idA, idB)
-    this._tracker.activePairs.sort((p1, p2) =>
-      p1.idA !== p2.idA ? p1.idA - p2.idA : p1.idB - p2.idB,
-    );
+    this._tracker.activePairs.sort(compareContactPairs);
 
-    this._contactSolver.solve(this._tracker.activePairs, allJoints, {
-      events: this.events,
-      fixedTimeStep: dt,
-      gravityLength: this.gravity.length(),
-      solverIterations: this.solverIterations,
-      tracker: this._tracker,
-      syncTransform: (obj, posCorr) => this._syncObjectTransformAndBounds(obj, posCorr),
-    });
+    const ctx = this._solverContext;
+    ctx.fixedTimeStep = dt;
+    ctx.gravityLength = this.gravity.length();
+    ctx.solverIterations = this.solverIterations;
+    this._contactSolver.solve(this._tracker.activePairs, allJoints, ctx);
   }
 
   /**

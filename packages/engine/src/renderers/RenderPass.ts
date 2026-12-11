@@ -27,4 +27,6 @@ export interface RenderPass {
     camPos: Vector3D,
     vMat?: Float32Array,
   ): void;
+  /** Optional teardown of GPU resources owned by this pass. */
+  destroy?(): void;
 }

@@ -4,7 +4,7 @@ import {
   StandardMaterial,
   type TextureTransform,
 } from "../../core/materials/index.js";
-import { MaterialType, Topology } from "../../enums/index.js";
+import { MaterialType, NormalTargetMode, Topology } from "../../enums/index.js";
 import type { WebGPURenderer } from "../WebGPU/WebGPURenderer.js";
 import { VIEW_SLOT_MAIN_CAMERA } from "../WebGPU/WebGPURenderer.js";
 import type { RenderPass } from "../index.js";
@@ -35,6 +35,16 @@ export class DepthPrePassGPU implements RenderPass {
 
   private _depthMaterial?: DepthMaterial;
   private readonly _cutoutGroups = new AlphaCutoutGroups();
+  private readonly _depthStencilAttachment: GPURenderPassDepthStencilAttachment = {
+    view: undefined as unknown as GPUTextureView,
+    depthClearValue: 1.0,
+    depthLoadOp: "clear",
+    depthStoreOp: "store",
+  };
+  private readonly _passDescriptor: GPURenderPassDescriptor = {
+    colorAttachments: [],
+    depthStencilAttachment: this._depthStencilAttachment,
+  };
 
   /** Copies the plain prefix `objects[0..end)` into the scratch list; returns its length. */
   private _leavePassThrough(objects: readonly Object3D[], end: number): number {
@@ -46,7 +56,7 @@ export class DepthPrePassGPU implements RenderPass {
     renderer: WebGPURenderer,
     scene: Scene,
     ce: GPUCommandEncoder,
-    targetView: GPUTextureView,
+    _targetView: GPUTextureView,
     vp: Float32Array,
     camPos: Vector3D,
     vMat?: Float32Array,
@@ -60,26 +70,8 @@ export class DepthPrePassGPU implements RenderPass {
     // No early return: the depth clear must happen every frame regardless of whether there's
     // anything to draw yet, since MainRenderPass's opaque pass now relies on it (depthLoadOp
     // "load") instead of clearing itself.
-    const rp = ce.beginRenderPass({
-      colorAttachments: [
-        {
-          // Reused as a throwaway target -- MainRenderPass clears (loadOp: "clear") this same
-          // view again right after, so whatever this pass writes here is discarded either way.
-          // Avoids needing our own canvas-sized dummy texture (unlike the shadow passes' fixed-
-          // resolution dummy target, this would need resize tracking to stay valid).
-          view: targetView,
-          loadOp: "clear",
-          clearValue: { r: 0, g: 0, b: 0, a: 1 },
-          storeOp: "discard",
-        },
-      ],
-      depthStencilAttachment: {
-        view: renderer.activeDepthView,
-        depthClearValue: 1.0,
-        depthLoadOp: "clear",
-        depthStoreOp: "store",
-      },
-    });
+    this._depthStencilAttachment.view = renderer.activeDepthView;
+    const rp = ce.beginRenderPass(this._passDescriptor);
 
     // No dummy-bind-group snapshot dance needed here (unlike the shadow passes): the main depth
     // buffer this pass writes into is never itself bound as a texture in the global bind group.
@@ -177,6 +169,9 @@ export class DepthPrePassGPU implements RenderPass {
             VIEW_SLOT_MAIN_CAMERA,
             vMat,
             topology,
+            undefined,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
 
@@ -190,6 +185,9 @@ export class DepthPrePassGPU implements RenderPass {
             VIEW_SLOT_MAIN_CAMERA,
             vMat,
             topology,
+            undefined,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
       }
@@ -212,6 +210,9 @@ export class DepthPrePassGPU implements RenderPass {
             VIEW_SLOT_MAIN_CAMERA,
             vMat,
             topology,
+            undefined,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
 
@@ -225,6 +226,9 @@ export class DepthPrePassGPU implements RenderPass {
             VIEW_SLOT_MAIN_CAMERA,
             vMat,
             topology,
+            undefined,
+            NormalTargetMode.NONE,
+            "depth-only",
           );
         }
       }

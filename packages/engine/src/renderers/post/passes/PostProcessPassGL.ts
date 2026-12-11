@@ -82,7 +82,7 @@ export class PostProcessPassGL {
   private _uLutTexture: WebGLUniformLocation | null = null;
   private _uLutSize: WebGLUniformLocation | null = null;
   private _uLutIntensity: WebGLUniformLocation | null = null;
-  private readonly _lutTextures: Map<Lut3D, WebGLTexture> = new Map();
+  private readonly _lutTextures: Map<Lut3D, { tex: WebGLTexture; size: number }> = new Map();
 
   private _aPos: number = -1;
   private readonly _gl: WebGLRenderingContext | WebGL2RenderingContext;
@@ -582,14 +582,28 @@ export class PostProcessPassGL {
   }
 
   private _ensureLutGpu(gl2: WebGL2RenderingContext, lut: Lut3D): WebGLTexture {
-    let glTex = this._lutTextures.get(lut);
-    if (!glTex) {
-      glTex = requireGlObject(gl2.createTexture(), "3D LUT texture");
-      this._lutTextures.set(lut, glTex);
+    let entry = this._lutTextures.get(lut);
+    if (entry && entry.size !== lut.size) {
+      gl2.deleteTexture(entry.tex);
+      this._lutTextures.delete(lut);
+      entry = undefined;
+    }
+    if (!entry) {
+      if (this._lutTextures.size >= 8) {
+        const firstKey = this._lutTextures.keys().next().value;
+        if (firstKey) {
+          const old = this._lutTextures.get(firstKey);
+          if (old) gl2.deleteTexture(old.tex);
+          this._lutTextures.delete(firstKey);
+        }
+      }
+      const tex = requireGlObject(gl2.createTexture(), "3D LUT texture");
+      entry = { tex, size: lut.size };
+      this._lutTextures.set(lut, entry);
       lut.needsUpdate = true;
     }
     if (lut.needsUpdate) {
-      gl2.bindTexture(gl2.TEXTURE_3D, glTex);
+      gl2.bindTexture(gl2.TEXTURE_3D, entry.tex);
       const bytes = new Uint8Array(lut.data.length);
       for (let i = 0; i < lut.data.length; i++) {
         bytes[i] = Math.round(Math.min(Math.max(lut.data[i]!, 0), 1) * 255);
@@ -613,7 +627,7 @@ export class PostProcessPassGL {
       gl2.texParameteri(gl2.TEXTURE_3D, gl2.TEXTURE_WRAP_R, gl2.CLAMP_TO_EDGE);
       lut.needsUpdate = false;
     }
-    return glTex;
+    return entry.tex;
   }
 
   /** Releases GPU resources (contract shape: `destroy(): void`, ADR 0037). */
@@ -621,8 +635,8 @@ export class PostProcessPassGL {
     const gl = this._gl;
     if (this._whiteTexture) gl.deleteTexture(this._whiteTexture);
     this._whiteTexture = undefined;
-    for (const tex of this._lutTextures.values()) {
-      gl.deleteTexture(tex);
+    for (const entry of this._lutTextures.values()) {
+      gl.deleteTexture(entry.tex);
     }
     this._lutTextures.clear();
     if (this._prog) gl.deleteProgram(this._prog);

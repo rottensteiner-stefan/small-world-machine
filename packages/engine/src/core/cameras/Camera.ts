@@ -56,11 +56,34 @@ export class Camera implements CameraInterfaceData {
 
   private _viewMatrix: Matrix4 = new Matrix4();
   private _viewProjMatrix: Matrix4 = new Matrix4();
+  private _unjitteredViewProjMatrix: Matrix4 = new Matrix4();
 
   /** Sub-pixel jitter offset (NDC units) for TAA, baked into `viewProjectionMatrix` for every
    * consumer rather than a separate matrix -- see `docs/adr/0002-taa-jitter-shared-viewproj-matrix.md`. */
   public jitterX: number = 0;
   public jitterY: number = 0;
+
+  /**
+   * Converts an OpenGL `[-1, 1]` clip-Z view-projection matrix to WebGPU `[0, 1]` clip-Z
+   * (`Matrix4.ZO_CORRECTION * vp`) without allocating. Safe when `vp === out`.
+   * @param vp Source OpenGL-depth view-projection matrix (`Matrix4` or 16-float `Float32Array`).
+   * @param out Destination `Matrix4` receiving the WebGPU `[0, 1]` Z matrix.
+   * @returns `out` for chaining.
+   */
+  public static applyWebGPUDepthRange(vp: Matrix4 | Float32Array, out: Matrix4): Matrix4 {
+    const s: Float32Array = vp instanceof Matrix4 ? vp.data : vp;
+    const d: Float32Array = out.data;
+    const zScale: number = Matrix4.ZO_CORRECTION.data[10]!;
+    const zBias: number = Matrix4.ZO_CORRECTION.data[14]!;
+    for (let c = 0; c < 16; c += 4) {
+      const w: number = s[c + 3]!;
+      d[c] = s[c]!;
+      d[c + 1] = s[c + 1]!;
+      d[c + 2] = zScale * s[c + 2]! + zBias * w;
+      d[c + 3] = w;
+    }
+    return out;
+  }
 
   /**
    * Creates a new Camera.
@@ -90,6 +113,16 @@ export class Camera implements CameraInterfaceData {
   /** @inheritdoc */
   public get viewProjectionMatrix4(): Matrix4 {
     return this._viewProjMatrix;
+  }
+
+  /** @inheritdoc */
+  public get unjitteredViewProjectionMatrix(): Float32Array {
+    return this._unjitteredViewProjMatrix.data;
+  }
+
+  /** @inheritdoc */
+  public get unjitteredViewProjectionMatrix4(): Matrix4 {
+    return this._unjitteredViewProjMatrix;
   }
 
   /** @inheritdoc */
@@ -161,7 +194,8 @@ export class Camera implements CameraInterfaceData {
     }
 
     Matrix4.lookAt(finalPos, finalTarget, this.up, this._viewMatrix);
-    Matrix4.multiply(this.projection.getMatrix(), this._viewMatrix, this._viewProjMatrix);
+    Matrix4.multiply(this.projection.getMatrix(), this._viewMatrix, this._unjitteredViewProjMatrix);
+    this._viewProjMatrix.data.set(this._unjitteredViewProjMatrix.data);
 
     if (0 !== this.jitterX || 0 !== this.jitterY) {
       // Standard TAA jitter injection: left-multiply NDC translation T_ndc(jx, jy) into VP.
@@ -189,7 +223,7 @@ export class Camera implements CameraInterfaceData {
   /** @inheritdoc */
   public screenToWorld(screenX: number, screenY: number): Vector3D {
     const invVP: Matrix4 = MathPool.acquireMatrix();
-    if (false === this._viewProjMatrix.invert(invVP)) {
+    if (false === this._unjitteredViewProjMatrix.invert(invVP)) {
       MathPool.releaseMatrix(invVP);
       return new Vector3D().copyFrom(this.target);
     }
@@ -223,13 +257,13 @@ export class Camera implements CameraInterfaceData {
 
   /** @inheritdoc */
   public project(worldPos: Vector3D, result: Vector3D = new Vector3D()): Vector3D {
-    const e = this._viewProjMatrix.data;
+    const e = this._unjitteredViewProjMatrix.data;
     const wClip =
       (e[3] ?? 0) * worldPos.x +
       (e[7] ?? 0) * worldPos.y +
       (e[11] ?? 0) * worldPos.z +
       (e[15] ?? 0);
-    this._viewProjMatrix.transformVector(worldPos, result);
+    this._unjitteredViewProjMatrix.transformVector(worldPos, result);
     if (wClip <= 0) {
       // Behind the camera. True in-front NDC Z can never drop below -1 (the near plane), so the
       // sentinel -2 is unambiguous. Callers MUST gate on `z >= -1` (NOT `z > 0`): with

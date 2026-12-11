@@ -13,6 +13,7 @@ import {
   DEFAULT_CLUSTER_TILE_SIZE,
 } from "../../math/index.js";
 import type { LightDataInterface } from "../../interfaces/index.js";
+import type { SpotLight } from "../../core/lights/SpotLight.js";
 import type { RenderList } from "../../core/Scene.js";
 
 /**
@@ -37,6 +38,8 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
   private _spotNext: number = 0;
   private _warnedGridUnit: boolean = false;
   private _warnedIndexUnit: boolean = false;
+  private _warnedPointCap: boolean = false;
+  private _warnedSpotCap: boolean = false;
   private _scratchCoverage = {
     cellMinX: 0,
     cellMaxX: 0,
@@ -98,9 +101,12 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
     if (!(renderer instanceof WebGL2Renderer)) return;
 
     const gl = renderer.webglContext as WebGL2RenderingContext;
-    const dims = renderer.clusterDims;
+    const dims = renderer.activeClusterDims ?? renderer.clusterDims;
     const maxLightsPerCluster = renderer.clusterMaxLightsPerCluster;
-    const tileSizePx = renderer.quality.clusteredLighting?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE;
+    const tileSizePx =
+      renderer.activeClusterTileSizePx ??
+      renderer.quality.clusteredLighting?.tileSize ??
+      DEFAULT_CLUSTER_TILE_SIZE;
     const numClusters = dims.x * dims.y * dims.z;
     const gridHeight = Math.max(1, Math.ceil(numClusters / CLUSTER_TEX_WIDTH));
     // The renderer clamps the index texture to MAX_TEXTURE_SIZE rows, so size everything from
@@ -108,7 +114,7 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
     const indexCapacity = renderer.clusterIndexCapacity;
     const indexHeight = indexCapacity / CLUSTER_TEX_WIDTH;
 
-    renderer.writeClusterGridUniforms(tileSizePx);
+    renderer.writeClusterGridUniforms(tileSizePx, dims);
 
     if (this._grid.length < gridHeight * CLUSTER_TEX_WIDTH * 4) {
       this._grid = new Uint32Array(gridHeight * CLUSTER_TEX_WIDTH * 4);
@@ -135,6 +141,19 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
 
     const projScaleX = projMatrix[0]!;
     const projScaleY = projMatrix[5]!;
+    if (extractedLights.pLights.length > 16 && !this._warnedPointCap) {
+      console.warn(
+        `[WebGLClusterCullPass] Scene has ${extractedLights.pLights.length} point lights, but WebGL2 clustered UBO supports up to 16. Clamping to 16.`,
+      );
+      this._warnedPointCap = true;
+    }
+    if (extractedLights.sLights.length > 16 && !this._warnedSpotCap) {
+      console.warn(
+        `[WebGLClusterCullPass] Scene has ${extractedLights.sLights.length} spot lights, but WebGL2 clustered UBO supports up to 16. Clamping to 16.`,
+      );
+      this._warnedSpotCap = true;
+    }
+
     const numPointLights = Math.min(extractedLights.pLights.length, 16);
     const numSpotLights = Math.min(extractedLights.sLights.length, 16);
 
@@ -160,8 +179,7 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
     for (let i = 0; i < numSpotLights; i++) {
       const light = extractedLights.sLights[i]!;
       this._cullSpotLightIntoCells(
-        light.worldMatrix.data,
-        light.distance,
+        light,
         i,
         vp,
         camPos,
@@ -246,8 +264,7 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
 
   /** Projects one spot light and writes its index into every cluster cell it can reach (B/A and G channels). */
   private _cullSpotLightIntoCells(
-    worldMatrixData: Float32Array,
-    radius: number,
+    light: SpotLight,
     lightIndex: number,
     vp: Float32Array,
     camPos: Vector3D,
@@ -261,20 +278,52 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
     near: number,
     far: number,
   ): void {
-    const lx = worldMatrixData[12]!;
-    const ly = worldMatrixData[13]!;
-    const lz = worldMatrixData[14]!;
+    const worldMatrixData = light.worldMatrix.data;
+    const apexX = worldMatrixData[12]!;
+    const apexY = worldMatrixData[13]!;
+    const apexZ = worldMatrixData[14]!;
 
-    const clipX = vp[0]! * lx + vp[4]! * ly + vp[8]! * lz + vp[12]!;
-    const clipY = vp[1]! * lx + vp[5]! * ly + vp[9]! * lz + vp[13]!;
-    const clipW = vp[3]! * lx + vp[7]! * ly + vp[11]! * lz + vp[15]!;
+    const maxDist = Math.max(light.distance, 0.001);
+    const cosOuter = Math.cos(light.angle);
+    const c = Math.max(0, Math.min(1, cosOuter));
+
+    const dir = light.direction;
+    const dLen = Math.hypot(dir.x, dir.y, dir.z);
+
+    let cx = apexX;
+    let cy = apexY;
+    let cz = apexZ;
+    let r = maxDist;
+
+    if (dLen > 1e-6 && c > 0) {
+      const uDirX = dir.x / dLen;
+      const uDirY = dir.y / dLen;
+      const uDirZ = dir.z / dLen;
+      if (c > 0.70710678) {
+        r = maxDist / (2.0 * c);
+        cx = apexX + uDirX * r;
+        cy = apexY + uDirY * r;
+        cz = apexZ + uDirZ * r;
+      } else {
+        const sinOuter = Math.sqrt(Math.max(0, 1.0 - c * c));
+        r = maxDist * sinOuter;
+        const distC = maxDist * c;
+        cx = apexX + uDirX * distC;
+        cy = apexY + uDirY * distC;
+        cz = apexZ + uDirZ * distC;
+      }
+    }
+
+    const clipX = vp[0]! * cx + vp[4]! * cy + vp[8]! * cz + vp[12]!;
+    const clipY = vp[1]! * cx + vp[5]! * cy + vp[9]! * cz + vp[13]!;
+    const clipW = vp[3]! * cx + vp[7]! * cy + vp[11]! * cz + vp[15]!;
     const ndcX = clipW !== 0 ? clipX / clipW : 0;
     const ndcY = clipW !== 0 ? clipY / clipW : 0;
-    const viewZ = this._computeViewZ(lx, ly, lz, vp, camPos, vMat, clipW);
+    const viewZ = this._computeViewZ(cx, cy, cz, vp, camPos, vMat, clipW);
 
     const coverage = lightClusterCoverage(
       viewZ,
-      Math.max(radius, 0.001),
+      Math.max(r, 0.001),
       ndcX,
       ndcY,
       clipW,
@@ -337,8 +386,7 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
         );
       }
     } else {
-      gl.activeTexture(gl.TEXTURE0 + CLUSTER_GRID_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, renderer.clusterGridTex);
+      renderer.bindTextureUnit(CLUSTER_GRID_UNIT, gl.TEXTURE_2D, renderer.clusterGridTex);
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         0,
@@ -360,8 +408,7 @@ export class WebGLClusterCullPass implements WebGLRenderPass {
         );
       }
     } else {
-      gl.activeTexture(gl.TEXTURE0 + CLUSTER_INDEX_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, renderer.clusterIndexTex);
+      renderer.bindTextureUnit(CLUSTER_INDEX_UNIT, gl.TEXTURE_2D, renderer.clusterIndexTex);
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         0,

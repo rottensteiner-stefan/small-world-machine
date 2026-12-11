@@ -219,8 +219,8 @@ vec3 Lo = vec3(0.0);
 
 // -- Directional Light --
 {
-    vec3 L = normalize(u_dirLightDir);
-    vec3 H = normalize(V + L);
+    vec3 L = safeNormalize(u_dirLightDir, vec3(0.0, 1.0, 0.0));
+    vec3 H = safeNormalize(V + L, N);
     float dotNL = max(dot(N, L), 0.0);
     float dotNH = max(dot(N, H), 0.0);
     float dotVH = max(dot(V, H), 0.0);
@@ -413,8 +413,8 @@ for(int k = 0; k < CLUSTER_MAX_LIGHTS; k++) {
     int i = int(fetchPointClusterLightIndex(int(pointCluster.x) + k));
     vec3 lightVec = u_pointLights[i].pos - v_worldPos;
     float dist = length(lightVec);
-    vec3 L = normalize(lightVec);
-    vec3 H = normalize(V + L);
+    vec3 L = lightVec / max(dist, 0.0001);
+    vec3 H = safeNormalize(V + L, N);
 
     // Compute attenuation
     float lightDistance = max(u_pointLights[i].distance, 0.001);
@@ -483,8 +483,8 @@ for(int k = 0; k < CLUSTER_MAX_LIGHTS; k++) {
     int i = int(fetchSpotClusterLightIndex(int(spotCluster.x) + k));
     vec3 lightVec = u_spotLights[i].pos - v_worldPos;
     float dist = length(lightVec);
-    vec3 L = normalize(lightVec);
-    vec3 H = normalize(V + L);
+    vec3 L = lightVec / max(dist, 0.0001);
+    vec3 H = safeNormalize(V + L, N);
 
     vec3 spotDir = normalize(u_spotLights[i].dir);
     float cosOuter = u_spotLights[i].params.x;
@@ -589,8 +589,8 @@ for(int i = 0; i < 4; i++) {
     vec3 closestPoint = L_center + L_right * projX + L_up * projY;
     vec3 lightVec = closestPoint - v_worldPos;
     float dist = length(lightVec);
-    vec3 L = lightVec / (dist + 0.0001);
-    vec3 H = normalize(V + L);
+    vec3 L = lightVec / max(dist, 0.0001);
+    vec3 H = safeNormalize(V + L, N);
 
     float maxDist = u_areaLights[i].params.x;
     float decay = u_areaLights[i].params.y;

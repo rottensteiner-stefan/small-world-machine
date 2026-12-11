@@ -32,7 +32,7 @@ import { PhysicsSystem } from "../physix/PhysicsSystem.js";
 let _bannerPrinted: boolean = false;
 
 /** The current engine version. */
-export const ENGINE_VERSION = "0.129.3";
+export const ENGINE_VERSION = "0.130.0";
 
 /**
  * Halton low-discrepancy sequence, used for TAA's per-frame sub-pixel camera jitter -- covers
@@ -541,11 +541,12 @@ export abstract class SmallWorldMachine {
       this._octreeVisualizer.update(this.scene, this._frustumCuller.lastIntersectedNodes);
     }
 
-    if (this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0) {
-      // HBAO's view-space reconstruction assumes a symmetric perspective projection matrix;
-      // leave it undefined for other projection types so the effect just no-ops there.
+    if (this.canvas.width > 0 && this.canvas.height > 0) {
+      // Pass the raw projection matrix for Perspective and Orthographic cameras; perspective-only
+      // passes (HBAO) gate on `projMatrix[15] === 0` so ortho cameras still drive ContactShadows.
       const projMatrix: Float32Array | undefined =
-        this.camera.projection.type === ProjectionType.PERSPECTIVE
+        this.camera.projection.type === ProjectionType.PERSPECTIVE ||
+        this.camera.projection.type === ProjectionType.ORTHOGRAPHIC
           ? this.camera.projection.getMatrix().data
           : undefined;
 
@@ -557,6 +558,7 @@ export abstract class SmallWorldMachine {
         this.camera.projection.near,
         this.camera.projection.far,
         projMatrix,
+        this.camera.unjitteredViewProjectionMatrix,
       );
     }
 

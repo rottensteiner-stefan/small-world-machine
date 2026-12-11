@@ -9,13 +9,24 @@ let clusterCellX = min(u32(i.pos.x / global.tileSizePx.x), clusterDimsU.x - 1u);
 let clusterCellY = min(u32(i.pos.y / global.tileSizePx.y), clusterDimsU.y - 1u);
 let clusterVpR3 = vec3f(global.vp[0][3], global.vp[1][3], global.vp[2][3]);
 let clusterVpR2 = -vec3f(global.vp[0][2], global.vp[1][2], global.vp[2][2]);
+let clusterIsOrtho = dot(clusterVpR3, clusterVpR3) <= 1e-8;
 let clusterCamFwd = select(
-    clusterVpR2 / max(length(clusterVpR2), 1e-6),
     clusterVpR3,
-    dot(clusterVpR3, clusterVpR3) > 1e-8,
+    clusterVpR2 / max(length(clusterVpR2), 1e-6),
+    clusterIsOrtho,
 );
-let clusterViewDist = clamp(dot(i.wp - global.viewPos.xyz, clusterCamFwd), global.cameraNearFar.x, global.cameraNearFar.y);
-let clusterLogRatio = max(log(global.cameraNearFar.y / global.cameraNearFar.x), 1e-6);
-let clusterSliceF = floor(log(clusterViewDist / global.cameraNearFar.x) * f32(clusterDimsU.z) / clusterLogRatio);
+let clusterRawViewDist = dot(i.wp - global.viewPos.xyz, clusterCamFwd);
+let clusterSafeNear = max(global.cameraNearFar.x, 1e-4);
+let clusterSafeFar = max(global.cameraNearFar.y, clusterSafeNear + 1e-3);
+let clusterLogRatio = max(log(clusterSafeFar / clusterSafeNear), 1e-6);
+let clusterPerspDist = clamp(clusterRawViewDist, clusterSafeNear, clusterSafeFar);
+let clusterPerspSlice = floor(log(clusterPerspDist / clusterSafeNear) * f32(clusterDimsU.z) / clusterLogRatio);
+let clusterOrthoT = clamp(
+    (clusterRawViewDist - global.cameraNearFar.x) / max(global.cameraNearFar.y - global.cameraNearFar.x, 1e-6),
+    0.0,
+    1.0,
+);
+let clusterOrthoSlice = floor(clusterOrthoT * f32(clusterDimsU.z));
+let clusterSliceF = select(clusterPerspSlice, clusterOrthoSlice, clusterIsOrtho);
 let clusterCellZ = min(u32(max(clusterSliceF, 0.0)), clusterDimsU.z - 1u);
 let clusterCellIndex = clusterCellX + clusterDimsU.x * (clusterCellY + clusterDimsU.y * clusterCellZ);

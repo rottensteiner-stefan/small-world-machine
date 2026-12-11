@@ -107,6 +107,8 @@ export class DynamicReflectionProbe extends Object3D {
         ? DynamicReflectionProbe._FACE_DIRECTIONS_GL
         : DynamicReflectionProbe._FACE_DIRECTIONS;
 
+      const probeProj = this.probeCamera.projection;
+      const probeProjData = probeProj.getMatrix().data;
       for (let i = 0; i < facesToUpdate; i++) {
         const faceIndex = this._currentFace;
         const dirInfo = faceDirections[faceIndex]!;
@@ -128,6 +130,9 @@ export class DynamicReflectionProbe extends Object3D {
           this.probeCamera.viewProjectionMatrix,
           this.probeCamera.position,
           this.probeCamera.viewMatrix,
+          probeProj.near,
+          probeProj.far,
+          probeProjData,
         );
 
         // Advance face counter

@@ -3,10 +3,58 @@ import { ShaderPropertyType } from "../../enums/index.js";
 import { Vector3D, Matrix4 } from "../../math/index.js";
 import { Color } from "../../core/colors/index.js";
 
+interface CompiledUniformEntry {
+  readonly name: string;
+  readonly offset: number;
+  readonly type: ShaderPropertyType;
+  readonly defaultValue: unknown;
+}
+
+const _layoutCache = new WeakMap<ShaderLayout, readonly CompiledUniformEntry[]>();
+
 /**
  * Utility to pack uniform data into a Float32Array based on a layout.
  */
 export class UniformPacker {
+  /**
+   * Pre-compiles uniform layout entry offsets and types for repeated packing.
+   */
+  private static _compileLayout(layout: ShaderLayout): readonly CompiledUniformEntry[] {
+    const entries: CompiledUniformEntry[] = [];
+    if (!layout.uniformLayout) {
+      return entries;
+    }
+
+    let offset = 0; // in floats (4 bytes each)
+
+    for (const name of layout.uniformLayout) {
+      const meta = layout.uniforms[name];
+      if (!meta) {
+        console.warn(
+          `[UniformPacker] Property '${name}' listed in layout but not defined in uniforms.`,
+        );
+        continue;
+      }
+
+      // Ensure Alignment
+      const alignment = this._getTypeAlignment(meta.type);
+      if (offset % alignment !== 0) {
+        offset += alignment - (offset % alignment);
+      }
+
+      entries.push({
+        name,
+        offset,
+        type: meta.type,
+        defaultValue: meta.defaultValue,
+      });
+
+      offset += this._getTypeSize(meta.type);
+    }
+
+    return entries;
+  }
+
   /**
    * Packs properties into a pre-allocated buffer.
    * @param layout The shader layout defining the sequence.
@@ -27,42 +75,31 @@ export class UniformPacker {
       return data;
     }
 
-    let offset = 0; // in floats (4 bytes each)
+    let entries = _layoutCache.get(layout);
+    if (!entries) {
+      entries = this._compileLayout(layout);
+      _layoutCache.set(layout, entries);
+    }
 
-    for (const name of layout.uniformLayout) {
-      const meta = layout.uniforms[name];
-      if (!meta) {
-        console.warn(
-          `[UniformPacker] Property '${name}' listed in layout but not defined in uniforms.`,
-        );
-        continue;
-      }
-
-      const val = values[name] ?? meta.defaultValue;
-
-      // Ensure Alignment
-      const alignment = this._getTypeAlignment(meta.type);
-      if (offset % alignment !== 0) {
-        offset += alignment - (offset % alignment);
-      }
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const val = values[entry.name] ?? entry.defaultValue;
 
       if (val === undefined) {
-        console.warn(`[UniformPacker] Property '${name}' has no value and no default.`);
-        offset += this._getTypeSize(meta.type);
         continue;
       }
 
-      switch (meta.type) {
+      const offset = entry.offset;
+
+      switch (entry.type) {
         case ShaderPropertyType.FLOAT:
           data[offset] = val as number;
-          offset += 1;
           break;
         case ShaderPropertyType.VEC2:
           if (Array.isArray(val) || val instanceof Float32Array) {
             data[offset] = (val as number[])[0]!;
             data[offset + 1] = (val as number[])[1]!;
           }
-          offset += 2;
           break;
         case ShaderPropertyType.VEC3:
           if (val instanceof Vector3D) {
@@ -74,24 +111,26 @@ export class UniformPacker {
             data[offset + 1] = (val as number[])[1]!;
             data[offset + 2] = (val as number[])[2]!;
           }
-          offset += 3;
           break;
         case ShaderPropertyType.VEC4:
         case ShaderPropertyType.COLOR:
           if (val instanceof Color) {
-            data.set(val.toFloat32Array(), offset);
+            data[offset] = val.r;
+            data[offset + 1] = val.g;
+            data[offset + 2] = val.b;
+            data[offset + 3] = val.a;
           } else if (Array.isArray(val) || val instanceof Float32Array) {
             data.set(val as Float32Array, offset);
           }
-          offset += 4;
           break;
         case ShaderPropertyType.MAT4:
           if (val instanceof Matrix4) {
             data.set(val.data, offset);
           } else if (val instanceof Float32Array) {
             data.set(val, offset);
+          } else if (Array.isArray(val)) {
+            data.set(val, offset);
           }
-          offset += 16;
           break;
       }
     }

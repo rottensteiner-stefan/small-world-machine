@@ -12,7 +12,7 @@ import { sharedRigidBodyMath } from "../RigidBodyMath.js";
  *
  * @returns The norm of the applied impulse (for break-force checks), or 0 when nothing was solved.
  */
-export function solveAnchorVelocity(joint: Joint, dt: number): number {
+export function solveAnchorVelocity(joint: Joint, _dt: number): number {
   const math = sharedRigidBodyMath;
   const rbA = joint.bodyA.rigidBody;
   const rbB = joint.bodyB?.rigidBody;
@@ -37,7 +37,6 @@ export function solveAnchorVelocity(joint: Joint, dt: number): number {
     rA.set(pA.x - centerA.x, pA.y - centerA.y, pA.z - centerA.z);
     rB.set(pB.x - centerB.x, pB.y - centerB.y, pB.z - centerB.z);
 
-    const betaDt = 0.2 / dt;
     let totalImpulseSq = 0;
 
     for (let i = 0; i < 3; i++) {
@@ -49,29 +48,39 @@ export function solveAnchorVelocity(joint: Joint, dt: number): number {
       else velB.set(0, 0, 0);
 
       const relV = i === 0 ? velB.x - velA.x : i === 1 ? velB.y - velA.y : velB.z - velA.z;
-      const err = i === 0 ? pB.x - pA.x : i === 1 ? pB.y - pA.y : pB.z - pA.z;
 
       let kRot = 0;
       if (invMassA > 0 && rbA) {
-        kRot += math.effectiveInvMass(rbA, joint.bodyA.rotation, rA, dir);
+        kRot += math.effectiveInvMass(rbA, joint.bodyA.quaternion ?? joint.bodyA.rotation, rA, dir);
       }
       if (invMassB > 0 && rbB && joint.bodyB) {
-        kRot += math.effectiveInvMass(rbB, joint.bodyB.rotation, rB, dir);
+        kRot += math.effectiveInvMass(rbB, joint.bodyB.quaternion ?? joint.bodyB.rotation, rB, dir);
       }
 
       const effInvMass = totalInvMass + kRot;
       if (effInvMass <= 0) continue;
-      const j = (relV + betaDt * err) / effInvMass;
+      // Enforce relative velocity = 0; positional drift is corrected via NGS in solvePosition().
+      const j = relV / effInvMass;
       if (Math.abs(j) < 1e-8) continue;
       totalImpulseSq += j * j;
 
       impulse.set(dir.x * j, dir.y * j, dir.z * j);
       if (invMassA > 0 && rbA) {
-        rbA.applyImpulseAtPoint(impulse, pA, centerA, joint.bodyA.rotation);
+        rbA.applyImpulseAtPoint(
+          impulse,
+          pA,
+          centerA,
+          joint.bodyA.quaternion ?? joint.bodyA.rotation,
+        );
       }
       if (invMassB > 0 && rbB && joint.bodyB) {
         impulse.scale(-1);
-        rbB.applyImpulseAtPoint(impulse, pB, centerB, joint.bodyB.rotation);
+        rbB.applyImpulseAtPoint(
+          impulse,
+          pB,
+          centerB,
+          joint.bodyB.quaternion ?? joint.bodyB.rotation,
+        );
       }
     }
     return Math.sqrt(totalImpulseSq);

@@ -298,12 +298,11 @@ fn fieldLodDitherDiscard(blend: f32, fragPx: vec2f) -> bool {
 }
 
 @fragment
-fn fsFieldDepth(i: FieldVertOut) -> @location(0) vec4f {
+fn fsFieldDepth(i: FieldVertOut) {
     fieldAlphaDiscard(i.uv, i.layer);
     if (fieldLodDitherDiscard(i.lodBlend, i.pos.xy)) {
         discard;
     }
-    return vec4f(0.0, 0.0, 0.0, 1.0);
 }
 
 // ── EVSM moment variant (ADR 0043, `field_evsm_pull`) ─────────────────────────────────────────

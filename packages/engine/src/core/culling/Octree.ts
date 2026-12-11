@@ -11,6 +11,64 @@ export interface OctreeOptions {
   maxDepth?: number;
   /** The maximum number of objects in a node before it subdivides. Defaults to 10. */
   maxObjects?: number;
+  /** Expansion factor for child node bounds to prevent straddling. Defaults to 1.5. */
+  looseFactor?: number;
+  /** Optional instance pool owning this node. */
+  pool?: OctreeNodePool;
+}
+
+/**
+ * Pool for OctreeNode instances with bounded capacity to eliminate allocation churn.
+ */
+export class OctreeNodePool {
+  private readonly _pool: OctreeNode[] = [];
+  private readonly _maxCapacity: number;
+
+  constructor(maxCapacity: number = 2048) {
+    this._maxCapacity = maxCapacity;
+  }
+
+  public acquire(
+    boundsMin: Vector3D,
+    boundsMax: Vector3D,
+    depth: number,
+    maxDepth: number,
+    maxObjects: number,
+    looseFactor: number,
+  ): OctreeNode {
+    const node = this._pool.pop();
+    if (node) {
+      node.bounds.min.copyFrom(boundsMin);
+      node.bounds.max.copyFrom(boundsMax);
+      node.bounds.center.copyFrom(boundsMin).add(boundsMax).scale(0.5);
+      node.reset(depth, maxDepth, maxObjects, looseFactor, this);
+      return node;
+    }
+    return new OctreeNode(
+      new BoundingBox(
+        new Vector3D(boundsMin.x, boundsMin.y, boundsMin.z),
+        new Vector3D(boundsMax.x, boundsMax.y, boundsMax.z),
+      ),
+      depth,
+      { maxDepth, maxObjects, looseFactor, pool: this },
+    );
+  }
+
+  public release(node: OctreeNode): void {
+    node.objects.length = 0;
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) {
+      this.release(children[i]!);
+    }
+    children.length = 0;
+    if (this._pool.length < this._maxCapacity) {
+      this._pool.push(node);
+    }
+  }
+
+  public clear(): void {
+    this._pool.length = 0;
+  }
 }
 
 /**
@@ -25,61 +83,69 @@ export class OctreeNode {
   private _depth: number;
   private _maxDepth: number;
   private _maxObjects: number;
+  private _looseFactor: number;
+  /** @internal */
+  public _pool: OctreeNodePool | undefined = undefined;
 
-  private static _nodePool: OctreeNode[] = [];
+  private static readonly _fallbackPool: OctreeNodePool = new OctreeNodePool(512);
 
   public static acquire(
     boundsMin: Vector3D,
     boundsMax: Vector3D,
     depth: number,
-    options: OctreeOptions,
+    optionsOrMaxDepth: OctreeOptions | number = 8,
+    maxObjects: number = 10,
+    looseFactor: number = 1.5,
   ): OctreeNode {
-    const node = this._nodePool.pop();
-    if (node) {
-      node.bounds.min.copyFrom(boundsMin);
-      node.bounds.max.copyFrom(boundsMax);
-      node.bounds.center.copyFrom(boundsMin).add(boundsMax).scale(0.5);
-      node._depth = depth;
-      node._maxDepth = options.maxDepth ?? 8;
-      node._maxObjects = options.maxObjects ?? 10;
-      node.objects.length = 0;
-      node.children.length = 0;
-      return node;
-    }
-    return new OctreeNode(
-      new BoundingBox(
-        new Vector3D(boundsMin.x, boundsMin.y, boundsMin.z),
-        new Vector3D(boundsMax.x, boundsMax.y, boundsMax.z),
-      ),
-      depth,
-      options,
-    );
+    const isObj = typeof optionsOrMaxDepth === "object";
+    const maxD = isObj ? (optionsOrMaxDepth.maxDepth ?? 8) : optionsOrMaxDepth;
+    const maxO = isObj ? (optionsOrMaxDepth.maxObjects ?? 10) : maxObjects;
+    const loose = isObj ? (optionsOrMaxDepth.looseFactor ?? 1.5) : looseFactor;
+    return this._fallbackPool.acquire(boundsMin, boundsMax, depth, maxD, maxO, loose);
   }
 
   public static release(node: OctreeNode): void {
-    node.objects.length = 0;
-    for (let i = 0; i < node.children.length; i++) {
-      OctreeNode.release(node.children[i]!);
+    if (node._pool) {
+      node._pool.release(node);
+    } else {
+      this._fallbackPool.release(node);
     }
-    node.children.length = 0;
-    this._nodePool.push(node);
   }
 
   /**
    * Creates a new OctreeNode.
    * @param bounds The bounds of this node.
    * @param depth The current depth of this node.
-   * @param options The configuration options.
+   * @param options The configuration options including optional owning pool.
    */
   constructor(
     public bounds: BoundingBox,
     depth: number = 0,
     options: OctreeOptions = {},
   ) {
-    const { maxDepth = 8, maxObjects = 10 } = options;
+    const { maxDepth = 8, maxObjects = 10, looseFactor = 1.5, pool } = options;
     this._depth = depth;
     this._maxDepth = maxDepth;
     this._maxObjects = maxObjects;
+    this._looseFactor = looseFactor;
+    this._pool = pool;
+  }
+
+  /** @internal */
+  public reset(
+    depth: number,
+    maxDepth: number,
+    maxObjects: number,
+    looseFactor: number,
+    pool?: OctreeNodePool,
+  ): void {
+    this._depth = depth;
+    this._maxDepth = maxDepth;
+    this._maxObjects = maxObjects;
+    this._looseFactor = looseFactor;
+    this._pool = pool;
+    this.objects.length = 0;
+    this.children.length = 0;
   }
 
   /**
@@ -95,8 +161,18 @@ export class OctreeNode {
     }
 
     if (0 < this.children.length) {
+      const c = obj.bounds.center;
+      const bMin = this.bounds.min;
+      const bMax = this.bounds.max;
+      const midX = (bMin.x + bMax.x) * 0.5;
+      const midY = (bMin.y + bMax.y) * 0.5;
+      const midZ = (bMin.z + bMax.z) * 0.5;
+      const octant = (c.x >= midX ? 1 : 0) | (c.y >= midY ? 2 : 0) | (c.z >= midZ ? 4 : 0);
+      if (this.children[octant]!.insert(obj)) {
+        return true;
+      }
       for (let i: number = 0; i < this.children.length; i++) {
-        if (this.children[i]!.insert(obj)) {
+        if (i !== octant && this.children[i]!.insert(obj)) {
           return true;
         }
       }
@@ -125,27 +201,42 @@ export class OctreeNode {
     const maxX = this.bounds.max.x,
       maxY = this.bounds.max.y,
       maxZ = this.bounds.max.z;
-    const midX = (minX + maxX) * 0.5;
-    const midY = (minY + maxY) * 0.5;
-    const midZ = (minZ + maxZ) * 0.5;
 
     const vMin = MathPool.acquireVector();
     const vMax = MathPool.acquireVector();
     const nextDepth = this._depth + 1;
-    const options = { maxDepth: this._maxDepth, maxObjects: this._maxObjects };
+    const nextMaxDepth = this._maxDepth;
+    const nextMaxObjects = this._maxObjects;
+    const looseFactor = this._looseFactor;
+    const pool = this._pool;
+
+    const halfW = (maxX - minX) * 0.25;
+    const halfH = (maxY - minY) * 0.25;
+    const halfD = (maxZ - minZ) * 0.25;
+    const looseHalfW = halfW * looseFactor;
+    const looseHalfH = halfH * looseFactor;
+    const looseHalfD = halfD * looseFactor;
 
     for (let i = 0; i < 8; i++) {
-      const cMinX = (i & 1) === 0 ? minX : midX;
-      const cMaxX = (i & 1) === 0 ? midX : maxX;
-      const cMinY = (i & 2) === 0 ? minY : midY;
-      const cMaxY = (i & 2) === 0 ? midY : maxY;
-      const cMinZ = (i & 4) === 0 ? minZ : midZ;
-      const cMaxZ = (i & 4) === 0 ? midZ : maxZ;
+      const cx = (i & 1) === 0 ? minX + halfW : maxX - halfW;
+      const cy = (i & 2) === 0 ? minY + halfH : maxY - halfH;
+      const cz = (i & 4) === 0 ? minZ + halfD : maxZ - halfD;
+
+      const cMinX = Math.max(minX, cx - looseHalfW);
+      const cMaxX = Math.min(maxX, cx + looseHalfW);
+      const cMinY = Math.max(minY, cy - looseHalfH);
+      const cMaxY = Math.min(maxY, cy + looseHalfH);
+      const cMinZ = Math.max(minZ, cz - looseHalfD);
+      const cMaxZ = Math.min(maxZ, cz + looseHalfD);
 
       vMin.set(cMinX, cMinY, cMinZ);
       vMax.set(cMaxX, cMaxY, cMaxZ);
 
-      this.children.push(OctreeNode.acquire(vMin, vMax, nextDepth, options));
+      const child = pool
+        ? pool.acquire(vMin, vMax, nextDepth, nextMaxDepth, nextMaxObjects, looseFactor)
+        : OctreeNode.acquire(vMin, vMax, nextDepth, nextMaxDepth, nextMaxObjects, looseFactor);
+      child._pool = pool;
+      this.children.push(child);
     }
 
     MathPool.releaseVector(vMin);
@@ -296,7 +387,11 @@ export class OctreeNode {
         for (let j = 0; j < child.objects.length; j++) {
           this.objects.push(child.objects[j]!);
         }
-        OctreeNode.release(child);
+        if (this._pool) {
+          this._pool.release(child);
+        } else {
+          OctreeNode.release(child);
+        }
       }
       this.children.length = 0;
     }
@@ -305,7 +400,11 @@ export class OctreeNode {
   public clear(): void {
     this.objects.length = 0;
     for (let i = 0; i < this.children.length; i++) {
-      OctreeNode.release(this.children[i]!);
+      if (this._pool) {
+        this._pool.release(this.children[i]!);
+      } else {
+        OctreeNode.release(this.children[i]!);
+      }
     }
     this.children.length = 0;
   }
@@ -330,9 +429,11 @@ export class OctreeNode {
  */
 export class Octree {
   public root: OctreeNode;
+  public readonly pool: OctreeNodePool;
 
   constructor(bounds: BoundingBox, options: OctreeOptions = {}) {
-    this.root = new OctreeNode(bounds, 0, options);
+    this.pool = new OctreeNodePool(2048);
+    this.root = new OctreeNode(bounds, 0, { ...options, pool: this.pool });
   }
 
   /**

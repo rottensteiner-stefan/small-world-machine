@@ -16,6 +16,7 @@ export class GPUInstanceRingBuffer {
   private _buffer!: GPUBuffer;
   private _capacity = 0;
   private _used = 0;
+  private _totalFlushedUsed = 0;
   private _lastFrameUsed = 0;
   private readonly _pendingDestroy: GPUBuffer[] = [];
   /** CPU staging for one run, grown on demand and reused. */
@@ -33,12 +34,13 @@ export class GPUInstanceRingBuffer {
   /** Call once per frame before encoding any draw. */
   public beginFrame(): void {
     this._used = 0;
+    this._totalFlushedUsed = 0;
     this._ensureCapacity(Math.max(DEFAULT_CAPACITY, Math.ceil(this._lastFrameUsed * 1.5)));
   }
 
   /** Call once per frame right after `queue.submit()`. */
   public endFrame(): void {
-    this._lastFrameUsed = this._used;
+    this._lastFrameUsed = this._totalFlushedUsed + this._used;
     for (const b of this._pendingDestroy) b.destroy();
     this._pendingDestroy.length = 0;
   }
@@ -96,6 +98,8 @@ export class GPUInstanceRingBuffer {
           0,
           this._used * MATRIX_BYTES,
         );
+        this._totalFlushedUsed += this._used;
+        this._used = 0;
       }
       this._pendingDestroy.push(this._buffer);
     }
@@ -105,11 +109,7 @@ export class GPUInstanceRingBuffer {
     });
     this._capacity = capacity;
     if (this._staging.length < capacity * 16) {
-      const newStaging = new Float32Array(capacity * 16);
-      if (this._used > 0) {
-        newStaging.set(this._staging.subarray(0, this._used * 16));
-      }
-      this._staging = newStaging;
+      this._staging = new Float32Array(capacity * 16);
     }
   }
 }

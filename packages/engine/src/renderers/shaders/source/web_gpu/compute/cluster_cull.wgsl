@@ -13,16 +13,48 @@
 // computed directly via the same `global.vp` projection metric the fragment shader and froxel
 // passes use for their own cluster lookup -- no separate view matrix needed, and no
 // world/view-space mismatch to get wrong.
-fn zSliceRange(viewZ: f32, radius: f32) -> vec2f {
+@group(1) @binding(0) var<storage, read_write> outPointClusterGrid: array<vec2u>;
+@group(1) @binding(1) var<storage, read_write> outPointClusterIndices: array<u32>;
+@group(1) @binding(2) var<storage, read_write> outSpotClusterGrid: array<vec2u>;
+@group(1) @binding(3) var<storage, read_write> outSpotClusterIndices: array<u32>;
+
+fn zSliceRange(viewZ: f32, radius: f32, isOrtho: bool) -> vec2f {
     let near = global.cameraNearFar.x;
     let far = global.cameraNearFar.y;
     let numSlices = global.clusterDims.z;
-    let logRatio = max(log(far / near), 1e-6);
-    let dMin = clamp(viewZ - radius, near, far);
-    let dMax = clamp(viewZ + radius, near, far);
-    let sliceMin = floor(log(dMin / near) * numSlices / logRatio);
-    let sliceMax = floor(log(dMax / near) * numSlices / logRatio);
+    if (isOrtho) {
+        let invSpan = 1.0 / max(far - near, 1e-6);
+        let tMin = clamp((viewZ - radius - near) * invSpan, 0.0, 1.0);
+        let tMax = clamp((viewZ + radius - near) * invSpan, 0.0, 1.0);
+        let sliceMin = floor(tMin * numSlices);
+        let sliceMax = floor(tMax * numSlices);
+        return clamp(vec2f(sliceMin, sliceMax), vec2f(0.0), vec2f(numSlices - 1.0));
+    }
+    let safeNear = max(near, 1e-4);
+    let safeFar = max(far, safeNear + 1e-3);
+    let logRatio = max(log(safeFar / safeNear), 1e-6);
+    let dMin = clamp(viewZ - radius, safeNear, safeFar);
+    let dMax = clamp(viewZ + radius, safeNear, safeFar);
+    let sliceMin = floor(log(dMin / safeNear) * numSlices / logRatio);
+    let sliceMax = floor(log(dMax / safeNear) * numSlices / logRatio);
     return clamp(vec2f(sliceMin, sliceMax), vec2f(0.0), vec2f(numSlices - 1.0));
+}
+
+// Minimal bounding sphere enclosing a spotlight's spherical-cap cone (center in .xyz, radius in .w).
+fn spotBoundingSphere(apex: vec3f, dir: vec3f, maxDist: f32, cosOuter: f32) -> vec4f {
+    let c = clamp(cosOuter, 0.0, 1.0);
+    let dLen = length(dir);
+    if (dLen <= 1e-6 || c <= 0.0) {
+        return vec4f(apex, maxDist);
+    }
+    let unitDir = dir / dLen;
+    if (c > 0.70710678) {
+        let r = maxDist / (2.0 * c);
+        return vec4f(apex + unitDir * r, r);
+    }
+    let sinOuter = sqrt(max(1.0 - c * c, 0.0));
+    let r = maxDist * sinOuter;
+    return vec4f(apex + unitDir * (maxDist * c), r);
 }
 
 fn computeViewZ(worldPos: vec3f, clipW: f32) -> f32 {
@@ -120,7 +152,7 @@ fn lightCoverage(worldPos: vec3f, radius: f32, dims: vec3u) -> array<vec2f, 3> {
         rangeY = clamp(vec2f(rawMinY, rawMaxY), vec2f(0.0), vec2f(f32(dims.y) - 1.0));
     }
 
-    let rangeZ = zSliceRange(viewZ, radius);
+    let rangeZ = zSliceRange(viewZ, radius, isOrtho);
     return array<vec2f, 3>(rangeX, rangeY, rangeZ);
 }
 
@@ -130,8 +162,7 @@ struct LightCoverage {
     rangeZ: vec2f,
 }
 
-var<workgroup> s_pointCoverage: array<LightCoverage, 64>;
-var<workgroup> s_spotCoverage: array<LightCoverage, 64>;
+var<workgroup> s_coverage: array<LightCoverage, 64>;
 
 @compute @workgroup_size(4, 4, 4)
 fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lid: u32) {
@@ -150,7 +181,7 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
         let lightIdx = batch + lid;
         if (lightIdx < numPointLights) {
             let cov = lightCoverage(pLights[lightIdx].pos.xyz, max(pLights[lightIdx].pos.w, 0.001), dims);
-            s_pointCoverage[lid] = LightCoverage(cov[0], cov[1], cov[2]);
+            s_coverage[lid] = LightCoverage(cov[0], cov[1], cov[2]);
         }
         workgroupBarrier();
 
@@ -160,11 +191,11 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
                 if (pointCount >= maxPerCluster) {
                     break;
                 }
-                let cov = s_pointCoverage[i];
+                let cov = s_coverage[i];
                 if (cellF.x >= cov.rangeX.x && cellF.x <= cov.rangeX.y &&
                     cellF.y >= cov.rangeY.x && cellF.y <= cov.rangeY.y &&
                     cellF.z >= cov.rangeZ.x && cellF.z <= cov.rangeZ.y) {
-                    pointClusterIndices[pointOffset + pointCount] = batch + i;
+                    outPointClusterIndices[pointOffset + pointCount] = batch + i;
                     pointCount++;
                 }
             }
@@ -172,7 +203,7 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
         workgroupBarrier();
     }
     if (inBounds) {
-        pointClusterGrid[cellIndex] = vec2u(pointOffset, pointCount);
+        outPointClusterGrid[cellIndex] = vec2u(pointOffset, pointCount);
     }
 
     var spotCount = 0u;
@@ -180,8 +211,10 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
     for (var batch = 0u; batch < numSpotLights; batch += 64u) {
         let lightIdx = batch + lid;
         if (lightIdx < numSpotLights) {
-            let cov = lightCoverage(sLights[lightIdx].pos.xyz, max(sLights[lightIdx].params.z, 0.001), dims);
-            s_spotCoverage[lid] = LightCoverage(cov[0], cov[1], cov[2]);
+            let sl = sLights[lightIdx];
+            let bs = spotBoundingSphere(sl.pos.xyz, sl.dir.xyz, max(sl.params.z, 0.001), sl.params.x);
+            let cov = lightCoverage(bs.xyz, max(bs.w, 0.001), dims);
+            s_coverage[lid] = LightCoverage(cov[0], cov[1], cov[2]);
         }
         workgroupBarrier();
 
@@ -191,11 +224,11 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
                 if (spotCount >= maxPerCluster) {
                     break;
                 }
-                let cov = s_spotCoverage[i];
+                let cov = s_coverage[i];
                 if (cellF.x >= cov.rangeX.x && cellF.x <= cov.rangeX.y &&
                     cellF.y >= cov.rangeY.x && cellF.y <= cov.rangeY.y &&
                     cellF.z >= cov.rangeZ.x && cellF.z <= cov.rangeZ.y) {
-                    spotClusterIndices[spotOffset + spotCount] = batch + i;
+                    outSpotClusterIndices[spotOffset + spotCount] = batch + i;
                     spotCount++;
                 }
             }
@@ -203,6 +236,6 @@ fn cullLights(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
         workgroupBarrier();
     }
     if (inBounds) {
-        spotClusterGrid[cellIndex] = vec2u(spotOffset, spotCount);
+        outSpotClusterGrid[cellIndex] = vec2u(spotOffset, spotCount);
     }
 }

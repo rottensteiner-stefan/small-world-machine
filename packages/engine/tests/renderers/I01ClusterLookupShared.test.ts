@@ -46,7 +46,7 @@ describe("I01: single cluster-lookup implementation with WGSL/WebGL2 formula par
 
   it("the shared chunk still carries the J01 divisor guard", () => {
     expect(chunk).toMatch(
-      /let clusterLogRatio = max\(log\(global\.cameraNearFar\.y \/ global\.cameraNearFar\.x\), 1e-6\);/,
+      /let clusterLogRatio = max\(log\(clusterSafeFar \/ clusterSafeNear\), 1e-6\);/,
     );
   });
 
@@ -60,8 +60,8 @@ describe("I01: single cluster-lookup implementation with WGSL/WebGL2 formula par
     ],
     // z slice: log-depth slice from the clamped view distance.
     [
-      /let clusterSliceF = floor\(log\(clusterViewDist \/ global\.cameraNearFar\.x\) \* f32\(clusterDimsU\.z\) \/ clusterLogRatio\);/,
-      /float sliceF = floor\(log\(viewDist \/ cameraNearFar\.x\) \* clusterDims\.z \/ logRatio\);/,
+      /let clusterPerspSlice = floor\(log\(clusterPerspDist \/ clusterSafeNear\) \* f32\(clusterDimsU\.z\) \/ clusterLogRatio\);/,
+      /sliceF = floor\(log\(viewDist \/ safeNear\) \* clusterDims\.z \/ logRatio\);/,
     ],
     // linearised cell index.
     [

@@ -43,6 +43,8 @@ export class PhysicsBroadphase {
   /** Pre-allocated BoundingBox for Octree root — avoids .clone() allocation on first build. */
   private _scratchRootBox: BoundingBox = new BoundingBox();
   private _fallback: Collidable[] = [];
+  private _toReinsert: Collidable[] = [];
+  private _tempHits: Collidable[] = [];
   private _proxies: Map<Collidable, BroadphaseProxy> = new Map();
   private _activeColliders: Set<Collidable> = new Set();
 
@@ -155,7 +157,9 @@ export class PhysicsBroadphase {
     this.movedCount = 0;
     this._activeColliders.clear();
 
-    const toReinsert: Collidable[] = [];
+    const toReinsert = this._toReinsert;
+    let reinsertCount = 0;
+    let activeWithBounds = 0;
     const isFirstBuild = !this._tree;
 
     // 1. Process all colliders with temporal coherence checks
@@ -164,6 +168,7 @@ export class PhysicsBroadphase {
       this._activeColliders.add(collider);
 
       if (!collider.bounds) continue;
+      activeWithBounds++;
 
       let proxy = this._proxies.get(collider);
 
@@ -192,22 +197,24 @@ export class PhysicsBroadphase {
       }
 
       this._computeFatBounds(collider, proxy.fatBounds);
-      toReinsert.push(collider);
+      toReinsert[reinsertCount++] = collider;
       this.movedCount++;
     }
 
-    // 2. Clean up removed proxies
-    for (const [collider, proxy] of this._proxies.entries()) {
-      if (!this._activeColliders.has(collider)) {
-        if (proxy.inTree && this._tree) {
-          this._tree.remove(collider);
+    // 2. Clean up removed proxies (skip Map iterator allocation when no collider was removed)
+    if (this._proxies.size > activeWithBounds) {
+      for (const [collider, proxy] of this._proxies.entries()) {
+        if (!this._activeColliders.has(collider)) {
+          if (proxy.inTree && this._tree) {
+            this._tree.remove(collider);
+          }
+          this._proxies.delete(collider);
         }
-        this._proxies.delete(collider);
       }
     }
 
     // 3. Build initial tree or re-fit if ALL objects moved / empty tree
-    if (isFirstBuild || !this._tree || (this.skippedCount === 0 && toReinsert.length > 0)) {
+    if (isFirstBuild || !this._tree || (this.skippedCount === 0 && reinsertCount > 0)) {
       this._worldMin.set(Infinity, Infinity, Infinity);
       this._worldMax.set(-Infinity, -Infinity, -Infinity);
 
@@ -235,14 +242,15 @@ export class PhysicsBroadphase {
           this._tree.root.bounds.max.copyFrom(this._worldMax);
           this._tree.root.bounds.center.copyFrom(this._worldMin).add(this._worldMax).scale(0.5);
           this._tree.clear();
-          toReinsert.length = 0;
+          reinsertCount = 0;
           for (let i = 0; i < allColliders.length; i++) {
             const c = allColliders[i]!;
-            if (c.bounds) toReinsert.push(c);
+            if (c.bounds) toReinsert[reinsertCount++] = c;
           }
         }
       }
     }
+    toReinsert.length = reinsertCount;
 
     // 4. Re-insert dirty/moved colliders.
     //
@@ -257,8 +265,8 @@ export class PhysicsBroadphase {
     // leaf-level overlap test keeps reading the collider's TIGHT bounds at query time, so the
     // narrow phase still sees exact geometry. See `_placeCollider`, which is also the single
     // insertion code path used by the CCD-reinsert flow.
-    if (this._tree && toReinsert.length > 0) {
-      for (let i = 0; i < toReinsert.length; i++) {
+    if (this._tree && reinsertCount > 0) {
+      for (let i = 0; i < reinsertCount; i++) {
         const collider = toReinsert[i]!;
         const proxy = this._proxies.get(collider);
         if (!proxy) continue;
@@ -266,15 +274,17 @@ export class PhysicsBroadphase {
       }
     }
 
-    // 5. Update fallback list
-    this._fallback.length = 0;
+    // 5. Update fallback list (fill-cursor reuse to avoid V8 backing-store drop on length = 0)
+    const fallback = this._fallback;
+    let fallbackCount = 0;
     for (let i = 0; i < allColliders.length; i++) {
       const collider = allColliders[i]!;
       const proxy = this._proxies.get(collider);
       if (!collider.bounds || (proxy && !proxy.inTree)) {
-        this._fallback.push(collider);
+        fallback[fallbackCount++] = collider;
       }
     }
+    fallback.length = fallbackCount;
   }
 
   /**
@@ -371,7 +381,8 @@ export class PhysicsBroadphase {
       if (mask === 0xffffffff) {
         this._tree.queryVolume(volume, outHits);
       } else {
-        const tempHits: Collidable[] = [];
+        const tempHits = this._tempHits;
+        tempHits.length = 0;
         this._tree.queryVolume(volume, tempHits);
         for (let i = 0; i < tempHits.length; i++) {
           const c = tempHits[i]!;
@@ -380,6 +391,7 @@ export class PhysicsBroadphase {
             outHits.push(c);
           }
         }
+        tempHits.length = 0;
       }
     }
     for (let i = 0; i < this._fallback.length; i++) {
@@ -406,7 +418,8 @@ export class PhysicsBroadphase {
       if (mask === 0xffffffff) {
         this._tree.queryRay(ray, outHits);
       } else {
-        const tempHits: Collidable[] = [];
+        const tempHits = this._tempHits;
+        tempHits.length = 0;
         this._tree.queryRay(ray, tempHits);
         for (let i = 0; i < tempHits.length; i++) {
           const c = tempHits[i]!;
@@ -415,6 +428,7 @@ export class PhysicsBroadphase {
             outHits.push(c);
           }
         }
+        tempHits.length = 0;
       }
     }
     for (let i = 0; i < this._fallback.length; i++) {
@@ -437,6 +451,8 @@ export class PhysicsBroadphase {
     this._proxies.clear();
     this._activeColliders.clear();
     this._fallback.length = 0;
+    this._toReinsert.length = 0;
+    this._tempHits.length = 0;
     if (this._tree) {
       this._tree.clear();
     }

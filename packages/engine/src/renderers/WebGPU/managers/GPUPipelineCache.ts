@@ -702,7 +702,7 @@ export class GPUPipelineCache {
     manifest: RenderManifest,
     topology: GPUPrimitiveTopology,
     isInstanced: boolean,
-    targetFormat: GPUTextureFormat,
+    targetFormat: GPUTextureFormat | "depth-only",
     normalMode: NormalTargetMode = NormalTargetMode.DEFAULT,
   ): string {
     const shaderId = manifest.shaderId;
@@ -737,7 +737,7 @@ export class GPUPipelineCache {
     manifest: RenderManifest,
     topology: GPUPrimitiveTopology,
     isInstanced: boolean,
-    targetFormat: GPUTextureFormat,
+    targetFormat: GPUTextureFormat | "depth-only",
     normalMode: NormalTargetMode = NormalTargetMode.DEFAULT,
   ): WebGPUPipelineCacheEntry {
     const shaderId = manifest.shaderId;
@@ -821,49 +821,68 @@ export class GPUPipelineCache {
         });
       }
 
-      const targets: GPUColorTargetState[] = [{ format: targetFormat }];
-      const blending = resolveBlendingMode(state);
-      if (blending === BlendingMode.ALPHA) {
-        targets[0]!.blend = {
-          color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
-          alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-        };
-      } else if (blending === BlendingMode.ADDITIVE) {
-        targets[0]!.blend = {
-          color: { srcFactor: "one", dstFactor: "one", operation: "add" },
-          alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
-        };
-      } else if (blending === BlendingMode.PREMULTIPLIED_ALPHA) {
-        targets[0]!.blend = {
-          color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-          alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-        };
-      }
-      if (effectiveNormalMode !== NormalTargetMode.NONE) {
-        const normalTarget: GPUColorTargetState = {
-          format: NORMAL_TARGET_FORMAT,
-          writeMask: effectiveNormalMode === NormalTargetMode.MASKED ? 0 : GPUColorWrite.ALL,
-        };
-        if (effectiveNormalMode === NormalTargetMode.BLEND) {
-          // The fragment alpha rides in the normal output's w component (see NormalOutputWrapper).
-          normalTarget.blend = {
+      let fragment: GPUFragmentState | undefined;
+      const targets: GPUColorTargetState[] = [];
+
+      if (targetFormat !== "depth-only") {
+        targets.push({ format: targetFormat });
+        const blending = resolveBlendingMode(state);
+        if (blending === BlendingMode.ALPHA) {
+          targets[0]!.blend = {
             color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
-            alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
+            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+          };
+        } else if (blending === BlendingMode.ADDITIVE) {
+          targets[0]!.blend = {
+            color: { srcFactor: "one", dstFactor: "one", operation: "add" },
+            alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
+          };
+        } else if (blending === BlendingMode.PREMULTIPLIED_ALPHA) {
+          targets[0]!.blend = {
+            color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
           };
         }
-        targets.push(normalTarget);
+        if (effectiveNormalMode !== NormalTargetMode.NONE) {
+          const normalTarget: GPUColorTargetState = {
+            format: NORMAL_TARGET_FORMAT,
+            writeMask: effectiveNormalMode === NormalTargetMode.MASKED ? 0 : GPUColorWrite.ALL,
+          };
+          if (effectiveNormalMode === NormalTargetMode.BLEND) {
+            // The fragment alpha rides in the normal output's w component (see NormalOutputWrapper).
+            normalTarget.blend = {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
+            };
+          }
+          targets.push(normalTarget);
+        }
+        fragment = { module: sm, entryPoint: "fs", targets };
+      } else {
+        const hasAlphaCutout =
+          Boolean(manifest.textures?.["u_diffuseMap"]) &&
+          Number((manifest.properties?.["u_extraParams"] as number[] | undefined)?.[1] ?? 0) > 0;
+        if (hasAlphaCutout) {
+          fragment = { module: sm, entryPoint: "fs", targets: [] };
+        } else {
+          fragment = undefined;
+        }
       }
-      const pipeline = this._device.createRenderPipeline({
+
+      const pipelineDesc: GPURenderPipelineDescriptor = {
         layout: pipelineLayout,
         vertex: { module: sm, entryPoint: "vs", buffers: vertexBuffers },
-        fragment: { module: sm, entryPoint: "fs", targets },
         primitive: { topology, cullMode: state.culling || CullMode.DEFAULT },
         depthStencil: {
           depthWriteEnabled: state.depthWrite !== false,
           depthCompare: state.depthTest === false ? "always" : "less-equal",
           format: "depth32float",
         },
-      });
+      };
+      if (fragment) {
+        pipelineDesc.fragment = fragment;
+      }
+      const pipeline = this._device.createRenderPipeline(pipelineDesc);
       cache = {
         pipeline,
         layout: pipelineLayout,

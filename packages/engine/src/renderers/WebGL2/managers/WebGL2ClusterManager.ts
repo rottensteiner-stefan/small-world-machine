@@ -129,6 +129,7 @@ export class WebGL2ClusterManager {
     isGrid: boolean,
   ): WebGLTexture {
     const tex = gl.createTexture()!;
+    if (gl.activeTexture) gl.activeTexture(gl.TEXTURE0 + 15);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);

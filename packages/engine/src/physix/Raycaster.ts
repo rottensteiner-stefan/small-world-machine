@@ -26,6 +26,32 @@ export class Raycaster {
   /** The internal mathematical ray used for casting. */
   public ray: Ray = new Ray();
 
+  private _intersects: Intersection[] = [];
+  private _intersectionPool: Intersection[] = [];
+  private _poolIndex: number = 0;
+
+  private static _compareIntersections(a: Intersection, b: Intersection): number {
+    return a.distance - b.distance;
+  }
+
+  private _acquireIntersection(distance: number, object: Object3D): Intersection {
+    let hit = this._intersectionPool[this._poolIndex];
+    if (!hit) {
+      hit = {
+        distance,
+        object,
+        point: new Vector3D(),
+        normal: new Vector3D(),
+      };
+      this._intersectionPool[this._poolIndex] = hit;
+    } else {
+      hit.distance = distance;
+      hit.object = object;
+    }
+    this._poolIndex++;
+    return hit;
+  }
+
   /**
    * Sets the ray's origin and direction based on screen coordinates and the camera.
    * @param coords The 2D coordinates in Normalized Device Coordinates (NDC) [-1, 1].
@@ -67,7 +93,9 @@ export class Raycaster {
    * @returns An array of intersections.
    */
   public intersectObjects(objects: Object3D[], sort: boolean = true): Intersection[] {
-    const intersects: Intersection[] = [];
+    this._poolIndex = 0;
+    const intersects = this._intersects;
+    intersects.length = 0;
 
     for (const obj of objects) {
       if (!obj.isCollidable || !obj.bounds) {
@@ -112,6 +140,11 @@ export class Raycaster {
 
         MathPool.releaseVector(tempPoint);
 
+        const dirLen = localDirection.length();
+        if (dirLen > 1e-15) {
+          localDirection.scale(1.0 / dirLen);
+        }
+
         const vertices = geoData.vertices;
         const indices = geoData.indices;
         let closestT = Infinity;
@@ -122,7 +155,7 @@ export class Raycaster {
           const i1 = (indices[i + 1] ?? 0) * 3;
           const i2 = (indices[i + 2] ?? 0) * 3;
 
-          const tTri = this._intersectTriangleDirect(
+          const tTriUnit = this._intersectTriangleDirect(
             vertices[i0] ?? 0,
             vertices[i0 + 1] ?? 0,
             vertices[i0 + 2] ?? 0,
@@ -136,9 +169,12 @@ export class Raycaster {
             localDirection,
           );
 
-          if (tTri >= 0 && tTri < closestT) {
-            closestT = tTri;
-            closestTri = i;
+          if (tTriUnit >= 0) {
+            const tWorld = dirLen > 1e-15 ? tTriUnit / dirLen : tTriUnit;
+            if (tWorld < closestT) {
+              closestT = tWorld;
+              closestTri = i;
+            }
           }
         }
 
@@ -146,12 +182,10 @@ export class Raycaster {
         MathPool.releaseVector(localDirection);
 
         if (closestT !== Infinity) {
-          intersects.push({
-            distance: closestT,
-            object: obj,
-            point: this.ray.at(closestT),
-            normal: this._worldTriangleNormal(vertices, indices, closestTri, invWorld),
-          });
+          const hit = this._acquireIntersection(closestT, obj);
+          this.ray.at(closestT, hit.point);
+          this._worldTriangleNormal(vertices, indices, closestTri, invWorld, hit.normal);
+          intersects.push(hit);
         }
         MathPool.releaseMatrix(invWorld);
       } else {
@@ -159,21 +193,19 @@ export class Raycaster {
       }
     }
 
-    if (sort) {
-      intersects.sort((a, b) => a.distance - b.distance);
+    if (sort && intersects.length > 1) {
+      intersects.sort(Raycaster._compareIntersections);
     }
 
     return intersects;
   }
 
   private _broadPhaseHit(distance: number, object: Object3D): Intersection {
+    const hit = this._acquireIntersection(distance, object);
+    this.ray.at(distance, hit.point);
     const d = this.ray.direction;
-    return {
-      distance,
-      object,
-      point: this.ray.at(distance),
-      normal: new Vector3D(-d.x, -d.y, -d.z),
-    };
+    hit.normal.set(-d.x, -d.y, -d.z);
+    return hit;
   }
 
   /**
@@ -186,6 +218,7 @@ export class Raycaster {
     indices: ArrayLike<number>,
     tri: number,
     invWorld: Matrix4,
+    outNormal: Vector3D,
   ): Vector3D {
     const i0 = (indices[tri] ?? 0) * 3;
     const i1 = (indices[tri + 1] ?? 0) * 3;
@@ -205,14 +238,13 @@ export class Raycaster {
     const wy = m[4]! * nx + m[5]! * ny + m[6]! * nz;
     const wz = m[8]! * nx + m[9]! * ny + m[10]! * nz;
     const len = Math.hypot(wx, wy, wz);
-    if (len < 1e-12) {
-      const d = this.ray.direction;
-      return new Vector3D(-d.x, -d.y, -d.z);
-    }
     const d = this.ray.direction;
+    if (len < 1e-12) {
+      return outNormal.set(-d.x, -d.y, -d.z);
+    }
     const sign = wx * d.x + wy * d.y + wz * d.z > 0 ? -1 : 1;
     const k = sign / len;
-    return new Vector3D(wx * k, wy * k, wz * k);
+    return outNormal.set(wx * k, wy * k, wz * k);
   }
 
   /**

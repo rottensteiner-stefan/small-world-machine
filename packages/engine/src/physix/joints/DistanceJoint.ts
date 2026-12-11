@@ -45,7 +45,7 @@ export class DistanceJoint extends Joint {
   }
 
   /** @inheritdoc */
-  public solveVelocity(dt: number): void {
+  public solveVelocity(_dt: number): void {
     if (!this.enabled || this.isBroken) return;
     if (this.isFullyAsleep) return;
 
@@ -80,15 +80,9 @@ export class DistanceJoint extends Joint {
     const uy = dy / currentDist;
     const uz = dz / currentDist;
 
-    // Constraint error C
-    let error: number;
-    if (this.minDistance === this.maxDistance) {
-      error = currentDist - this.distance;
-    } else if (currentDist < this.minDistance) {
-      error = currentDist - this.minDistance;
-    } else if (currentDist > this.maxDistance) {
-      error = currentDist - this.maxDistance;
-    } else {
+    // Check if within distance limits
+    const isFixed = this.minDistance === this.maxDistance;
+    if (!isFixed && currentDist >= this.minDistance && currentDist <= this.maxDistance) {
       MathPool.releaseVector(pA);
       MathPool.releaseVector(pB);
       return;
@@ -124,11 +118,21 @@ export class DistanceJoint extends Joint {
     const dir = MathPool.acquireVector().set(ux, uy, uz);
     let kRot = 0;
     if (invMassA > 0 && rbA) {
-      kRot += this._math.effectiveInvMass(rbA, this.bodyA.rotation, rA, dir);
+      kRot += this._math.effectiveInvMass(
+        rbA,
+        this.bodyA.quaternion ?? this.bodyA.rotation,
+        rA,
+        dir,
+      );
     }
 
     if (invMassB > 0 && rbB && this.bodyB) {
-      kRot += this._math.effectiveInvMass(rbB, this.bodyB.rotation, rB, dir);
+      kRot += this._math.effectiveInvMass(
+        rbB,
+        this.bodyB.quaternion ?? this.bodyB.rotation,
+        rB,
+        dir,
+      );
     }
 
     const effInvMass = totalInvMass + kRot;
@@ -143,9 +147,10 @@ export class DistanceJoint extends Joint {
       return;
     }
 
-    // Baumgarte stabilization factor (beta = 0.2)
-    const bias = (0.2 / dt) * error;
-    const jMag = (relVAlongNormal + bias) / effInvMass;
+    // In velocity solve, enforce relative velocity = 0 along joint direction.
+    // Positional error is resolved separately in solvePosition() (NGS) to avoid
+    // Baumgarte velocity bias energy injection scaling with solverIterations.
+    const jMag = relVAlongNormal / effInvMass;
 
     if (Math.abs(jMag) > this.breakForce) {
       this.isBroken = true;
@@ -164,11 +169,11 @@ export class DistanceJoint extends Joint {
       const impulse = MathPool.acquireVector().set(ux * jMag, uy * jMag, uz * jMag);
 
       if (invMassA > 0 && rbA) {
-        rbA.applyImpulseAtPoint(impulse, pA, centerA, this.bodyA.rotation);
+        rbA.applyImpulseAtPoint(impulse, pA, centerA, this.bodyA.quaternion ?? this.bodyA.rotation);
       }
       if (invMassB > 0 && rbB && this.bodyB) {
         impulse.scale(-1);
-        rbB.applyImpulseAtPoint(impulse, pB, centerB, this.bodyB.rotation);
+        rbB.applyImpulseAtPoint(impulse, pB, centerB, this.bodyB.quaternion ?? this.bodyB.rotation);
       }
 
       MathPool.releaseVector(impulse);

@@ -121,12 +121,16 @@ export class ContactShadowPassGL {
     gl.bindTexture(gl.TEXTURE_2D, depthTexture);
     gl.uniform1i(this._uDepthMap, 0);
 
+    const isOrtho = Math.abs(projMatrixData[15] ?? 0) > 0.5 ? 1.0 : 0.0;
+    const projOffsetX = isOrtho > 0.5 ? (projMatrixData[12] ?? 0.0) : 0.0;
+    const projOffsetY = isOrtho > 0.5 ? (projMatrixData[13] ?? 0.0) : 0.0;
+
     gl.uniform1f(this._uNear, near);
     gl.uniform1f(this._uFar, far);
     gl.uniform2f(this._uProjScale, projMatrixData[0]!, projMatrixData[5]!);
     gl.uniform4f(this._uLightDirView, lxV, lyV, lzV, cs.intensity);
     gl.uniform4f(this._uParams, cs.maxDistance, cs.thickness, cs.fadeDistance, cs.bias);
-    gl.uniform4f(this._uSettings, cs.raySteps, 0.0, 0.0, 0.0);
+    gl.uniform4f(this._uSettings, cs.raySteps, isOrtho, projOffsetX, projOffsetY);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

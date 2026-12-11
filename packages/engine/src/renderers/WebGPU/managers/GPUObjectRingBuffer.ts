@@ -49,6 +49,7 @@ export class GPUObjectRingBuffer {
   /** Single-flush CPU staging buffer eliminating per-draw WebGPU queue.writeBuffer IPC. */
   private _staging = new Float32Array(0);
   private _bytesWritten = 0;
+  private _totalFlushedSlots = 0;
   /** Whether the last `acquireObjectSlot()` returned an already-written slot (no result object). */
   public lastAcquireCached = false;
 
@@ -118,6 +119,8 @@ export class GPUObjectRingBuffer {
         this._bytesWritten = 0;
       }
       this._pendingDestroy.push(this._buffer);
+      this._totalFlushedSlots += this._slotCount;
+      this._slotCount = 0;
     }
     this._buffer = newBuffer;
     this._bindGroup = newBindGroup;
@@ -125,11 +128,7 @@ export class GPUObjectRingBuffer {
 
     const neededFloats = (newCapacity * this._stride) >>> 2;
     if (this._staging.length < neededFloats) {
-      const newStaging = new Float32Array(neededFloats);
-      if (this._staging.length > 0) {
-        newStaging.set(this._staging);
-      }
-      this._staging = newStaging;
+      this._staging = new Float32Array(neededFloats);
     }
   }
 
@@ -139,8 +138,10 @@ export class GPUObjectRingBuffer {
   public beginFrame(): void {
     this._slotMap.clear();
     this._slotCount = 0;
+    this._totalFlushedSlots = 0;
     this._bytesWritten = 0;
     this._frameId++;
+    this._epoch++;
     this.ensureCapacity(Math.max(DEFAULT_CAPACITY, Math.ceil(this._lastFrameSlotCount * 1.5)));
   }
 
@@ -148,7 +149,7 @@ export class GPUObjectRingBuffer {
    * by a mid-init `ensureCapacity()` growth call. Call once per frame, right after
    * `queue.submit()`, once nothing can still reference the old buffer. */
   public endFrame(): void {
-    this._lastFrameSlotCount = this._slotCount;
+    this._lastFrameSlotCount = this._totalFlushedSlots + this._slotCount;
     for (const buffer of this._pendingDestroy) buffer.destroy();
     this._pendingDestroy.length = 0;
   }

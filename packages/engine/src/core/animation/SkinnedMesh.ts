@@ -2,7 +2,7 @@ import { Object3D } from "../Object3D.js";
 import type { Scene } from "../Scene.js";
 import type { Bone } from "./Bone.js";
 import { MAX_SKINNED_BONES, Skeleton } from "./Skeleton.js";
-import { Matrix4, MathPool } from "../../math/index.js";
+import { Matrix4 } from "../../math/index.js";
 import { BoundingBox } from "../../physix/index.js";
 
 /**
@@ -22,6 +22,7 @@ export class SkinnedMesh extends Object3D {
   private _lastBoundsBoneMatrices: Float32Array | undefined = undefined;
   private _lastBoundsWorldMatrix: Float32Array = new Float32Array(16);
   private _hasBoundsSnapshot: boolean = false;
+  private _skinningUpToDate: boolean = false;
 
   constructor(name?: string) {
     super(name);
@@ -65,6 +66,7 @@ export class SkinnedMesh extends Object3D {
       this._hasBoundsSnapshot = false;
     }
     this.skeleton.update(this.worldMatrix, this.boneMatrices);
+    this._skinningUpToDate = true;
 
     if (!this.isCollidable || !this.geometry) return;
 
@@ -192,9 +194,16 @@ export class SkinnedMesh extends Object3D {
     const ez = (maxL.z - minL.z) * 0.5;
 
     const bones = this.skeleton.bones;
-    const invBinds = this.skeleton.boneInverses;
     const boneCount = Math.min(bones.length, MAX_SKINNED_BONES);
-    const m = MathPool.acquireMatrix();
+    const requiredFloats = Math.max(1, bones.length) * 16;
+    if (!this._skinningUpToDate || this.skeleton.boneWorldMatrices.length < boneCount * 16) {
+      if (this.boneMatrices.length !== requiredFloats) {
+        this.boneMatrices = new Float32Array(requiredFloats);
+      }
+      this.skeleton.update(this.worldMatrix, this.boneMatrices);
+    }
+    this._skinningUpToDate = false;
+    const boneWorldMatrices = this.skeleton.boneWorldMatrices;
 
     let minX = Infinity;
     let minY = Infinity;
@@ -206,18 +215,27 @@ export class SkinnedMesh extends Object3D {
     for (let i = 0; i < boneCount; i++) {
       const bone = bones[i];
       if (!bone) continue;
-      const invBind = invBinds[i] ?? bone.inverseBindMatrix;
-      // M_i = bone.worldMatrix_i * inverseBind_i (the engine's skin transform, world space).
-      Matrix4.multiply(bone.worldMatrix, invBind, m);
-      const e = m.data;
+      const offset = i * 16;
+      const e0 = boneWorldMatrices[offset]!;
+      const e1 = boneWorldMatrices[offset + 1]!;
+      const e2 = boneWorldMatrices[offset + 2]!;
+      const e4 = boneWorldMatrices[offset + 4]!;
+      const e5 = boneWorldMatrices[offset + 5]!;
+      const e6 = boneWorldMatrices[offset + 6]!;
+      const e8 = boneWorldMatrices[offset + 8]!;
+      const e9 = boneWorldMatrices[offset + 9]!;
+      const e10 = boneWorldMatrices[offset + 10]!;
+      const e12 = boneWorldMatrices[offset + 12]!;
+      const e13 = boneWorldMatrices[offset + 13]!;
+      const e14 = boneWorldMatrices[offset + 14]!;
 
-      const bcX = e[0]! * cx + e[4]! * cy + e[8]! * cz + e[12]!;
-      const bcY = e[1]! * cx + e[5]! * cy + e[9]! * cz + e[13]!;
-      const bcZ = e[2]! * cx + e[6]! * cy + e[10]! * cz + e[14]!;
+      const bcX = e0 * cx + e4 * cy + e8 * cz + e12;
+      const bcY = e1 * cx + e5 * cy + e9 * cz + e13;
+      const bcZ = e2 * cx + e6 * cy + e10 * cz + e14;
 
-      const beX = Math.abs(e[0]!) * ex + Math.abs(e[4]!) * ey + Math.abs(e[8]!) * ez;
-      const beY = Math.abs(e[1]!) * ex + Math.abs(e[5]!) * ey + Math.abs(e[9]!) * ez;
-      const beZ = Math.abs(e[2]!) * ex + Math.abs(e[6]!) * ey + Math.abs(e[10]!) * ez;
+      const beX = Math.abs(e0) * ex + Math.abs(e4) * ey + Math.abs(e8) * ez;
+      const beY = Math.abs(e1) * ex + Math.abs(e5) * ey + Math.abs(e9) * ez;
+      const beZ = Math.abs(e2) * ex + Math.abs(e6) * ey + Math.abs(e10) * ez;
 
       const bMinX = bcX - beX;
       const bMinY = bcY - beY;
@@ -233,8 +251,6 @@ export class SkinnedMesh extends Object3D {
       if (bMaxY > maxY) maxY = bMaxY;
       if (bMaxZ > maxZ) maxZ = bMaxZ;
     }
-
-    MathPool.releaseMatrix(m);
 
     // Reuse an existing BOX bounds instance to stay allocation-free across frames.
     if (!this.bounds || !(this.bounds instanceof BoundingBox)) {

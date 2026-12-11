@@ -155,9 +155,11 @@ fn spotFogShadow(slot: u32, worldPos: vec3f) -> f32 {
 
 // Henyey-Greenstein phase function (Wronski/Frostbite family). g: -1..1.
 fn hgPhase(cosTheta: f32, g: f32) -> f32 {
-    let g2 = g * g;
-    let denom = 4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
-    return (1.0 - g2) / max(denom, 1e-5);
+    let safeG = clamp(g, -0.95, 0.95);
+    let g2 = safeG * safeG;
+    let base = max(1.0 + g2 - 2.0 * safeG * cosTheta, 1e-4);
+    let denom = 4.0 * 3.14159265359 * base * sqrt(base);
+    return (1.0 - g2) / denom;
 }
 
 // Slice centre view depth -- inverse of the cluster grid's log-staggered slicing. Matches
@@ -170,6 +172,10 @@ fn sliceCenterDepth(slice: f32, near: f32, far: f32, slices: f32) -> f32 {
     return max(n * 1.001, sqrt(low * high));
 }
 
+fn isOrthoVP(m: mat4x4f) -> bool {
+    return abs(m[0][3]) < 1e-6 && abs(m[1][3]) < 1e-6 && abs(m[2][3]) < 1e-6;
+}
+
 // World position of a froxel cell centre: camera position + the flashed NDC ray times the slice
 // centre depth. Incorporates sub-voxel temporal jitter to eliminate slice banding and IGN noise.
 fn cellWorldPos(cell: vec3f, dims: vec3f, camPos: vec3f, jitterScale: f32) -> vec3f {
@@ -178,12 +184,19 @@ fn cellWorldPos(cell: vec3f, dims: vec3f, camPos: vec3f, jitterScale: f32) -> ve
     let ndcY = 1.0 - ((cell.y + 0.5 + froxel.jitter.y * 0.12 * jitterScale) / dims.y * 2.0);
     let viewZ = sliceCenterDepth(cell.z + froxel.jitter.z * 0.15 * jitterScale, froxel.nearFar.x, froxel.nearFar.y, froxel.nearFar.z);
     // Unnormalised (z = -1): scaling by the slice's view-space depth puts the cell centre ON that
-    // depth slice (the cluster grid and the integration pass both slice by view depth).
-    let viewPos = vec3f(
+    // depth slice (the cluster grid and the integration pass both slice by view depth). For ortho
+    // projections, XY stays parallel (unscaled by viewZ) matching invViewProj unprojection.
+    let perspViewPos = vec3f(
         ndcX / global.projScale.x,
         ndcY / global.projScale.y,
         -1.0,
     ) * viewZ;
+    let orthoViewPos = vec3f(
+        ndcX / global.projScale.x,
+        ndcY / global.projScale.y,
+        -viewZ,
+    );
+    let viewPos = select(perspViewPos, orthoViewPos, isOrthoVP(global.vp));
     let worldDir = (froxel.invView * vec4f(viewPos, 0.0)).xyz;
     return camPos + worldDir;
 }
@@ -200,7 +213,9 @@ fn clusterCellIndex(gid: vec3u, dims: vec3f) -> u32 {
     let near = max(froxel.nearFar.x, 1e-6);
     let far = max(froxel.nearFar.y, near + 1e-6);
     let zc = sliceCenterDepth(f32(gid.z), near, far, froxel.nearFar.z);
-    let zf = floor(log(zc / near) * f32(cdz) / max(log(far / near), 1e-6));
+    let perspZf = floor(log(zc / near) * f32(cdz) / max(log(far / near), 1e-6));
+    let orthoZf = floor(clamp((zc - near) / max(far - near, 1e-6), 0.0, 1.0) * f32(cdz));
+    let zf = select(perspZf, orthoZf, isOrthoVP(global.vp));
     let cz = u32(clamp(zf, 0.0, f32(cdz - 1u)));
     return cx + cdx * (cy + cdy * cz);
 }
@@ -328,7 +343,8 @@ fn injectFog(
 
     if (extinction > 0.0) {
         let cellIndex = clusterCellIndex(gid, dims);
-        let viewDir = normalize(worldPos - camPos);
+        let orthoViewDir = normalize((froxel.invView * vec4f(0.0, 0.0, -1.0, 0.0)).xyz);
+        let viewDir = select(normalize(worldPos - camPos), orthoViewDir, isOrthoVP(global.vp));
         var lightScatter = vec3f(0.0);
 
         // Point lights in this cell's light list (same range window as lighting.wgsl).
@@ -398,6 +414,6 @@ fn injectFog(
     textureStore(
         volume,
         vec3u(gid),
-        vec4f(inScatter, extinction),
+        vec4f(clamp(inScatter, vec3f(0.0), vec3f(65000.0)), extinction),
     );
 }

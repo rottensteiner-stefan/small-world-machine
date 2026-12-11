@@ -708,9 +708,10 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
   // --- GPU state (created on attach; rebuilt on rebuild()) ---
   private _gpu: FieldGpuState | undefined = undefined;
   /** Pull pipelines keyed `${variant}:${format}:${uv}` (created lazily per target format). */
-  /** Draw pipelines per target format, slot `variantIndex * 2 + uv` (no per-draw string key). */
-  private readonly _drawPipelines: Map<GPUTextureFormat, (GPURenderPipeline | undefined)[]> =
-    new Map();
+  private readonly _drawPipelines: Map<
+    GPUTextureFormat | "depth-only",
+    (GPURenderPipeline | undefined)[]
+  > = new Map();
   /** Cull bind group per bound pyramid view: the HZB ping-pongs between two views, so after the
    * first two frames the per-frame rebind is a lookup, never a `createBindGroup`. Cleared
    * whenever the field buffers are rebuilt (bind groups hold them). */
@@ -1085,7 +1086,7 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     this._mainViewportHeightPx = viewportHeightPx;
     this._mainFovRadiansY = fovRadiansY;
 
-    const hzEnabled = this._occlusionOverride ?? hzb.available;
+    const hzEnabled = hzb.available && (this._occlusionOverride ?? true);
     const skip = this._pendingTeleportSkip;
     this._pendingTeleportSkip = false;
     const cullMode = this._twoPhaseOcclusion ? 2 : 1;
@@ -1157,7 +1158,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     cull.setPipeline(p2.cullPhase2Pipeline);
     cull.setBindGroup(0, gpu.cullGlobalBg);
     cull.setBindGroup(1, p2.rejectBg);
-    cull.setBindGroup(2, p2.cullBg, [0]);
+    this._dynamicOffset1[0] = 0;
+    cull.setBindGroup(2, p2.cullBg, this._dynamicOffset1);
     cull.dispatchWorkgroupsIndirect(p2.dispatchBuffer, 0);
     cull.end();
   }
@@ -1222,7 +1224,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     this._dynamicOffset1[0] = viewOffset;
     rp.setBindGroup(3, host.viewBindGroup, this._dynamicOffset1);
 
-    const targetFormat = host.currentColorTargetFormat;
+    const targetFormat =
+      variant === "depth" ? ("depth-only" as const) : host.currentColorTargetFormat;
     const viewBase = viewIndex * MAX_LOD_BUCKETS;
     for (let b = 0; b < this._maxBucketCount; b++) {
       const entry = this._bucketGeoEntry[b];
@@ -1260,7 +1263,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     this._dynamicOffset1[0] = viewOffset;
     rp.setBindGroup(3, host.viewBindGroup, this._dynamicOffset1);
 
-    const targetFormat = host.currentColorTargetFormat;
+    const targetFormat =
+      variant === "depth" ? ("depth-only" as const) : host.currentColorTargetFormat;
     for (let b = 0; b < this._maxBucketCount; b++) {
       const entry = this._bucketGeoEntry[b];
       const streams = this._bucketStreams[b];
@@ -2385,7 +2389,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     if (!this._resetRecordedThisFrame) {
       const reset = ce.beginComputePass({ label: "InstanceFieldReset" });
       reset.setPipeline(gpu.resetPipeline);
-      reset.setBindGroup(2, gpu.cullBg, [0]);
+      this._dynamicOffset1[0] = 0;
+      reset.setBindGroup(2, gpu.cullBg, this._dynamicOffset1);
       reset.dispatchWorkgroups(Math.ceil(FIELD_SEGMENTS / CULL_WORKGROUP_SIZE));
       reset.end();
       this._resetRecordedThisFrame = true;
@@ -2397,7 +2402,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
         const resetP2 = ce.beginComputePass({ label: "InstanceFieldPhase2Reset" });
         resetP2.setPipeline(gpu.phase2.resetPhase2Pipeline);
         resetP2.setBindGroup(1, gpu.phase2.rejectBg);
-        resetP2.setBindGroup(2, gpu.phase2.cullBg, [0]);
+        this._dynamicOffset1[0] = 0;
+        resetP2.setBindGroup(2, gpu.phase2.cullBg, this._dynamicOffset1);
         resetP2.dispatchWorkgroups(1);
         resetP2.end();
       }
@@ -2420,7 +2426,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
         ? gpu.phase2.rejectBg
         : gpu.phase2RejectDummyBg,
     );
-    cull.setBindGroup(2, gpu.cullBg, [viewIndex * MAX_LOD_BUCKETS * CULL_PARAM_BLOCK_BYTES]);
+    this._dynamicOffset1[0] = viewIndex * MAX_LOD_BUCKETS * CULL_PARAM_BLOCK_BYTES;
+    cull.setBindGroup(2, gpu.cullBg, this._dynamicOffset1);
     cull.dispatchWorkgroups(Math.ceil(this._instanceCount / CULL_WORKGROUP_SIZE));
     cull.end();
   }
@@ -2435,7 +2442,10 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
    * reading vertex entry + the slot-2 vertex buffer (mesh attributes stay on the standard
    * vertex buffer slots 0/2 exactly like `GPUPipelineCache`).
    */
-  private _getDrawPipeline(variant: FieldDrawVariant, format: GPUTextureFormat): GPURenderPipeline {
+  private _getDrawPipeline(
+    variant: FieldDrawVariant,
+    format: GPUTextureFormat | "depth-only",
+  ): GPURenderPipeline {
     const gpu = this._gpu;
     const host = this._host;
     const device = host?.gpuDevice;
@@ -2467,9 +2477,8 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
     const vertexEntry = "vsFieldPull";
     let depthWriteEnabled = false;
     if (variant === "depth") {
-      // Depth pre-pass / shadow depth: writes depth, throws the color away (writeMask 0).
+      // Depth pre-pass / shadow depth: writes depth, no color attachment (targets stays empty).
       depthWriteEnabled = true;
-      targets.push({ format, writeMask: 0 });
     } else if (variant === "evsm") {
       // EVSM moment pass: writes the exponential moment warp (fsFieldEvsm) to the rgba32float
       // target, no depth write (LEQUAL reads the stored depth). See `field_evsm_pull` in
@@ -2478,10 +2487,10 @@ export class InstanceFieldSystem implements InstanceFieldRuntimeApi {
       targets.push({ format: "rgba32float" });
     } else if (variant === "colorNormal") {
       fragmentEntry = "fsFieldColorNormal";
-      targets.push({ format }, { format: NORMAL_TARGET_FORMAT });
+      targets.push({ format: format as GPUTextureFormat }, { format: NORMAL_TARGET_FORMAT });
     } else {
       fragmentEntry = "fsFieldColor";
-      targets.push({ format });
+      targets.push({ format: format as GPUTextureFormat });
     }
 
     pipeline = device.createRenderPipeline({

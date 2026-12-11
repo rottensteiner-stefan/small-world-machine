@@ -60,6 +60,11 @@ export class DepthMaterial extends AbstractMaterial {
   private readonly _lineQuads: boolean;
   private readonly _uvTransformsData = new Float32Array(UV_TRANSFORM_FLOAT_COUNT);
 
+  private readonly _opaqueTextures: Record<string, Texture | undefined> = {};
+  private readonly _cutoutTextures: Record<string, Texture | undefined> = {
+    u_diffuseMap: undefined,
+  };
+
   constructor(options?: DepthMaterialOptions) {
     super(options?.lineQuads ? DepthMaterial.LINE_QUADS_SHADER_ID : MaterialType.DEPTH);
     this.diffuseMap = options?.diffuseMap;
@@ -95,14 +100,17 @@ export class DepthMaterial extends AbstractMaterial {
           u_liquidParams: [0, 0, 0, 0],
           u_thresholds: [0, 0, 0, 0],
         },
-        textures: {
-          u_diffuseMap: this.diffuseMap,
+        textures: this.diffuseMap ? this._cutoutTextures : this._opaqueTextures,
+        state: {
+          culling: CullMode.DEFAULT,
+          depthWrite: true,
+          depthTest: true,
+          transparent: false,
         },
       };
     }
 
     const props = this._renderManifest.properties as Record<string, unknown>;
-    const texs = this._renderManifest.textures as Record<string, unknown>;
 
     const extra = props["u_extraParams"] as number[];
     extra[1] = this.alphaTest;
@@ -125,21 +133,14 @@ export class DepthMaterial extends AbstractMaterial {
         (props["u_texRepeat"] as number[])[0] = this.diffuseMap.repeat.x;
         (props["u_texRepeat"] as number[])[1] = this.diffuseMap.repeat.y;
       }
-      texs["u_diffuseMap"] = this.diffuseMap;
+      this._cutoutTextures["u_diffuseMap"] = this.diffuseMap;
+      this._renderManifest.textures = this._cutoutTextures;
     } else {
       (props["u_texOffset"] as number[])[0] = 0;
       (props["u_texOffset"] as number[])[1] = 0;
       (props["u_texRepeat"] as number[])[0] = 1;
       (props["u_texRepeat"] as number[])[1] = 1;
-      // Omit the key entirely rather than setting it to `undefined` -- this manifest is shared
-      // across every opaque object in DepthPrePassGPU's fast (no alpha-cutout) path, and
-      // GPUTextureResourceCache.acquireTextures() diffs `Object.keys(textures)` per object
-      // against that object's OWN main-pass manifest (which DOES carry a real `u_diffuseMap`).
-      // An explicit `undefined` value here would still count as "this pass touched the key",
-      // spuriously releasing (and destroying) the object's actual diffuse GPU texture every
-      // frame even though nothing about it changed -- omitting the key makes this pass a no-op
-      // for `u_diffuseMap` instead.
-      delete texs["u_diffuseMap"];
+      this._renderManifest.textures = this._opaqueTextures;
     }
 
     const flags = this._manifestFlags;
@@ -150,19 +151,22 @@ export class DepthMaterial extends AbstractMaterial {
       flags.push(ShaderFlag.UV_TRANSFORMS);
       if (this._uvTransformsData[6]! > 0.5) flags.push(ShaderFlag.UV1);
     } else {
-      delete props["u_uvTransforms"];
+      props["u_uvTransforms"] = undefined;
     }
     this._commitFlags();
 
-    // The edge ribbon is two-sided triangles, so a line-quad caster is never culled.
-    this._renderManifest.state = {
-      ...this._renderManifest.state,
-      culling: this._lineQuads ? CullMode.NONE : this.cullMode,
-      depthWrite: true, // Depth must ALWAYS be written
-      depthTest: true,
-      transparent: false, // Never transparent in blending
-      ...(this._lineQuads ? { topology: Topology.TRIANGLE_LIST, lineQuads: true } : {}),
-    };
+    const state = this._renderManifest.state!;
+    state.culling = this._lineQuads ? CullMode.NONE : this.cullMode;
+    state.depthWrite = true;
+    state.depthTest = true;
+    state.transparent = false;
+    if (this._lineQuads) {
+      state.topology = Topology.TRIANGLE_LIST;
+      state.lineQuads = true;
+    } else {
+      state.topology = undefined;
+      state.lineQuads = undefined;
+    }
 
     return this._renderManifest;
   }

@@ -332,8 +332,27 @@ export class WebGLProgramCache {
           nextSamplerUnit++;
         }
       }
+      if (isArray) {
+        const baseName = info.name.slice(0, -3);
+        if (!uniforms.has(baseName)) {
+          uniforms.set(
+            baseName,
+            gl.getUniformLocation(prog, baseName) ?? uniforms.get(info.name) ?? undefined,
+          );
+        }
+      }
     }
     this._assertTextureUnits(shaderId, nextSamplerUnit);
+
+    if (gl.useProgram) {
+      gl.useProgram(prog);
+      for (const [name, unit] of samplerUnits) {
+        const loc = uniforms.get(name);
+        if (loc && gl.uniform1i) {
+          gl.uniform1i(loc, unit);
+        }
+      }
+    }
 
     // `layout.uniforms` is near-universally `...StandardWebGPULayout.uniforms` (the fixed set
     // every material spreads in to match WebGPU's shared `ObjectUniforms` struct) -- a lean
@@ -545,8 +564,39 @@ export class WebGLProgramCache {
           nextSamplerUnit++;
         }
       }
+      if (isArray) {
+        const baseName = info.name.slice(0, -3);
+        if (!uniforms.has(baseName)) {
+          uniforms.set(
+            baseName,
+            gl.getUniformLocation(prog, baseName) ?? uniforms.get(info.name) ?? undefined,
+          );
+        }
+      }
     }
     this._assertTextureUnits(def.id, nextSamplerUnit);
+
+    if (gl.useProgram) {
+      gl.useProgram(prog);
+      for (const [name, unit] of samplerUnits) {
+        const loc = uniforms.get(name);
+        if (loc && gl.uniform1i) {
+          gl.uniform1i(loc, unit);
+        }
+      }
+      if (gl.uniform1i) {
+        const spotLoc = uniforms.get("u_spotShadowMap");
+        if (spotLoc) gl.uniform1i(spotLoc, 11);
+        const dirLoc = uniforms.get("u_dirShadowMap");
+        if (dirLoc) gl.uniform1i(dirLoc, 12);
+        const rawDepthLoc = uniforms.get("u_dirShadowMapRaw");
+        if (rawDepthLoc) gl.uniform1i(rawDepthLoc, 13);
+        const clusterGridLoc = uniforms.get("u_clusterGrid");
+        if (clusterGridLoc) gl.uniform1i(clusterGridLoc, 14);
+        const clusterIndicesLoc = uniforms.get("u_clusterIndices");
+        if (clusterIndicesLoc) gl.uniform1i(clusterIndicesLoc, 15);
+      }
+    }
 
     return {
       key: "",

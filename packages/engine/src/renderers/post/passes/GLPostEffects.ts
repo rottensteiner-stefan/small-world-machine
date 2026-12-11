@@ -130,7 +130,9 @@ export class GLPostEffects {
     }
 
     ctx.hbaoTexture = null;
-    if (ctx.depthTexture && ctx.projMatrixData) {
+    const isPerspective =
+      ctx.projMatrixData !== undefined && Math.abs(ctx.projMatrixData[15] ?? 0) < 0.5;
+    if (ctx.depthTexture && isPerspective) {
       const hbao = this._passes.get(PostProcessingEffectType.HBAO);
       if (hbao) {
         const hbaoNode = ctx.group.get<HbaoElement>(PostProcessingEffectType.HBAO);

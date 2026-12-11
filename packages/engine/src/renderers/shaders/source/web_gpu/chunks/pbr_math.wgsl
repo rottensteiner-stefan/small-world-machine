@@ -18,11 +18,17 @@ fn specularAntiAliasing(perceptualRoughness: f32, n: vec3f, normalLength: f32, n
     return sqrt(sqrt(clamp(r * r + kernelRoughness, 0.0, 1.0)));
 }
 
+fn safeNormalize(v: vec3f, fallback: vec3f) -> vec3f {
+    let len2 = dot(v, v);
+    return select(fallback, v * inverseSqrt(len2), len2 > 1e-12);
+}
+
 fn D_GGX(dotNH: f32, roughness: f32) -> f32 {
-    let a = roughness * roughness;
+    let safeR = max(roughness, 0.045);
+    let a = safeR * safeR;
     let a2 = a * a;
-    let denom = (dotNH * dotNH * (a2 - 1.0) + 1.0);
-    return a2 / (3.14159265359 * denom * denom);
+    let d = (dotNH * a2 - dotNH) * dotNH + 1.0;
+    return a2 / max(3.14159265359 * d * d, 1e-7);
 }
 
 fn G_SchlickGGX(dotNL: f32, dotNV: f32, roughness: f32) -> f32 {
@@ -170,7 +176,7 @@ fn anisotropyBentNormal(B: vec3f, V: vec3f, N: vec3f, strength: f32, roughness: 
     let bent = select(N, bentRaw * inverseSqrt(bentLen2), bentLen2 > 1e-12);
     let t = 1.0 - strength * (1.0 - roughness);
     let t2 = t * t;
-    return normalize(mix(bent, N, t2 * t2));
+    return safeNormalize(mix(bent, N, t2 * t2), N);
 }
 
 #endif

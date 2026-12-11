@@ -65,6 +65,11 @@ export class EvsmMomentMaterial extends AbstractMaterial {
   private readonly _lineQuads: boolean;
   private readonly _uvTransformsData = new Float32Array(UV_TRANSFORM_FLOAT_COUNT);
 
+  private readonly _opaqueTextures: Record<string, Texture | undefined> = {};
+  private readonly _cutoutTextures: Record<string, Texture | undefined> = {
+    u_diffuseMap: undefined,
+  };
+
   constructor(options?: EvsmMomentMaterialOptions) {
     super(options?.lineQuads ? EvsmMomentMaterial.LINE_QUADS_SHADER_ID : MaterialType.EVSM);
     this.diffuseMap = options?.diffuseMap;
@@ -100,14 +105,17 @@ export class EvsmMomentMaterial extends AbstractMaterial {
           u_liquidParams: [0, 0, 0, 0],
           u_thresholds: [0, 0, 0, 0],
         },
-        textures: {
-          u_diffuseMap: this.diffuseMap,
+        textures: this.diffuseMap ? this._cutoutTextures : this._opaqueTextures,
+        state: {
+          culling: CullMode.DEFAULT,
+          depthWrite: false,
+          depthTest: true,
+          transparent: false,
         },
       };
     }
 
     const props = this._renderManifest.properties as Record<string, unknown>;
-    const texs = this._renderManifest.textures as Record<string, unknown>;
 
     const extra = props["u_extraParams"] as number[];
     extra[1] = this.alphaTest;
@@ -130,16 +138,14 @@ export class EvsmMomentMaterial extends AbstractMaterial {
         (props["u_texRepeat"] as number[])[0] = this.diffuseMap.repeat.x;
         (props["u_texRepeat"] as number[])[1] = this.diffuseMap.repeat.y;
       }
-      texs["u_diffuseMap"] = this.diffuseMap;
+      this._cutoutTextures["u_diffuseMap"] = this.diffuseMap;
+      this._renderManifest.textures = this._cutoutTextures;
     } else {
       (props["u_texOffset"] as number[])[0] = 0;
       (props["u_texOffset"] as number[])[1] = 0;
       (props["u_texRepeat"] as number[])[0] = 1;
       (props["u_texRepeat"] as number[])[1] = 1;
-      // Omit the key entirely -- mirrors DepthMaterial: a shared manifest is a no-op for the
-      // diffuse map when the material has none, so the cache never releases a caster's real
-      // diffuse texture.
-      delete texs["u_diffuseMap"];
+      this._renderManifest.textures = this._opaqueTextures;
     }
 
     const flags = this._manifestFlags;
@@ -150,22 +156,22 @@ export class EvsmMomentMaterial extends AbstractMaterial {
       flags.push(ShaderFlag.UV_TRANSFORMS);
       if (this._uvTransformsData[6]! > 0.5) flags.push(ShaderFlag.UV1);
     } else {
-      delete props["u_uvTransforms"];
+      props["u_uvTransforms"] = undefined;
     }
     this._commitFlags();
 
-    // The edge ribbon is two-sided triangles, so a line-quad caster is never culled.
-    this._renderManifest.state = {
-      ...this._renderManifest.state,
-      culling: this._lineQuads ? CullMode.NONE : this.cullMode,
-      ...(this._lineQuads ? { topology: Topology.TRIANGLE_LIST, lineQuads: true } : {}),
-      // The moment pass reuses the depth array layer rendered moments earlier. LEQUAL + no write
-      // (GPUPipelineCache turns depthTest=true into "less-equal") emits moments for exactly the
-      // front-most surface the depth pass stored, and never overwrites that depth.
-      depthWrite: false,
-      depthTest: true,
-      transparent: false, // Never transparent in blending
-    };
+    const state = this._renderManifest.state!;
+    state.culling = this._lineQuads ? CullMode.NONE : this.cullMode;
+    state.depthWrite = false;
+    state.depthTest = true;
+    state.transparent = false;
+    if (this._lineQuads) {
+      state.topology = Topology.TRIANGLE_LIST;
+      state.lineQuads = true;
+    } else {
+      state.topology = undefined;
+      state.lineQuads = undefined;
+    }
 
     return this._renderManifest;
   }

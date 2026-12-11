@@ -13,7 +13,10 @@ var rawNormal = sampleNormalMap(i.uv).rgb * 2.0 - 1.0;
 let normalMapLength = length(rawNormal);
 rawNormal.x *= obj.extraParams.z;
 rawNormal.y *= obj.extraParams.w;
-let N = normalize(TBN * rawNormal);
+let mappedNormal = TBN * rawNormal;
+let mappedLen2 = dot(mappedNormal, mappedNormal);
+let geomN = safeNormalize(i.n, vec3f(0.0, 1.0, 0.0));
+let N = select(geomN, mappedNormal * inverseSqrt(mappedLen2), mappedLen2 > 1e-4);
 g_shadingNormal = N;
 roughness = specularAntiAliasing(roughness, N, normalMapLength, max(abs(obj.extraParams.z), abs(obj.extraParams.w)));
 let dotNV = max(dot(N, V), 0.0001);
@@ -209,8 +212,8 @@ var Lo = vec3f(0.0);
 
 // Directional Light
 {
-    let L = normalize(global.dirLightDir.xyz);
-    let H = normalize(V + L);
+    let L = safeNormalize(global.dirLightDir.xyz, vec3f(0.0, 1.0, 0.0));
+    let H = safeNormalize(V + L, N);
     let dotNL = max(dot(N, L), 0.0);
     let dotNH = max(dot(N, H), 0.0);
     let dotVH = max(dot(V, H), 0.0);
@@ -342,7 +345,7 @@ for(var k=0u; k<pointCluster.y; k++) {
     let j = pointClusterIndices[pointCluster.x + k];
     let lightVec = pLights[j].pos.xyz - i.wp;
     let dist = length(lightVec);
-    let L = lightVec / dist;
+    let L = lightVec / max(dist, 1e-4);
     let lDist = max(pLights[j].pos.w, 0.001);
     let decay = pLights[j].col.w;
     let distFalloff = 1.0 / max(dist * dist, 0.01);
@@ -360,7 +363,7 @@ for(var k=0u; k<pointCluster.y; k++) {
     if (attenuation > 0.0) {
         let dotNL = max(dot(N, L), 0.0);
         if (dotNL > 0.0) {
-            let H = normalize(V + L);
+            let H = safeNormalize(V + L, N);
             // Geometric (interpolated vertex) normal for the shadow bias, as WebGL2 pointShadowFactor(v_normal).
             let geomN = normalize(i.n);
             let pShadow = getPointShadow(u_spotShadowMap, shadowSampler, j, pLights[j].pos.xyz, i.wp, geomN, max(dot(geomN, L), 0.0));
@@ -410,7 +413,7 @@ for(var k=0u; k<spotCluster.y; k++) {
     let j = spotClusterIndices[spotCluster.x + k];
     let lightVec = sLights[j].pos.xyz - i.wp;
     let dist = length(lightVec);
-    let L = lightVec / dist;
+    let L = lightVec / max(dist, 1e-4);
     
     // SpotLight parameters
     let spotDir = normalize(sLights[j].dir.xyz);
@@ -426,7 +429,7 @@ for(var k=0u; k<spotCluster.y; k++) {
     if (intensity > 0.0 && dist < maxDist) {
         let dotNL = max(dot(N, L), 0.0);
         if (dotNL > 0.0) {
-            let H = normalize(V + L);
+            let H = safeNormalize(V + L, N);
             let distanceAttenuation = pow(clamp(1.0 - dist / maxDist, 0.0, 1.0), decay);
             let attenuation = distanceAttenuation * intensity;
             
@@ -493,8 +496,8 @@ for(var j=0u; j<u32(global.numAreaLights); j++) {
     let closestPoint = L_center + L_right * projX + L_up * projY;
     let lightVec = closestPoint - i.wp;
     let dist = length(lightVec);
-    let L = lightVec / (dist + 0.0001);
-    let H = normalize(V + L);
+    let L = lightVec / max(dist, 1e-4);
+    let H = safeNormalize(V + L, N);
 
     let maxDist = aLights[j].size.z;
     let decay = aLights[j].size.w;

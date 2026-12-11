@@ -109,4 +109,35 @@ describe("WaterQuadtree & Edge-Stitched Tile Variants", () => {
     culled.update(cam);
     expect(culled.root.children.length).toBe(poolCountBefore);
   });
+
+  it("returns identical stats reference across frames (zero allocs) and flags pool exhaustion (F38)", () => {
+    const cam = new Camera(new PerspectiveProjection({ fov: Math.PI / 3, near: 0.5, far: 5000 }));
+    cam.position.set(0, 30, 0);
+    cam.target.set(0, 0, -200);
+    cam.updateViewMatrix();
+    cam.updateProjectionMatrix();
+
+    const quad = new WaterQuadtree({
+      worldSize: 4096,
+      maxLevel: 5,
+      maxActiveLeaves: 32, // Constrained leaf pool to test pool-exhaustion tracking
+    });
+
+    const s1 = quad.update(cam);
+    const s2 = quad.update(cam);
+    // 1. Zero-GC invariant: exactly the same object reference returned across frames
+    expect(s1).toBe(s2);
+    expect(typeof s1.balanceAborted).toBe("number");
+    expect(typeof s1.leavesDropped).toBe("number");
+
+    // Constrained pool should record leavesDropped if camera view exceeds maxActiveLeaves
+    cam.position.set(0, 500, 0); // High altitude view seeing many tiles
+    cam.target.set(0, 0, -100);
+    cam.updateViewMatrix();
+    cam.updateProjectionMatrix();
+
+    const sConstrained = quad.update(cam);
+    expect(sConstrained.activeLeafCount).toBeLessThanOrEqual(32);
+    expect(sConstrained.activeLeafCount + sConstrained.leavesDropped).toBeGreaterThan(0);
+  });
 });

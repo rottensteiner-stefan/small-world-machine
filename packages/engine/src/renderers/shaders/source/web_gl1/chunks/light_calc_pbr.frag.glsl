@@ -9,7 +9,14 @@ vec3 rawNormal = texture2D(u_normalMap, v_uv).rgb * 2.0 - 1.0;
 #endif
 float normalMapLength = length(rawNormal);
 rawNormal.xy *= u_extraParams.zw;
-vec3 N = normalize(tbnNormal * rawNormal);
+vec3 mappedN = tbnNormal * rawNormal;
+if (dot(mappedN, mappedN) < 0.0001) {
+    mappedN = v_normal;
+}
+if (dot(mappedN, mappedN) < 0.0001) {
+    mappedN = vec3(0.0, 0.0, 1.0);
+}
+vec3 N = normalize(mappedN);
 roughness = specularAntiAliasing(roughness, N, normalMapLength, max(abs(u_extraParams.z), abs(u_extraParams.w)));
 float dotNV = max(dot(N, V), 0.0001);
 
@@ -81,8 +88,8 @@ vec3 Lo = vec3(0.0);
 
 // Directional Light
 {
-    vec3 L = normalize(u_dirLightDir);
-    vec3 H = normalize(V + L);
+    vec3 L = safeNormalize(u_dirLightDir, vec3(0.0, 1.0, 0.0));
+    vec3 H = safeNormalize(V + L, N);
     float dotNL = max(dot(N, L), 0.0);
     float dotNH = max(dot(N, H), 0.0);
     float dotVH = max(dot(V, H), 0.0);
@@ -131,8 +138,8 @@ for(int i = 0; i < 16; i++) {
     if (i >= u_numPointLights) break;
     vec3 lightVec = u_pointLightPos[i] - v_worldPos;
     float dist = length(lightVec);
-    vec3 L = normalize(lightVec);
-    vec3 H = normalize(V + L);
+    vec3 L = lightVec / max(dist, 0.0001);
+    vec3 H = safeNormalize(V + L, N);
 
     // Compute attenuation
     float lightDistance = max(u_pointLightDistance[i], 0.001);
@@ -206,8 +213,8 @@ for(int i = 0; i < 4; i++) {
     vec3 closestPoint = L_center + L_right * projX + L_up * projY;
     vec3 lightVec = closestPoint - v_worldPos;
     float dist = length(lightVec);
-    vec3 L = lightVec / (dist + 0.0001);
-    vec3 H = normalize(V + L);
+    vec3 L = lightVec / max(dist, 0.0001);
+    vec3 H = safeNormalize(V + L, N);
 
     // G06: authored area range now clips exactly like the GL2 opaque PBR path (default distance 0 =
     // infinite keeps the legacy inverse fallback). Before, the fixed 1/(1+0.1d+0.01d^2) ignored the
@@ -279,7 +286,7 @@ if (u_useEnvMap > 0.5) {
 #else
     vec2 envBRDF = EnvBRDFApprox(roughness, max(dotNV, 0.0));
 #endif
-    specularAmbient = envColor * (ambientFresnel * envBRDF.x + envBRDF.y);
+    specularAmbient = envColor * (F0 * envBRDF.x + F90 * envBRDF.y);
 }
 
 // `specularAmbient` is already `vec3(0.0)` when there's no envMap, so this one formula covers

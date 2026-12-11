@@ -32,6 +32,13 @@ fn depthToNormalizedSlice(viewZ: f32, near: f32, far: f32) -> f32 {
     return log(clampedZ / n) / max(log(f / n), 1e-6);
 }
 
+// Orthographic VP (and its inverse) always has row 3 = (0, 0, 0, 1); perspective has unit camFwd
+// in row 3 xyz (or non-zero [2][3] = 1/n - 1/f in invViewProj). Testing clip.w == 1.0 falsely
+// fires for perspective cameras whenever viewZ == 1.0m.
+fn isOrthoMatrix(m: mat4x4f) -> bool {
+    return abs(m[0][3]) < 1e-6 && abs(m[1][3]) < 1e-6 && abs(m[2][3]) < 1e-6;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(outputVolume);
@@ -78,9 +85,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ndcY = 1.0 - (f32(y) + 0.5) / f32(dims.y) * 2.0;
     let zMid = sliceDepth(f32(z), near, far, slices);
 
-    // WebGPU clip-Z is [0, 1] (the uniform invViewProj inverts a ZO-corrected matrix): the OpenGL
-    // [-1, 1] formula reconstructed a distorted world position that smeared temporal history (COMP-01).
-    let clipZ = (far * (zMid - near)) / max(zMid * (far - near), 1e-6);
+    // WebGPU clip-Z is [0, 1] (the uniform invViewProj inverts a ZO-corrected matrix): perspective
+    // depth is hyperbolic while orthographic depth is linear in [0, 1].
+    let currIsOrtho = isOrthoMatrix(uni.invViewProj);
+    let perspClipZ = (far * (zMid - near)) / max(zMid * (far - near), 1e-6);
+    let orthoClipZ = (zMid - near) / max(far - near, 1e-6);
+    let clipZ = select(perspClipZ, orthoClipZ, currIsOrtho);
     let clipPos = vec4f(ndcX, ndcY, clipZ, 1.0);
     let worldH = uni.invViewProj * clipPos;
     let worldPos = worldH.xyz / max(worldH.w, 1e-6);
@@ -89,17 +99,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let prevClip = uni.prevViewProj * vec4f(worldPos, 1.0);
     var blendedResult = currentSample;
 
-    let prevIsOrtho = abs(prevClip.w - 1.0) < 1e-4;
+    let prevIsOrtho = isOrthoMatrix(uni.prevViewProj);
     if (prevClip.w > 0.001) {
         let invW = select(1.0 / prevClip.w, 1.0, prevIsOrtho);
         let prevUV = prevClip.xy * invW * vec2f(0.5, -0.5) + vec2f(0.5, 0.5);
-        let prevViewZ = select(prevClip.w, mix(near, far, clamp(prevClip.z, 0.0, 1.0)), prevIsOrtho);
-        let prevSliceW = depthToNormalizedSlice(prevViewZ, near, far);
+        let prevViewZ = select(prevClip.w, mix(near, far, prevClip.z), prevIsOrtho);
 
         // Check if previous position lies within previous view frustum.
         if (prevUV.x >= 0.0 && prevUV.x <= 1.0 &&
             prevUV.y >= 0.0 && prevUV.y <= 1.0 &&
-            prevSliceW >= 0.0 && prevSliceW <= 1.0) {
+            prevViewZ >= near * 0.999 && prevViewZ <= far * 1.001) {
+            let prevSliceW = depthToNormalizedSlice(prevViewZ, near, far);
 
             // Hardware trilinear 3D sample from history.
             let historySample = textureSampleLevel(
@@ -109,8 +119,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
                 0.0,
             );
 
-            // 4. Clamp history sample to current AABB bounds (Variance Clipping).
-            let clampedHistory = clamp(historySample, boxMin, boxMax);
+            // 4. Clamp history sample to current AABB bounds (Variance Clipping) & finite bounds.
+            let safeHistory = clamp(historySample, vec4f(0.0), vec4f(65000.0, 65000.0, 65000.0, 1.0));
+            let clampedHistory = clamp(safeHistory, boxMin, boxMax);
 
             // 5. Exponential Moving Average (EMA) blend.
             let alpha = clamp(uni.reprojectParams.x, 0.0, 0.98);
@@ -118,5 +129,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
 
-    textureStore(outputVolume, coord, blendedResult);
+    textureStore(outputVolume, coord, clamp(blendedResult, vec4f(0.0), vec4f(65000.0, 65000.0, 65000.0, 1.0)));
 }

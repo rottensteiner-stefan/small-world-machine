@@ -5,6 +5,7 @@ import FROXEL_REPROJECT_WGSL from "../../shaders/source/web_gpu/compute/froxel_r
 import FROXEL_INTEGRATE_WGSL from "../../shaders/source/web_gpu/compute/froxel_integrate.wgsl?raw";
 
 import type { VolumetricFogElement } from "../elements/index.js";
+import { Camera } from "../../../core/cameras/Camera.js";
 import { MAX_CLUSTERED_LIGHTS_PER_TYPE } from "../../../core/lights/index.js";
 import type { FogVolume } from "../../../core/objects/FogVolume.js";
 import { Color } from "../../../core/colors/index.js";
@@ -181,6 +182,7 @@ export class VolumetricFogPassGPU implements PostEffectPass {
   // Scratch math
   private readonly _scratchView: Matrix4 = new Matrix4();
   private readonly _scratchInvView: Matrix4 = new Matrix4();
+  private readonly _scratchViewProjZO: Matrix4 = new Matrix4();
   private readonly _scratchInvViewProj: Matrix4 = new Matrix4();
   private readonly _scratchSunDir: Vector3D = new Vector3D();
   // sRGB-authored fog tint / FogVolume colours decoded to linear before upload (ADR 0049).
@@ -687,8 +689,21 @@ export class VolumetricFogPassGPU implements PostEffectPass {
   }
 
   public execute(ctx: PostEffectPassContext): GPUTextureView | null {
-    const { renderer, ce, depthView, width, height, vp, vMat, camPos, near, far, lights } = ctx;
-    const viewProjMatrix = vp;
+    const {
+      renderer,
+      ce,
+      depthView,
+      width,
+      height,
+      vp,
+      unjitteredVp,
+      vMat,
+      camPos,
+      near,
+      far,
+      lights,
+    } = ctx;
+    const rawViewProjMatrix = unjitteredVp ?? vp;
     const dirLight = lights.dLight;
     const element = ctx.element as VolumetricFogElement;
     const fogVolumes = ctx.fogVolumes;
@@ -709,13 +724,15 @@ export class VolumetricFogPassGPU implements PostEffectPass {
 
     // Fail fast on a degenerate camera (not initialised yet): inverting a singular matrix leaves the
     // target untouched, which would silently feed garbage to inject/reproject/integrate.
+    // Apply WebGPU [0, 1] depth range (ZO_CORRECTION) to the unjittered VP so invViewProj and
+    // prevViewProj match the [0, 1] clip-Z conventions in froxel_reproject/froxel_integrate.
     const view = this._scratchView;
     if (vMat) view.data.set(vMat);
     else view.identity();
-    this._scratchInvViewProj.data.set(viewProjMatrix);
+    Camera.applyWebGPUDepthRange(rawViewProjMatrix, this._scratchViewProjZO);
     if (
       !Matrix4.invert(view, this._scratchInvView) ||
-      !Matrix4.invert(this._scratchInvViewProj, this._scratchInvViewProj)
+      !Matrix4.invert(this._scratchViewProjZO, this._scratchInvViewProj)
     ) {
       this._hasHistory = false;
       return null;
@@ -860,7 +877,7 @@ export class VolumetricFogPassGPU implements PostEffectPass {
     if (this._hasHistory) {
       rep.set(this._prevViewProjMatrix, 16); // 16-31: prevViewProj
     } else {
-      rep.set(viewProjMatrix, 16);
+      rep.set(this._scratchViewProjZO.data, 16);
     }
     rep[32] = camPos.x;
     rep[33] = camPos.y;
@@ -987,7 +1004,11 @@ export class VolumetricFogPassGPU implements PostEffectPass {
     cmp[2] = width;
     cmp[3] = height;
 
-    cmp[4] = element.density;
+    const isOrtho =
+      Math.abs(rawViewProjMatrix[3] ?? 0) < 1e-6 &&
+      Math.abs(rawViewProjMatrix[7] ?? 0) < 1e-6 &&
+      Math.abs(rawViewProjMatrix[11] ?? 0) < 1e-6;
+    cmp[4] = isOrtho ? 1.0 : 0.0;
     cmp[5] = Math.min(element.maxDistance, far);
     cmp[6] = dims.z;
     cmp[7] = element.intensity;
@@ -1010,7 +1031,7 @@ export class VolumetricFogPassGPU implements PostEffectPass {
     rp.end();
 
     // Cycle history buffers
-    this._prevViewProjMatrix.set(viewProjMatrix);
+    this._prevViewProjMatrix.set(this._scratchViewProjZO.data);
     this._historyPingPong = !this._historyPingPong;
     this._hasHistory = true;
 

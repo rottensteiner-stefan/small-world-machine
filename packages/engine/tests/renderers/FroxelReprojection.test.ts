@@ -26,10 +26,13 @@ function wgslScalarFn(source: string, name: string): (...args: number[]) => numb
   return new Function(...params, body) as (...args: number[]) => number;
 }
 
-/** Extracts the right-hand side of `let clipZ = ...;` from a WGSL shader as a JS function of (zMid, near, far). */
-function wgslClipZ(source: string): (zMid: number, near: number, far: number) => number {
-  const m = /let clipZ = ([^;]+);/.exec(source);
-  if (!m) throw new Error("clipZ not found in WGSL");
+/** Extracts a named `let <varName> = ...;` scalar expression from a WGSL shader as a JS function of (zMid, near, far). */
+function wgslLetExpr(
+  source: string,
+  varName: string,
+): (zMid: number, near: number, far: number) => number {
+  const m = new RegExp(`let ${varName} = ([^;]+);`).exec(source);
+  if (!m) throw new Error(`${varName} not found in WGSL`);
   const expr = m[1]!.replace(/\bmax\(/g, "Math.max(");
   return new Function("zMid", "near", "far", `return ${expr};`) as (
     zMid: number,
@@ -65,38 +68,71 @@ describe("Froxel WGSL slicing matches froxel.ts (single source of truth)", () =>
     expect(toSlice(1e-6, near, far)).toBeCloseTo(0, 6);
   });
 
-  it.each([
-    ["froxel_reproject.wgsl", reprojectWGSL],
-    ["froxel_integrate.wgsl", integrateWGSL],
-  ])("%s unprojects view depth through the engine's WebGPU [0,1] (ZO-corrected) clip matrix", (_n, src) => {
-    const clipZ = wgslClipZ(src);
-    const proj = new Matrix4();
-    Matrix4.perspective(Math.PI / 3, 16 / 9, near, far, proj);
-    // WebGPU clip-Z is [0, 1]: the shader's uni.invViewProj inverts a ZO-corrected VP (COMP-01).
-    const vpZo = new Matrix4();
-    Matrix4.multiply(Matrix4.ZO_CORRECTION, proj, vpZo);
-    const invProj = new Matrix4();
-    expect(Matrix4.invert(vpZo, invProj)).toBe(true);
+  it("froxel_reproject.wgsl unprojects perspective and orthographic view depth through the WebGPU [0,1] (ZO-corrected) clip matrix", () => {
+    const perspClipZ = wgslLetExpr(reprojectWGSL, "perspClipZ");
+    const orthoClipZ = wgslLetExpr(reprojectWGSL, "orthoClipZ");
+
+    const perspProj = new Matrix4();
+    Matrix4.perspective(Math.PI / 3, 16 / 9, near, far, perspProj);
+    const perspZo = new Matrix4();
+    Matrix4.multiply(Matrix4.ZO_CORRECTION, perspProj, perspZo);
+    const invPersp = new Matrix4();
+    expect(Matrix4.invert(perspZo, invPersp)).toBe(true);
+
+    const orthoProj = new Matrix4();
+    Matrix4.orthographic(-10, 10, -10, 10, near, far, orthoProj);
+    const orthoZo = new Matrix4();
+    Matrix4.multiply(Matrix4.ZO_CORRECTION, orthoProj, orthoZo);
+    const invOrtho = new Matrix4();
+    expect(Matrix4.invert(orthoZo, invOrtho)).toBe(true);
+
     for (const zTest of [0.5, 2.0, 10.0, 50.0, 95.0]) {
-      const cz = clipZ(zTest, near, far);
-      // WebGPU clip depth lives in [0, 1]; the shader must use the [0,1] formula, not the
-      // OpenGL [-1,1] form (COMP-01).
+      const czP = perspClipZ(zTest, near, far);
+      expect(czP).toBeGreaterThanOrEqual(0);
+      expect(czP).toBeLessThanOrEqual(1);
+      const mp = invPersp.data;
+      const zp = mp[10]! * czP + mp[14]!;
+      const wp = mp[11]! * czP + mp[15]!;
+      expect(Math.abs(zp / wp + zTest)).toBeLessThan(1e-6 + 1e-3 * zTest);
+
+      const czO = orthoClipZ(zTest, near, far);
+      expect(czO).toBeGreaterThanOrEqual(0);
+      expect(czO).toBeLessThanOrEqual(1);
+      const mo = invOrtho.data;
+      const zo = mo[10]! * czO + mo[14]!;
+      const wo = mo[11]! * czO + mo[15]!;
+      expect(Math.abs(zo / wo + zTest)).toBeLessThan(1e-5);
+    }
+  });
+
+  it("froxel_integrate.wgsl unprojects near/far in WebGPU [0,1] (ZO-corrected) clip space for perspective and ortho", () => {
+    const clipZFn = wgslScalarFn(integrateWGSL, "webGpuClipZ");
+    const perspProj = new Matrix4();
+    Matrix4.perspective(Math.PI / 3, 16 / 9, near, far, perspProj);
+    const perspZo = new Matrix4();
+    Matrix4.multiply(Matrix4.ZO_CORRECTION, perspProj, perspZo);
+    const invPersp = new Matrix4();
+    expect(Matrix4.invert(perspZo, invPersp)).toBe(true);
+
+    for (const zTest of [0.5, 2.0, 10.0, 50.0, 95.0]) {
+      const cz = clipZFn(zTest, near, far);
       expect(cz).toBeGreaterThanOrEqual(0);
       expect(cz).toBeLessThanOrEqual(1);
-      const m = invProj.data;
+      const m = invPersp.data;
       const z = m[10]! * cz + m[14]!;
       const w = m[11]! * cz + m[15]!;
-      // Engine matrices are Float32Array (~7 significant digits; the perspective inverse loses
-      // further digits), so the honest contract is a relative round-trip bound -- identical to
-      // FroxelProjectionParity.test.ts. The old GL-clip formula misses it by orders of magnitude.
       expect(Math.abs(z / w + zTest)).toBeLessThan(1e-6 + 1e-3 * zTest);
     }
+
+    expect(integrateWGSL).toContain("let clipPosFar = vec4f(ndcX, ndcY, 1.0, 1.0);");
+    expect(integrateWGSL).toContain("let clipPosNear = vec4f(ndcX, ndcY, 0.0, 1.0);");
+    expect(integrateWGSL).toContain("worldNear + rayDelta * ((zMid - near) * invRange)");
   });
 });
 
 describe("Froxel reprojection shader structure", () => {
   it("clamps history to the 7-tap neighbourhood AABB before the EMA blend", () => {
-    expect(reprojectWGSL).toMatch(/let clampedHistory = clamp\(historySample, boxMin, boxMax\);/);
+    expect(reprojectWGSL).toMatch(/let clampedHistory = clamp\(safeHistory, boxMin, boxMax\);/);
     expect(reprojectWGSL).toMatch(/mix\(currentSample, clampedHistory, alpha\)/);
     expect(reprojectWGSL.match(/vec3i\(-?\d, -?\d, -?\d\)/g)).toHaveLength(6);
   });
@@ -121,9 +157,9 @@ describe("Froxel reprojection teleport branch (FROXEL-TELEPORT-MATH)", () => {
     expect(reprojectWGSL).toContain("var blendedResult = currentSample;");
     expect(reprojectWGSL).toContain("if (prevClip.w > 0.001) {");
     expect(reprojectWGSL).toMatch(
-      /prevUV\.x >= 0\.0 && prevUV\.x <= 1\.0[\s\S]*prevUV\.y >= 0\.0 && prevUV\.y <= 1\.0[\s\S]*prevSliceW >= 0\.0 && prevSliceW <= 1\.0/,
+      /prevUV\.x >= 0\.0 && prevUV\.x <= 1\.0[\s\S]*prevUV\.y >= 0\.0 && prevUV\.y <= 1\.0[\s\S]*prevViewZ >= near \* 0\.999 && prevViewZ <= far \* 1\.001/,
     );
-    expect(reprojectWGSL).toContain("textureStore(outputVolume, coord, blendedResult);");
+    expect(reprojectWGSL).toMatch(/textureStore\(outputVolume, coord, (?:clamp\()?blendedResult/);
     // Ohne gültige Vorposition darf der Blend-Pfad gar nicht erst ausgeführt werden.
     const mixCallIndex = reprojectWGSL.indexOf("mix(currentSample, clampedHistory, alpha)");
     const guardIndex = reprojectWGSL.indexOf("if (prevUV.x >= 0.0");

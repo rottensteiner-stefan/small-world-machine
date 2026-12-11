@@ -91,23 +91,34 @@ export class EulerIntegrator {
   ): void {
     const rb = obj.rigidBody!;
 
-    if (obj.quaternion) {
-      obj.quaternion.toEuler(obj.rotation);
-    }
-
     // angularAcceleration = R * I^-1 * R^T * torque (world-space inverse inertia tensor)
-    sharedRigidBodyMath.applyInvInertiaWorld(rb, obj.rotation, rb.torque, rb.angularAcceleration);
+    sharedRigidBodyMath.applyInvInertiaWorld(
+      rb,
+      obj.quaternion ?? obj.rotation,
+      rb.torque,
+      rb.angularAcceleration,
+    );
 
     // w = w + alpha * dt
     rb.angularVelocity.x += rb.angularAcceleration.x * dt;
     rb.angularVelocity.y += rb.angularAcceleration.y * dt;
     rb.angularVelocity.z += rb.angularAcceleration.z * dt;
 
-    // Erin Catto implicit gyroscopic damping for asymmetric bodies (Euler equations w x (I w))
+    // Erin Catto implicit gyroscopic damping for asymmetric bodies, row-scaled by I^-1
+    // so diag(J_norm) == 1 and det(J_norm) ~ 1 regardless of body mass/scale.
     const Ix = rb.inertiaTensor.x;
     const Iy = rb.inertiaTensor.y;
     const Iz = rb.inertiaTensor.z;
-    const isAnisotropic = Math.abs(Ix - Iy) > 1e-5 || Math.abs(Iy - Iz) > 1e-5;
+    const invIx = rb.inverseInertiaTensor.x;
+    const invIy = rb.inverseInertiaTensor.y;
+    const invIz = rb.inverseInertiaTensor.z;
+    const maxI = Math.max(Ix, Iy, Iz);
+    const isAnisotropic =
+      maxI > 0 &&
+      invIx > 0 &&
+      invIy > 0 &&
+      invIz > 0 &&
+      (Math.abs(Ix - Iy) > 1e-5 * maxI || Math.abs(Iy - Iz) > 1e-5 * maxI);
 
     if (isAnisotropic) {
       let qx: number;
@@ -137,54 +148,48 @@ export class EulerIntegrator {
       const by = rb.angularVelocity.y + qw * ty + (qx * tz - qz * tx);
       const bz = rb.angularVelocity.z + qw * tz + (qy * tx - qx * ty);
 
-      // Residual gyroscopic torque: c = w x (I w)
-      const cx = (Iz - Iy) * by * bz;
-      const cy = (Ix - Iz) * bz * bx;
-      const cz = (Iy - Ix) * bx * by;
+      // Row-scaled residual: I^-1 * (-dt * (w x (I w)))
+      const kx = (Iz - Iy) * invIx;
+      const ky = (Ix - Iz) * invIy;
+      const kz = (Iy - Ix) * invIz;
+      const rhsX = -dt * kx * by * bz;
+      const rhsY = -dt * ky * bz * bx;
+      const rhsZ = -dt * kz * bx * by;
 
-      if (Math.abs(cx) + Math.abs(cy) + Math.abs(cz) > 1e-9) {
-        // Jacobian J = I + dt * d/dw (w x (I w))
-        const j00 = Ix;
-        const j01 = dt * (Iz - Iy) * bz;
-        const j02 = dt * (Iz - Iy) * by;
-        const j10 = dt * (Ix - Iz) * bz;
-        const j11 = Iy;
-        const j12 = dt * (Ix - Iz) * bx;
-        const j20 = dt * (Iy - Ix) * by;
-        const j21 = dt * (Iy - Ix) * bx;
-        const j22 = Iz;
+      if (Math.abs(rhsX) + Math.abs(rhsY) + Math.abs(rhsZ) > 1e-12) {
+        // Row-scaled Jacobian J_norm = I^-1 * (I + dt * d/dw(w x Iw)), diagonal entries are 1
+        const m01 = dt * kx * bz;
+        const m02 = dt * kx * by;
+        const m10 = dt * ky * bz;
+        const m12 = dt * ky * bx;
+        const m20 = dt * kz * by;
+        const m21 = dt * kz * bx;
 
-        // Solve J * deltaB = -dt * c via Cramer's rule on 3x3
-        const rhsX = -dt * cx;
-        const rhsY = -dt * cy;
-        const rhsZ = -dt * cz;
+        const c00 = 1 - m12 * m21;
+        const c01 = m12 * m20 - m10;
+        const c02 = m10 * m21 - m20;
+        const det = c00 + m01 * c01 + m02 * c02;
 
-        const det =
-          j00 * (j11 * j22 - j12 * j21) -
-          j01 * (j10 * j22 - j12 * j20) +
-          j02 * (j10 * j21 - j11 * j20);
-
-        if (Math.abs(det) > 1e-12) {
+        if (Math.abs(det) > 1e-6) {
           const invDet = 1 / det;
           const deltaBx =
-            (rhsX * (j11 * j22 - j12 * j21) -
-              j01 * (rhsY * j22 - j12 * rhsZ) +
-              j02 * (rhsY * j21 - j11 * rhsZ)) *
-            invDet;
-          const deltaBy =
-            (j00 * (rhsY * j22 - j12 * rhsZ) -
-              rhsX * (j10 * j22 - j12 * j20) +
-              j02 * (j10 * rhsZ - rhsY * j20)) *
-            invDet;
-          const deltaBz =
-            (j00 * (j11 * rhsZ - rhsY * j21) -
-              j01 * (j10 * rhsZ - rhsY * j20) +
-              rhsX * (j10 * j21 - j11 * j20)) *
-            invDet;
+            (c00 * rhsX + (m02 * m21 - m01) * rhsY + (m01 * m12 - m02) * rhsZ) * invDet;
+          const deltaBy = (c01 * rhsX + (1 - m02 * m20) * rhsY + (m02 * m10 - m12) * rhsZ) * invDet;
+          const deltaBz = (c02 * rhsX + (m01 * m20 - m21) * rhsY + (1 - m01 * m10) * rhsZ) * invDet;
 
-          const newBx = bx + deltaBx;
-          const newBy = by + deltaBy;
-          const newBz = bz + deltaBz;
+          let newBx = bx + deltaBx;
+          let newBy = by + deltaBy;
+          let newBz = bz + deltaBz;
+
+          // Enforce rotational kinetic energy monotonicity (E_new <= E_old) if Newton overshoots
+          const twoEOld = Ix * bx * bx + Iy * by * by + Iz * bz * bz;
+          const twoENew = Ix * newBx * newBx + Iy * newBy * newBy + Iz * newBz * newBz;
+          if (twoENew > twoEOld && twoENew > 0) {
+            const energyScale = Math.sqrt(twoEOld / twoENew);
+            newBx *= energyScale;
+            newBy *= energyScale;
+            newBz *= energyScale;
+          }
 
           // Rotate new w_body back to world frame: w_world = q * w_body * q^*
           const rx = 2 * (qy * newBz - qz * newBy);
@@ -215,22 +220,18 @@ export class EulerIntegrator {
       const s = Math.sin(halfAngle) / wLength;
 
       const deltaQ = MathPool.acquireQuaternion();
-      const currentQ = MathPool.acquireQuaternion();
       deltaQ.set(wx * s, wy * s, wz * s, Math.cos(halfAngle));
-      if (obj.quaternion) {
-        currentQ.copyFrom(obj.quaternion);
-      } else {
-        currentQ.setFromEuler(obj.rotation);
-      }
-      currentQ.premultiply(deltaQ).normalize();
 
       if (obj.quaternion) {
-        obj.quaternion.copyFrom(currentQ);
+        obj.quaternion.premultiply(deltaQ).normalize();
+      } else {
+        const currentQ = MathPool.acquireQuaternion();
+        currentQ.setFromEuler(obj.rotation).premultiply(deltaQ).normalize();
+        currentQ.toEuler(obj.rotation);
+        MathPool.releaseQuaternion(currentQ);
       }
-      currentQ.toEuler(obj.rotation);
 
       MathPool.releaseQuaternion(deltaQ);
-      MathPool.releaseQuaternion(currentQ);
     }
   }
 
@@ -278,7 +279,12 @@ export class EulerIntegrator {
 
     blendPos.copyFrom(rb.prevPosition).lerp(truePos, alpha);
 
-    const prevQ = MathPool.acquireQuaternion().setFromEuler(rb.prevRotation);
+    const prevQ = MathPool.acquireQuaternion();
+    if (obj.quaternion && rb.hasPrevQuaternion) {
+      prevQ.copyFrom(rb.prevQuaternion);
+    } else {
+      prevQ.setFromEuler(rb.prevRotation);
+    }
     const currQ = MathPool.acquireQuaternion();
     if (obj.quaternion) {
       currQ.copyFrom(obj.quaternion);
@@ -311,25 +317,40 @@ export class EulerIntegrator {
     blendPos: Vector3D,
     blendRot: Vector3D,
   ): void {
+    const rb = obj.rigidBody!;
+    if (obj.quaternion) {
+      truePos.copyFrom(obj.position);
+      blendPos.copyFrom(rb.prevPosition).lerp(truePos, alpha);
+
+      const trueQuat = MathPool.acquireQuaternion().copyFrom(obj.quaternion);
+      const prevQ = MathPool.acquireQuaternion();
+      if (rb.hasPrevQuaternion) {
+        prevQ.copyFrom(rb.prevQuaternion);
+      } else {
+        prevQ.setFromEuler(rb.prevRotation);
+      }
+
+      obj.position.copyFrom(blendPos);
+      obj.quaternion.copyFrom(prevQ).slerp(trueQuat, alpha);
+
+      obj.updateMatrixWorld();
+
+      obj.position.copyFrom(truePos);
+      obj.quaternion.copyFrom(trueQuat);
+
+      MathPool.releaseQuaternion(prevQ);
+      MathPool.releaseQuaternion(trueQuat);
+      return;
+    }
+
     EulerIntegrator.computeInterpolatedPose(obj, alpha, truePos, trueRot, blendPos, blendRot);
 
     obj.position.copyFrom(blendPos);
     obj.rotation.copyFrom(blendRot);
 
-    let trueQuat = null;
-    if (obj.quaternion) {
-      trueQuat = MathPool.acquireQuaternion().copyFrom(obj.quaternion);
-      obj.quaternion.setFromEuler(blendRot);
-    }
-
     obj.updateMatrixWorld();
 
     obj.position.copyFrom(truePos);
     obj.rotation.copyFrom(trueRot);
-
-    if (obj.quaternion && trueQuat) {
-      obj.quaternion.copyFrom(trueQuat);
-      MathPool.releaseQuaternion(trueQuat);
-    }
   }
 }

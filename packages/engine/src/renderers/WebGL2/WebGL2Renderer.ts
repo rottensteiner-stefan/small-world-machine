@@ -52,7 +52,12 @@ import type { GLLineRibbon, Mesh } from "../Mesh.js";
 import { AUTO_INSTANCING_MIN_RUN, partitionInstanceRuns } from "../AutoInstancing.js";
 import { usesLineQuadShadow } from "../LineShadowRibbon.js";
 import type { ClusterGridDims, Vector3D } from "../../math/index.js";
-import { Matrix4, CLUSTER_GRID_UNIT, CLUSTER_INDEX_UNIT } from "../../math/index.js";
+import {
+  Matrix4,
+  DEFAULT_CLUSTER_TILE_SIZE,
+  DEFAULT_CLUSTER_Z_SLICES,
+  resolveOffscreenClusterGrid,
+} from "../../math/index.js";
 import { WebGL2ClusterManager } from "./managers/WebGL2ClusterManager.js";
 import {
   writeWebGL2ClusterGridUniforms,
@@ -99,10 +104,53 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   private _globalUBO!: WebGL2UniformBuffer;
 
+  private readonly _activeClusterDims: ClusterGridDims = { x: 1, y: 1, z: 1 };
+  private readonly _activeClusterTileSizePx: [number, number] = [
+    DEFAULT_CLUSTER_TILE_SIZE[0],
+    DEFAULT_CLUSTER_TILE_SIZE[1],
+  ];
+
   /** Clustered light culling grid state, see docs/adr/0007-clustered-lighting-webgl2-webgpu-only.md.
    * Read (never written) by `WebGLClusterCullPass` via the getters below. */
   public get clusterDims(): ClusterGridDims {
     return this._clusters.dims;
+  }
+  /**
+   * Effective cluster grid dimensions for the active render target (canvas dims when rendering to
+   * the default framebuffer; offscreen target dims clamped to the allocated texture cell budget
+   * when rendering to a custom RenderTarget/RenderTargetCube). Reuses an internal struct so callers
+   * must not retain or mutate the returned object across passes.
+   */
+  public get activeClusterDims(): ClusterGridDims {
+    const rt = this._renderTargets?.activeRenderTarget ?? null;
+    if (!rt) {
+      return this._clusters.dims;
+    }
+    const clusterConfig = this._quality?.clusteredLighting;
+    resolveOffscreenClusterGrid(
+      rt.width,
+      rt.height,
+      clusterConfig?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE,
+      clusterConfig?.zSlices ?? DEFAULT_CLUSTER_Z_SLICES,
+      clusterConfig?.enabled !== false,
+      this._clusters.dims,
+      this._activeClusterDims,
+      this._activeClusterTileSizePx,
+    );
+    return this._activeClusterDims;
+  }
+  /**
+   * Effective screen-space cluster tile size in pixels for the active render target. Matches
+   * `quality.clusteredLighting.tileSize` on the main canvas and `targetDims / activeClusterDims` on
+   * offscreen render targets.
+   */
+  public get activeClusterTileSizePx(): [number, number] {
+    const rt = this._renderTargets?.activeRenderTarget ?? null;
+    if (!rt) {
+      return this._quality?.clusteredLighting?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE;
+    }
+    void this.activeClusterDims;
+    return this._activeClusterTileSizePx;
   }
   public get clusterMaxLightsPerCluster(): number {
     return this._clusters.maxLightsPerCluster;
@@ -248,10 +296,13 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
   }
 
   /** Stages the clustered light culling grid metadata into the global UBO. */
-  public writeClusterGridUniforms(tileSizePx: [number, number]): void {
+  public writeClusterGridUniforms(
+    tileSizePx: [number, number],
+    dims: ClusterGridDims = this._clusters.dims,
+  ): void {
     writeWebGL2ClusterGridUniforms(
       this._globalUBO,
-      this._clusters.dims,
+      dims,
       this._clusters.maxLightsPerCluster,
       tileSizePx,
     );
@@ -324,7 +375,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   /** @inheritdoc */
   public get activeRenderTarget(): RenderTarget | RenderTargetCube | null {
-    return this._renderTargets.activeRenderTarget;
+    return this._renderTargets?.activeRenderTarget ?? null;
   }
 
   /** @inheritdoc */
@@ -539,7 +590,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
           ? SHADOW_FLAGS_UV_TX
           : undefined;
       // The edge ribbon is two-sided triangles: never culled.
-      if (lineQuads) this.gl.disable(this.gl.CULL_FACE);
+      if (lineQuads) this.setCullFaceEnabled(false);
       // Program the batch uniforms (alpha test / line width) were last set on; a switch re-sets them.
       let batchBound: WebGLProgramCacheEntry | undefined;
 
@@ -693,7 +744,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
         mesh.draw(drawMode, batch!.wireframeMode);
       }
 
-      if (lineQuads) this.gl.enable(this.gl.CULL_FACE);
+      if (lineQuads) this.setCullFaceEnabled(true);
     }
   }
 
@@ -748,12 +799,6 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
           if (this._renderTargets.normalWriteRequested) {
             this._renderTargets.hdrFbo?.setSecondaryWriteEnabled(cache.writesNormalOutput);
           }
-          // The clustered-light cull textures were bound by WebGLClusterCullPass (fixed units);
-          // each program that converges them needs to know its units.
-          const clusterGridLoc = cache.uniforms.get("u_clusterGrid");
-          if (clusterGridLoc) gl.uniform1i(clusterGridLoc, CLUSTER_GRID_UNIT);
-          const clusterIndexLoc = cache.uniforms.get("u_clusterIndices");
-          if (clusterIndexLoc) gl.uniform1i(clusterIndexLoc, CLUSTER_INDEX_UNIT);
           this._bindSpotShadowMaps(cache, ctx.lights);
           this._bindDirectionalShadowMaps(cache, ctx.lights);
           this._bindFogUniforms(
@@ -1120,15 +1165,6 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
     this._bindDummyShadowMaps(cache);
 
-    // Clustered light culling textures -- always bound at these fixed units by
-    // WebGLClusterCullPass (once per frame, before this pass runs); each program just needs to
-    // know which unit its sampler uniform reads from, see
-    // docs/adr/0007-clustered-lighting-webgl2-webgpu-only.md.
-    const clusterGridLoc = cache.uniforms.get("u_clusterGrid");
-    if (clusterGridLoc) this.gl.uniform1i(clusterGridLoc, CLUSTER_GRID_UNIT);
-    const clusterIndexLoc = cache.uniforms.get("u_clusterIndices");
-    if (clusterIndexLoc) this.gl.uniform1i(clusterIndexLoc, CLUSTER_INDEX_UNIT);
-
     // Bind Shadow Maps
     this._bindSpotShadowMaps(cache, lights);
     this._bindDirectionalShadowMaps(cache, lights);
@@ -1299,15 +1335,10 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       undefined !== irrUnit &&
       this._isTextureUnitAvailable(irrUnit, "u_irradianceMap")
     ) {
-      this.gl.activeTexture(this.gl.TEXTURE0 + irrUnit);
-      this.gl.bindTexture(this.gl.TEXTURE_2D, null);
-      this.gl.bindTexture(
-        this.gl.TEXTURE_CUBE_MAP,
-        scene.irradianceMap
-          ? this._textures.getWebGLCubeTexture(scene.irradianceMap, this._quality)
-          : this._blackCubeTexture,
-      );
-      this.gl.uniform1i(irrLoc, irrUnit);
+      const tex = scene.irradianceMap
+        ? this._textures.getWebGLCubeTexture(scene.irradianceMap, this._quality)
+        : this._blackCubeTexture;
+      this.bindTextureUnit(irrUnit, this.gl.TEXTURE_CUBE_MAP, tex);
     }
 
     // Prefilter Map
@@ -1318,30 +1349,20 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       undefined !== prefUnit &&
       this._isTextureUnitAvailable(prefUnit, "u_prefilterMap")
     ) {
-      this.gl.activeTexture(this.gl.TEXTURE0 + prefUnit);
-      this.gl.bindTexture(this.gl.TEXTURE_2D, null);
-      this.gl.bindTexture(
-        this.gl.TEXTURE_CUBE_MAP,
-        scene.prefilterMap
-          ? this._textures.getWebGLCubeTexture(scene.prefilterMap, this._quality)
-          : this._blackCubeTexture,
-      );
-      this.gl.uniform1i(prefLoc, prefUnit);
+      const tex = scene.prefilterMap
+        ? this._textures.getWebGLCubeTexture(scene.prefilterMap, this._quality)
+        : this._blackCubeTexture;
+      this.bindTextureUnit(prefUnit, this.gl.TEXTURE_CUBE_MAP, tex);
     }
 
     // BRDF LUT
     const brdfUnit = cache.samplerUnits.get("u_brdfLUT");
     const brdfLoc = u.get("u_brdfLUT");
     if (brdfLoc && undefined !== brdfUnit && this._isTextureUnitAvailable(brdfUnit, "u_brdfLUT")) {
-      this.gl.activeTexture(this.gl.TEXTURE0 + brdfUnit);
-      this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, null);
-      this.gl.bindTexture(
-        this.gl.TEXTURE_2D,
-        scene.brdfLUT
-          ? this._textures.getWebGLTexture(scene.brdfLUT, this._quality)
-          : this._defaultBrdfTexture,
-      );
-      this.gl.uniform1i(brdfLoc, brdfUnit);
+      const tex = scene.brdfLUT
+        ? this._textures.getWebGLTexture(scene.brdfLUT, this._quality)
+        : this._defaultBrdfTexture;
+      this.bindTextureUnit(brdfUnit, this.gl.TEXTURE_2D, tex);
     }
   }
 
@@ -1360,17 +1381,11 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
     const u = cache.uniforms;
     const texs = manifest.textures;
     if (shaderId === MaterialType.SKYBOX) {
-      this.gl.activeTexture(this.gl.TEXTURE0);
-      this.gl.bindTexture(this.gl.TEXTURE_2D, null);
       const skyTex = texs["u_skybox"] as CubeTexture;
-      this.gl.bindTexture(
-        this.gl.TEXTURE_CUBE_MAP,
-        skyTex
-          ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
-          : this.defaultCubeTexture,
-      );
-      const uSkybox = u.get("u_skybox");
-      if (uSkybox) this.gl.uniform1i(uSkybox, 0);
+      const tex = skyTex
+        ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
+        : this.defaultCubeTexture;
+      this.bindTextureUnit(0, this.gl.TEXTURE_CUBE_MAP, tex);
     } else {
       for (const [uniformName, unit] of cache.samplerUnits) {
         if (
@@ -1392,51 +1407,34 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
         const loc = u.get(uniformName);
         if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
 
-        this.gl.activeTexture(this.gl.TEXTURE0 + unit);
-        // Cube-vs-2D is a property of the sampler's declared GLSL type, not its name -- any
-        // samplerCube uniform (u_envMap today, potentially others in future materials) needs the
-        // cube-texture fallback path, not just one hardcoded name.
         if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
-          this.gl.bindTexture(this.gl.TEXTURE_2D, null);
           const ct = texs[uniformName] as CubeTexture;
-          this.gl.bindTexture(
-            this.gl.TEXTURE_CUBE_MAP,
-            ct ? this._textures.getWebGLCubeTexture(ct, this._quality) : this.defaultCubeTexture,
-          );
+          const tex = ct
+            ? this._textures.getWebGLCubeTexture(ct, this._quality)
+            : this.defaultCubeTexture;
+          this.bindTextureUnit(unit, this.gl.TEXTURE_CUBE_MAP, tex);
         } else {
-          this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, null);
           const t = texs[uniformName] as Texture;
+          let glTex: WebGLTexture | null;
+          let target: number = this.gl.TEXTURE_2D;
           if (uniformName === "u_normalMap" && !t) {
-            this.gl.bindTexture(this.gl.TEXTURE_2D, this.defaultNormalMap);
+            glTex = this.defaultNormalMap;
           } else if (uniformName === "u_specularMap" && !t) {
-            this.gl.bindTexture(this.gl.TEXTURE_2D, this.defaultSpecularMap);
+            glTex = this.defaultSpecularMap;
           } else if (uniformName === "u_opaqueMap" && !t) {
-            this.gl.bindTexture(
-              this.gl.TEXTURE_2D,
-              this._opaqueCapture.opaqueTexture ?? this.defaultTexture,
-            );
+            glTex = this._opaqueCapture.opaqueTexture ?? this.defaultTexture;
           } else if (uniformName === "u_normalBufferMap" && !t) {
-            this.gl.bindTexture(
-              this.gl.TEXTURE_2D,
-              this._opaqueCapture.opaqueNormalTexture ?? this.defaultTexture,
-            );
+            glTex = this._opaqueCapture.opaqueNormalTexture ?? this.defaultTexture;
           } else if (uniformName === "u_opaqueDepthMap" && !t) {
-            this.gl.bindTexture(
-              this.gl.TEXTURE_2D,
-              this._opaqueCapture.opaqueDepthTexture ?? this.defaultTexture,
-            );
+            glTex = this._opaqueCapture.opaqueDepthTexture ?? this.defaultTexture;
           } else {
-            const glTex = t
-              ? this._textures.getWebGLTexture(t, this._quality)
-              : this.defaultTexture;
+            glTex = t ? this._textures.getWebGLTexture(t, this._quality) : this.defaultTexture;
             if (isTextureArray(t)) {
-              this.gl.bindTexture(this.gl.TEXTURE_2D_ARRAY, glTex);
-            } else {
-              this.gl.bindTexture(this.gl.TEXTURE_2D, glTex);
+              target = this.gl.TEXTURE_2D_ARRAY;
             }
           }
+          this.bindTextureUnit(unit, target, glTex);
         }
-        this.gl.uniform1i(loc, unit);
       }
     }
   }
@@ -1503,9 +1501,15 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
     if (isSkinnedMesh(o) && o.skeleton) {
       const boneMatrices = o.boneMatrices;
-      const boneLoc =
-        cache.uniforms.get("u_boneMatrices[0]") ??
-        this.gl.getUniformLocation(cache.prog, "u_boneMatrices");
+      let boneLoc = cache.uniforms.get("u_boneMatrices[0]");
+      if (boneLoc === undefined) {
+        if (!cache.uniforms.has("u_boneMatrices")) {
+          boneLoc = this.gl.getUniformLocation(cache.prog, "u_boneMatrices") ?? undefined;
+          cache.uniforms.set("u_boneMatrices", boneLoc);
+        } else {
+          boneLoc = cache.uniforms.get("u_boneMatrices");
+        }
+      }
       if (boneLoc) {
         // Clamp to the shader's fixed-size array: uploading more matrices than it declares
         // would either error or overwrite whatever uniform happens to follow it in the program.

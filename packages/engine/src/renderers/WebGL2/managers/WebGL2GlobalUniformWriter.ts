@@ -58,6 +58,9 @@ export function writeWebGL2GlobalUBO(
       `[WebGL2Renderer] Area light count exceeds limit of 42: ${lights.aLights.length}`,
     );
   }
+  if (!Number.isFinite(near) || !Number.isFinite(far) || far <= near) {
+    throw new Error(`[WebGL2Renderer] Invalid camera near/far: near=${near}, far=${far}`);
+  }
 
   const f = WebGL2GlobalUniformLayout.fields;
   ubo.setMatrix(f.vp.offset, vp);

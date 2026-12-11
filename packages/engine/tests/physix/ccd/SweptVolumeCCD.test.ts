@@ -317,5 +317,74 @@ describe("SweptVolumeCCD & Continuous Collision Detection Expansion", () => {
       expect(bullet.position.x).toBeLessThan(5.0);
       expect(bullet.position.x).toBeGreaterThan(4.0);
     });
+
+    it("catches stationary-COM fast-spinning box hitting thin wall (angular CCD gating & clamp)", () => {
+      const events = new EventDispatcherImpl();
+      const physics = new PhysicsSystem(events);
+      physics.gravity.set(0, 0, 0);
+      physics.ccdMotionThreshold = 0.1;
+      const scene = new Scene();
+
+      // Thin static wall at x = 1.2 (width 0.1, from 1.15 to 1.25)
+      const wall = new StaticCollider(
+        new BoundingBox(new Vector3D(1.15, -5, -5), new Vector3D(1.25, 5, 5)),
+      );
+      scene.staticColliders.push(wall);
+
+      // Fast-spinning box at origin (half-extent 1.0)
+      // At t=0, max x is 1.0 (does not overlap wall at 1.15).
+      // Rotating around Y with omega = 40 rad/s over 1/60s (rotates ~0.67 rad = ~38 deg),
+      // the corner swings to x = sqrt(2) * cos(45° - 38°) = ~1.40 m, penetrating/tunneling through wall.
+      const box = new Object3D("SpinningBox");
+      box.position.set(0, 0, 0);
+      box.bounds = new OBB(new Vector3D(0, 0, 0), new Vector3D(1.0, 1.0, 1.0));
+      box.rigidBody = new RigidBody(1.0);
+      box.rigidBody.angularVelocity.set(0, 40, 0);
+      box.updateMatrixWorld();
+      scene.add(box);
+
+      physics.step(scene, 1 / 60);
+
+      // Box must be clamped before its corner penetrates past the wall
+      // With orientation clamped, the rotation around Y must be clamped to the TOI < 1
+      const totalRotation = 40 * (1 / 60);
+      expect(box.rotation.y).toBeLessThan(totalRotation);
+      expect(box.rotation.y).toBeGreaterThan(0);
+    });
+
+    it("two opposing dynamic bullets (v=+-200 m/s, r=0.1m) collide at TOI=0.5 via relative sweep", () => {
+      const events = new EventDispatcherImpl();
+      const physics = new PhysicsSystem(events);
+      physics.gravity.set(0, 0, 0);
+      physics.maxDeltaTime = 1.0;
+      physics.fixedTimeStep = 1.0;
+      physics.ccdMotionThreshold = 0.1;
+      const scene = new Scene();
+
+      // Bullet A starting at x = -100, moving +X at 200 m/s (delta = +200, end = +100)
+      const bulletA = new Object3D("BulletA");
+      bulletA.position.set(-100, 0, 0);
+      bulletA.bounds = new BoundingSphere(bulletA.position, 0.1);
+      bulletA.rigidBody = new RigidBody(1.0);
+      bulletA.rigidBody.velocity.set(200, 0, 0);
+      bulletA.updateMatrixWorld();
+      scene.add(bulletA);
+
+      // Bullet B starting at x = +100, moving -X at 200 m/s (delta = -200, end = -100)
+      const bulletB = new Object3D("BulletB");
+      bulletB.position.set(100, 0, 0);
+      bulletB.bounds = new BoundingSphere(bulletB.position, 0.1);
+      bulletB.rigidBody = new RigidBody(1.0);
+      bulletB.rigidBody.velocity.set(-200, 0, 0);
+      bulletB.updateMatrixWorld();
+      scene.add(bulletB);
+
+      physics.step(scene, 1.0);
+
+      // Both bullets should meet at x=0 (TOI ~ 0.5) instead of passing through to x=+-100
+      expect(bulletA.position.x).toBeCloseTo(0, 0);
+      expect(bulletB.position.x).toBeCloseTo(0, 0);
+      expect(bulletA.position.x).toBeLessThanOrEqual(bulletB.position.x + 0.3);
+    });
   });
 });

@@ -16,8 +16,14 @@ struct OceanIfftParams {
 
 const OCEAN_PI: f32 = 3.14159265359;
 
-// 256 elements x 2 vec4f (4 complex lanes) = 8192 bytes <= 16 KB guaranteed shared memory.
-var<workgroup> sharedBuf: array<vec4f, 512>;
+// Bank-padded SoA layout: index + (index >> 4u) breaks 32-way and 16-way LDS bank alignment.
+// 272 elements x 16 bytes = 4352 bytes each, 8704 bytes total <= 16 KB guaranteed shared memory.
+var<workgroup> sharedBufA: array<vec4f, 272>;
+var<workgroup> sharedBufB: array<vec4f, 272>;
+
+fn padIdx(k: u32) -> u32 {
+    return k + (k >> 4u);
+}
 
 fn cMul(a: vec2f, b: vec2f) -> vec2f {
     return vec2f(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
@@ -37,8 +43,8 @@ fn main(
 
     // 8-bit reversal for N = 256: reverseBits(0..255) >> 24u.
     let rev = reverseBits(i) >> 24u;
-    sharedBuf[rev * 2u] = inA[globalIdx];
-    sharedBuf[rev * 2u + 1u] = inB[globalIdx];
+    sharedBufA[padIdx(rev)] = inA[globalIdx];
+    sharedBufB[padIdx(rev)] = inB[globalIdx];
     workgroupBarrier();
 
     for (var stage: u32 = 0u; stage < 8u; stage++) {
@@ -52,24 +58,27 @@ fn main(
             let angle = (2.0 * OCEAN_PI * f32(k)) / f32(m);
             let w = vec2f(cos(angle), sin(angle));
 
-            let a0 = sharedBuf[base * 2u];
-            let a1 = sharedBuf[base * 2u + 1u];
-            let b0 = sharedBuf[pair * 2u];
-            let b1 = sharedBuf[pair * 2u + 1u];
+            let pBase = padIdx(base);
+            let pPair = padIdx(pair);
+
+            let a0 = sharedBufA[pBase];
+            let a1 = sharedBufB[pBase];
+            let b0 = sharedBufA[pPair];
+            let b1 = sharedBufB[pPair];
 
             let wb0xy = cMul(w, b0.xy);
             let wb0zw = cMul(w, b0.zw);
             let wb1xy = cMul(w, b1.xy);
             let wb1zw = cMul(w, b1.zw);
 
-            sharedBuf[base * 2u] = vec4f(a0.xy + wb0xy, a0.zw + wb0zw);
-            sharedBuf[pair * 2u] = vec4f(a0.xy - wb0xy, a0.zw - wb0zw);
-            sharedBuf[base * 2u + 1u] = vec4f(a1.xy + wb1xy, a1.zw + wb1zw);
-            sharedBuf[pair * 2u + 1u] = vec4f(a1.xy - wb1xy, a1.zw - wb1zw);
+            sharedBufA[pBase] = vec4f(a0.xy + wb0xy, a0.zw + wb0zw);
+            sharedBufA[pPair] = vec4f(a0.xy - wb0xy, a0.zw - wb0zw);
+            sharedBufB[pBase] = vec4f(a1.xy + wb1xy, a1.zw + wb1zw);
+            sharedBufB[pPair] = vec4f(a1.xy - wb1xy, a1.zw - wb1zw);
         }
         workgroupBarrier();
     }
 
-    outA[globalIdx] = sharedBuf[i * 2u];
-    outB[globalIdx] = sharedBuf[i * 2u + 1u];
+    outA[globalIdx] = sharedBufA[padIdx(i)];
+    outB[globalIdx] = sharedBufB[padIdx(i)];
 }

@@ -48,13 +48,12 @@ export class Object3D implements Collidable {
   public id: number = _nextObjectId++;
   public readonly uuid: string = MathUtils.generateUUID();
   public name: string = "";
-  /** Optional app-defined category tag, for typed identification instead of matching on `name`. */
-  public tag?: string;
+  public tag: string | undefined = undefined;
   /** Name of the Maker prefab this node was instantiated from, if any -- provenance only, per
    * ADR 0010's Phase 2 "stamped copies" decision: no live link back to the source, just a record
    * of where this subtree came from. Round-tripped via the `SWM_prefab_instance` glTF extension
    * (`WorldWriter`/`GltfLoader`). */
-  public prefabSource?: string;
+  public prefabSource: string | undefined = undefined;
   /** Custom user-defined data storage dictionary. */
   public userData: Record<string, unknown> = {};
 
@@ -81,7 +80,7 @@ export class Object3D implements Collidable {
 
   public position: Vector3D = new Vector3D();
   public rotation: Vector3D = new Vector3D();
-  public quaternion?: Quaternion;
+  public quaternion: Quaternion | undefined = undefined;
   public scale: Vector3D = new Vector3D(1, 1, 1);
 
   public localMatrix: Matrix4 = new Matrix4();
@@ -109,7 +108,7 @@ export class Object3D implements Collidable {
    * GPU-resource release for a discarded subtree even when called on a nested object directly
    * (`someParent.remove(child)`) instead of through `Scene.remove()` -- see `remove()`/`add()`.
    */
-  public pendingRemovalSink?: (obj: Object3D) => void;
+  public pendingRemovalSink: ((obj: Object3D) => void) | undefined = undefined;
 
   public isVisible: boolean = true;
   /**
@@ -149,21 +148,70 @@ export class Object3D implements Collidable {
     this._syncPhysicsRegistration();
   }
   public frustumCulled: boolean = true;
+  private _isStatic: boolean = false;
+  private _matrixWorldNeedsUpdate: boolean = true;
+
   /**
-   * Declares intent that this object does not move after setup.
-   *
-   * Documented contract (Phase-1 gate, D5): `isStatic` is intentional state, NOT an
-   * optimization lever — there is no cached fast path. Whether static or not, the scene
-   * graph rebuilds the world matrix of an object that has `matrixWorldNeedsUpdate` set;
-   * non-static objects (the default) request this every frame and are always rebuilt.
-   * `setPosition()/setRotation()/setScale()/translate()` never set `matrixWorldNeedsUpdate`,
-   * matching the high-churn dynamic paths. Under a live `Scene` root the per-frame traversal
-   * forces updates, so even a later-moved static subtree is picked up; only STANDALONE
-   * subtrees outside a scene root (e.g. a detached DecalPool/FogVolume subtree) freeze until
-   * `matrixWorldNeedsUpdate = true` — call `updateMatrixWorld()` there explicitly.
+   * @derived True if this node or any descendant requires a world matrix update.
    */
-  public isStatic: boolean = false;
-  public matrixWorldNeedsUpdate: boolean = true;
+  public subtreeWorldDirty: boolean = true;
+
+  /**
+   * @domain Declares intent that this object does not move after setup.
+   *
+   * When static, `updateMatrixWorld()` prunes recursion in steady state if
+   * neither this node nor its descendants have dirty world matrices.
+   */
+  public get isStatic(): boolean {
+    return this._isStatic;
+  }
+
+  public set isStatic(value: boolean) {
+    if (this._isStatic === value) return;
+    this._isStatic = value;
+    if (this._scene) {
+      if (value) {
+        this._scene._unregisterDynamicNode(this);
+      } else {
+        this._scene._registerDynamicNode(this);
+      }
+    }
+    this.markWorldMatrixDirty();
+  }
+
+  /**
+   * @derived Whether this object's local or world matrix needs recomputation.
+   */
+  public get matrixWorldNeedsUpdate(): boolean {
+    return this._matrixWorldNeedsUpdate;
+  }
+
+  public set matrixWorldNeedsUpdate(val: boolean) {
+    this._matrixWorldNeedsUpdate = val;
+    if (val) {
+      this._propagateSubtreeDirty();
+    }
+  }
+
+  /**
+   * Marks this node and its ancestor chain as needing world matrix updates.
+   */
+  public markWorldMatrixDirty(): void {
+    this._matrixWorldNeedsUpdate = true;
+    this._propagateSubtreeDirty();
+  }
+
+  /** @internal */
+  public _propagateSubtreeDirty(): void {
+    this.subtreeWorldDirty = true;
+    let curr: Object3D | undefined = this._parent;
+    while (curr) {
+      if (curr.subtreeWorldDirty) break;
+      curr.subtreeWorldDirty = true;
+      curr = curr._parent;
+    }
+  }
+
   public inFrustum: boolean = true;
   /** Set only by WebGPU Hierarchical-Z occlusion culling (see docs/adr/0008-...), one frame
    * stale by design (`mapAsync` GPU->CPU readback is never synchronous). Unlike `inFrustum`,
@@ -178,10 +226,10 @@ export class Object3D implements Collidable {
 
   public isPickable: boolean = false;
   public onPointerEnter: (() => void) | undefined;
-  public onPointerLeave: (() => void) | undefined;
-  public onPointerClick?: () => void;
+  public onPointerLeave: (() => void) | undefined = undefined;
+  public onPointerClick: (() => void) | undefined = undefined;
 
-  private _pickingBehavior?: PickingBehavior;
+  private _pickingBehavior: PickingBehavior | undefined = undefined;
 
   private _ensurePickingBehavior(): PickingBehavior {
     if (!this._pickingBehavior) {
@@ -238,6 +286,15 @@ export class Object3D implements Collidable {
       this._isPhysicsRegistered = true;
       scene._registerPhysicsNode(this);
     }
+    if (!this.isStatic) {
+      scene._registerDynamicNode(this);
+    }
+    if (
+      (this.geometry?.morphTargets && this.geometry.morphTargets.length > 0) ||
+      this.morphTargetInfluences !== undefined
+    ) {
+      scene._registerMorphedMesh(this);
+    }
   }
 
   /** Lifecycle hook called when this node leaves a `Scene` graph. */
@@ -249,6 +306,8 @@ export class Object3D implements Collidable {
       this._isPhysicsRegistered = false;
       scene._unregisterPhysicsNode(this);
     }
+    scene._unregisterDynamicNode(this);
+    scene._unregisterMorphedMesh(this);
   }
 
   private _syncPhysicsRegistration(): void {
@@ -286,10 +345,12 @@ export class Object3D implements Collidable {
       if (child._parent) child._parent._detach(child);
       child._parent = this;
       this._children.push(child);
+      child.markWorldMatrixDirty();
       if (child._scene !== this._scene) {
         child._propagateScene(this._scene);
       }
     }
+    this.markWorldMatrixDirty();
   }
 
   public remove(...children: Object3D[]): void {
@@ -299,6 +360,7 @@ export class Object3D implements Collidable {
           child._propagateScene(undefined);
         }
         this._notifyRemoved(child);
+        this.markWorldMatrixDirty();
       }
     }
   }
@@ -308,7 +370,9 @@ export class Object3D implements Collidable {
     const index: number = this._children.indexOf(child);
     if (-1 === index) return false;
     child._parent = undefined;
+    child.markWorldMatrixDirty();
     this._children.splice(index, 1);
+    this.markWorldMatrixDirty();
     return true;
   }
 
@@ -360,11 +424,13 @@ export class Object3D implements Collidable {
 
   public translate(v: Vector3D): this {
     this.position.add(v);
+    this.markWorldMatrixDirty();
     return this;
   }
 
   public setPosition(x: number, y: number, z: number): this {
     this.position.set(x, y, z);
+    this.markWorldMatrixDirty();
     return this;
   }
 
@@ -373,11 +439,13 @@ export class Object3D implements Collidable {
     if (this.quaternion) {
       this.quaternion.setFromEuler(this.rotation);
     }
+    this.markWorldMatrixDirty();
     return this;
   }
 
   public setScale(x: number, y: number = x, z: number = x): this {
     this.scale.set(x, y, z);
+    this.markWorldMatrixDirty();
     return this;
   }
 
@@ -507,29 +575,40 @@ export class Object3D implements Collidable {
     }
     MathPool.releaseQuaternion(q);
     MathPool.releaseMatrix(m);
+    this.markWorldMatrixDirty();
     return this;
   }
 
   public updateMatrixWorld(force: boolean = false): void {
-    if (force || this.matrixWorldNeedsUpdate || !this.isStatic) {
+    if (!force && !this._matrixWorldNeedsUpdate && !this.subtreeWorldDirty && this._isStatic) {
+      return;
+    }
+
+    if (force || this._matrixWorldNeedsUpdate || !this._isStatic) {
       if (this.quaternion) {
         this.localMatrix.composeFromQuaternion(this.position, this.quaternion, this.scale);
       } else {
         this.localMatrix.compose(this.position, this.rotation, this.scale);
       }
-      if (undefined === this.parent) {
+      if (undefined === this._parent) {
         this.worldMatrix.data.set(this.localMatrix.data);
       } else {
-        Matrix4.multiplyAffine(this.parent.worldMatrix, this.localMatrix, this.worldMatrix);
+        Matrix4.multiplyAffine(this._parent.worldMatrix, this.localMatrix, this.worldMatrix);
       }
-      this.matrixWorldNeedsUpdate = false;
+      this._matrixWorldNeedsUpdate = false;
       force = true;
     }
     const children = this._children;
     const len = children.length;
+    let hasDirtyChild = false;
     for (let i = 0; i < len; i++) {
-      children[i]!.updateMatrixWorld(force);
+      const child = children[i]!;
+      child.updateMatrixWorld(force);
+      if (!child._isStatic || child.subtreeWorldDirty) {
+        hasDirtyChild = true;
+      }
     }
+    this.subtreeWorldDirty = hasDirtyChild;
   }
 
   /**
@@ -582,6 +661,9 @@ export class Object3D implements Collidable {
     copy._rigidBody = undefined;
     copy.localMatrix = new Matrix4();
     copy.worldMatrix = new Matrix4();
+    copy._isStatic = this._isStatic;
+    copy._matrixWorldNeedsUpdate = true;
+    copy.subtreeWorldDirty = true;
     copy.material = this.material?.clone();
     copy.userData = { ...this.userData };
 
@@ -613,7 +695,7 @@ export class Object3D implements Collidable {
       (b): b is PickingBehavior => b instanceof PickingBehavior,
     );
     if (pickingCopy) copy._pickingBehavior = pickingCopy;
-    else delete copy._pickingBehavior;
+    else copy._pickingBehavior = undefined;
 
     return copy;
   }

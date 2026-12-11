@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Bone, Skeleton, SkinnedMesh } from "../../../src/core/animation/index.js";
 import { Cube } from "../../../src/geometry/index.js";
+import { Matrix4 } from "../../../src/math/index.js";
 import { BoundingBox } from "../../../src/physix/index.js";
 import type { FrustumInterface } from "../../../src/interfaces/index.js";
 
@@ -96,5 +97,74 @@ describe("SkinnedMesh conservative pose-aware culling (EP-2 / F2-A)", () => {
     const bounds = mesh.bounds as BoundingBox;
     expect(bounds.max.x).toBeCloseTo(0.5, 6);
     expect(bounds.min.x).toBeCloseTo(-0.5, 6);
+  });
+
+  it("matches full-multiply reference within 1e-5 while invoking 0 Matrix4.multiply calls per bone (F40)", () => {
+    const mesh = new SkinnedMesh("Char");
+    mesh.geometry = new Cube({ size: 2 }).getGeometryData();
+
+    const bones: Bone[] = [];
+    for (let i = 0; i < 4; i++) {
+      const b = new Bone(`Bone_${i}`);
+      b.setPosition(i * 10, i * 5, i * -2);
+      b.setRotation(0.1 * i, 0.2 * i, 0);
+      b.updateMatrixWorld(true);
+      bones.push(b);
+    }
+    const skeleton = new Skeleton(bones);
+    mesh.bind(skeleton);
+
+    // Track Matrix4.multiply invocations
+    let multiplyCalls = 0;
+    const origMultiply = Matrix4.multiply;
+    Matrix4.multiply = function (...args: Parameters<typeof origMultiply>): void {
+      multiplyCalls++;
+      origMultiply.apply(this, args);
+    };
+
+    try {
+      mesh.updateSkinning();
+      // Skeleton.update used multiplyAffine, and computeBounds reused boneWorldMatrices!
+      // Therefore, zero Matrix4.multiply calls occurred.
+      expect(multiplyCalls).toBe(0);
+
+      const bounds = mesh.bounds as BoundingBox;
+      expect(bounds).toBeDefined();
+
+      // Compute ground truth with full Matrix4.multiply
+      let refMinX = Infinity,
+        refMaxX = -Infinity;
+      let refMinY = Infinity,
+        refMaxY = -Infinity;
+      let refMinZ = Infinity,
+        refMaxZ = -Infinity;
+      const m = new Matrix4();
+      for (let i = 0; i < bones.length; i++) {
+        const bone = bones[i]!;
+        origMultiply(bone.worldMatrix, skeleton.boneInverses[i]!, m);
+        const e = m.data;
+        const bcX = e[12]!;
+        const bcY = e[13]!;
+        const bcZ = e[14]!;
+        const beX = Math.abs(e[0]!) * 1 + Math.abs(e[4]!) * 1 + Math.abs(e[8]!) * 1;
+        const beY = Math.abs(e[1]!) * 1 + Math.abs(e[5]!) * 1 + Math.abs(e[9]!) * 1;
+        const beZ = Math.abs(e[2]!) * 1 + Math.abs(e[6]!) * 1 + Math.abs(e[10]!) * 1;
+        refMinX = Math.min(refMinX, bcX - beX);
+        refMaxX = Math.max(refMaxX, bcX + beX);
+        refMinY = Math.min(refMinY, bcY - beY);
+        refMaxY = Math.max(refMaxY, bcY + beY);
+        refMinZ = Math.min(refMinZ, bcZ - beZ);
+        refMaxZ = Math.max(refMaxZ, bcZ + beZ);
+      }
+
+      expect(bounds.min.x).toBeCloseTo(refMinX, 5);
+      expect(bounds.max.x).toBeCloseTo(refMaxX, 5);
+      expect(bounds.min.y).toBeCloseTo(refMinY, 5);
+      expect(bounds.max.y).toBeCloseTo(refMaxY, 5);
+      expect(bounds.min.z).toBeCloseTo(refMinZ, 5);
+      expect(bounds.max.z).toBeCloseTo(refMaxZ, 5);
+    } finally {
+      Matrix4.multiply = origMultiply;
+    }
   });
 });

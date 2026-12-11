@@ -52,10 +52,15 @@ void main() {
     // -- exactly the Standard volume ray (light_calc_pbr). Unit-scale models are unaffected; on
     // non-uniformly scaled meshes the refraction distance + Beer absorption now match Standard.
     vec3 modelScale = vec3(length(u_model[0].xyz), length(u_model[1].xyz), length(u_model[2].xyz));
-    vec3 refrDir = refract(-V, N, 1.0 / ior);
+    float safeIor = max(ior, 0.0001);
+    vec3 refrDir = refract(-V, N, 1.0 / safeIor);
+    if (dot(refrDir, refrDir) < 0.0001) {
+        refrDir = reflect(-V, N);
+    }
     vec3 refrMarch = refrDir * thickness * modelScale;
     vec4 exitClip = u_vp * vec4(v_worldPos + refrMarch, 1.0);
-    vec2 screenUv = clamp(exitClip.xy / exitClip.w * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+    float exitW = max(exitClip.w, 0.00001);
+    vec2 screenUv = clamp(exitClip.xy / exitW * 0.5 + 0.5, vec2(0.001), vec2(0.999));
     
     // Sample opaque map (WebGL2 doesn't auto-convert if internalformat is standard RGBA, but we'll manually sRGBToLinear to be safe and consistent)
     // A01: cancel the forward-capture exposure (mirror pattern); identity when post owns the tail.

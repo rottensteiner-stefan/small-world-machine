@@ -624,7 +624,7 @@ export class Matrix4 {
 
     const det = b01 * c23 - b02 * c13 + b03 * c12 + b12 * c03 - b13 * c02 + b23 * c01;
 
-    if (det === 0) return false;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;
     const invDet = 1 / det;
 
     te[0] = (b1 * c23 - b2 * c13 + b3 * c12) * invDet;

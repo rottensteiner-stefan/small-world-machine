@@ -23,6 +23,9 @@ export class InteractionManager {
   private _downY: number = 0;
   private _lastQueryHitsCount: number = 0;
   private _lastIntersectCount: number = 0;
+  private _cachedRect: DOMRect | null = null;
+  private _resizeObserver: ResizeObserver | null = null;
+  private _onScrollOrResize: (() => void) | null = null;
 
   /** Maximum movement distance in pixels between pointer-down and pointer-up to still count as a click. */
   public clickDragThreshold: number = 6;
@@ -32,7 +35,36 @@ export class InteractionManager {
     public camera: Camera,
     public canvas: HTMLCanvasElement,
     public input: InputInterface,
-  ) {}
+  ) {
+    this._onScrollOrResize = (): void => {
+      this._cachedRect = null;
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", this._onScrollOrResize, { passive: true });
+      window.addEventListener("scroll", this._onScrollOrResize, { passive: true });
+    }
+    if (typeof ResizeObserver !== "undefined" && canvas) {
+      this._resizeObserver = new ResizeObserver(() => {
+        this._cachedRect = null;
+      });
+      this._resizeObserver.observe(canvas);
+    }
+  }
+
+  /**
+   * Cleans up DOM event listeners and the ResizeObserver.
+   */
+  public destroy(): void {
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+    if (this._onScrollOrResize && typeof window !== "undefined") {
+      window.removeEventListener("resize", this._onScrollOrResize);
+      window.removeEventListener("scroll", this._onScrollOrResize);
+      this._onScrollOrResize = null;
+    }
+  }
 
   public get activeObject(): Object3D | null {
     return this._activeObject;
@@ -55,7 +87,7 @@ export class InteractionManager {
    */
   public update(): void {
     const mouse = this.input.mouse;
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this._cachedRect ?? (this._cachedRect = this.canvas.getBoundingClientRect());
     const x = mouse.x - rect.left;
     const y = mouse.y - rect.top;
     const outsideCanvas = x < 0 || x > rect.width || y < 0 || y > rect.height;

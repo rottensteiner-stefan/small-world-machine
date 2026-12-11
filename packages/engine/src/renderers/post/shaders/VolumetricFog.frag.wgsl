@@ -12,7 +12,7 @@
 
 struct FroxelCompositeSettings {
     nearFar: vec4f,          // [near, far, screenW, screenH]
-    params: vec4f,           // [density, maxWorldDistance, sliceCount, intensity] (density/sliceCount unused)
+    params: vec4f,           // [isOrtho, maxWorldDistance, sliceCount, intensity] (sliceCount unused)
 }
 
 struct VertexOutput {
@@ -21,9 +21,11 @@ struct VertexOutput {
 }
 
 // Inverse depth mapping: NDC depth -> view-space (positive) linear depth.
-fn projInvDepth(ndcZ: f32, near: f32, far: f32) -> f32 {
+fn projInvDepth(ndcZ: f32, near: f32, far: f32, isOrtho: bool) -> f32 {
+    let orthoZ = mix(near, far, ndcZ);
     let z = ndcZ * 2.0 - 1.0;
-    return (2.0 * near * far) / max(far + near - z * (far - near), 1e-6);
+    let perspZ = (2.0 * near * far) / max(far + near - z * (far - near), 1e-6);
+    return select(perspZ, orthoZ, isOrtho);
 }
 
 // Continuous froxel depth coordinate in [0, 1]. The integrated volume stores, for slice i, the
@@ -40,6 +42,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let far = uni.nearFar.y;
     let maxDist = uni.params.y;
     let intensity = uni.params.w;
+    let isOrtho = uni.params.x > 0.5;
 
     let dims = textureDimensions(opaqueDepth);
     let pixCoord = vec2u(clamp(in.uv * vec2f(dims), vec2f(0.0), vec2f(dims) - 1.0));
@@ -48,7 +51,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     // If depth is at far plane (sky), evaluate up to maxDistance.
     var sceneDepth = maxDist;
     if (rawDepth < 1.0) {
-        sceneDepth = projInvDepth(rawDepth, near, far);
+        sceneDepth = projInvDepth(rawDepth, near, far, isOrtho);
     }
     sceneDepth = min(sceneDepth, maxDist);
 

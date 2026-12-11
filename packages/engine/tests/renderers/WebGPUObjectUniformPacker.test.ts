@@ -35,6 +35,15 @@ describe("WebGPU Object Uniform Color/Alpha Packing", () => {
     expect(targetBuffer[1]).toBeCloseTo(1.0);
     expect(targetBuffer[2]).toBeCloseTo(1.0);
     expect(targetBuffer[3]).toBeCloseTo(1.0);
+
+    // Case 3: Direct Color instance without Float32Array intermediate
+    const directColor = new Color(0.35, 0.55, 0.75, 0.95);
+    UniformPacker.packInto(layout, { u_color: directColor }, targetBuffer);
+
+    expect(targetBuffer[0]).toBeCloseTo(0.35);
+    expect(targetBuffer[1]).toBeCloseTo(0.55);
+    expect(targetBuffer[2]).toBeCloseTo(0.75);
+    expect(targetBuffer[3]).toBeCloseTo(0.95);
   });
 });
 

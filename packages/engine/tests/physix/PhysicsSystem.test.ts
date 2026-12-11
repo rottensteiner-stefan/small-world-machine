@@ -79,13 +79,48 @@ describe("PhysicsSystem", () => {
 
     rb.velocity.set(10, 0, 0);
 
-    system.fixedTimeStep = 1.0;
-    system.step(scene, 1.0);
+    // Damping factors are authored at the 60 Hz reference tick (DAMPING_REFERENCE_DT = 1/60).
+    system.fixedTimeStep = 1 / 60;
+    system.step(scene, 1 / 60);
 
-    // After linear damping, velocity should be 10 * 0.5 = 5
+    // After linear damping at dt = 1/60, velocity should be 10 * 0.5 = 5
     expect(rb.velocity.x).toBe(5);
-    // position = p + v * dt = 0 + 5 * 1 = 5
-    expect(obj.position.x).toBe(5);
+    // position = p + v * dt = 0 + 5 * (1/60)
+    expect(obj.position.x).toBeCloseTo(5 / 60, 12);
+  });
+
+  it("should preserve timestep-invariant linear and angular damping across 60 Hz, 120 Hz, and 1 Hz", () => {
+    const runDampedFlight = (fixedDt: number, steps: number): { vx: number; wy: number } => {
+      const localScene = new Scene();
+      const localSys = new PhysicsSystem(new EventDispatcherImpl());
+      localSys.gravity.set(0, 0, 0);
+      localSys.maxDeltaTime = 10.0;
+      localSys.fixedTimeStep = fixedDt;
+
+      const obj = new Object3D();
+      const rb = new RigidBody(1.0, 1.0);
+      rb.linearDamping = 0.98;
+      rb.angularDamping = 0.98;
+      rb.allowSleep = false;
+      rb.velocity.set(10, 0, 0);
+      rb.angularVelocity.set(0, 10, 0);
+      obj.rigidBody = rb;
+      localScene.add(obj);
+
+      for (let i = 0; i < steps; i++) {
+        localSys.step(localScene, fixedDt);
+      }
+      return { vx: rb.velocity.x, wy: rb.angularVelocity.y };
+    };
+
+    const res60 = runDampedFlight(1 / 60, 60);
+    const res120 = runDampedFlight(1 / 120, 120);
+    const res1 = runDampedFlight(1.0, 1);
+
+    expect(res120.vx).toBeCloseTo(res60.vx, 6);
+    expect(res120.wy).toBeCloseTo(res60.wy, 6);
+    expect(res1.vx).toBeCloseTo(res60.vx, 6);
+    expect(res1.wy).toBeCloseTo(res60.wy, 6);
   });
 
   it("should integrate angular velocity and apply rotation via Quaternions", () => {

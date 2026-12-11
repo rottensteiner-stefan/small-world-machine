@@ -77,7 +77,9 @@ describe("froxel fog cascade / range / grid conventions", () => {
   });
 
   it("inject fades extinction smoothly towards maxDistance by planar viewZ instead of cutting it", () => {
-    expect(injectWGSL).toMatch(/smoothstep\(froxel\.params\.w \* 0\.66, froxel\.params\.w, viewZ\)/);
+    expect(injectWGSL).toMatch(
+      /smoothstep\(froxel\.params\.w \* 0\.66, froxel\.params\.w, viewZ\)/,
+    );
     expect(injectWGSL).not.toMatch(/if \(viewZ > froxel\.params\.w\)/);
   });
 
@@ -151,7 +153,7 @@ describe("froxel fog cascade / range / grid conventions", () => {
     const clipW = m[3]! * worldX + m[7]! * worldY + m[11]! * worldZ + m[15]!;
     expect(clipW).toBeCloseTo(viewZ, 4);
     expect(clusterCullWGSL).toContain("let viewZ = computeViewZ(worldPos, clip.w);");
-    expect(clusterCullWGSL).toContain("let rangeZ = zSliceRange(viewZ, radius);");
+    expect(clusterCullWGSL).toContain("let rangeZ = zSliceRange(viewZ, radius, isOrtho);");
     const cullSlice = zSliceFromViewDepth(clipW, near, far, dims.z);
     expect(cullSlice).toBe(targetSlice);
 
@@ -162,7 +164,7 @@ describe("froxel fog cascade / range / grid conventions", () => {
     const lookupViewDist = worldX * vpR3x + worldY * vpR3y + worldZ * vpR3z;
     expect(lookupViewDist).toBeCloseTo(viewZ, 4);
     expect(clusterLookupWGSL).toContain(
-      "let clusterViewDist = clamp(dot(i.wp - global.viewPos.xyz, clusterCamFwd), global.cameraNearFar.x, global.cameraNearFar.y);",
+      "let clusterRawViewDist = dot(i.wp - global.viewPos.xyz, clusterCamFwd);",
     );
     const lookupSlice = zSliceFromViewDepth(lookupViewDist, near, far, dims.z);
     expect(lookupSlice).toBe(targetSlice);

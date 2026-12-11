@@ -11,16 +11,16 @@ describe("WebGPU clustered lighting bindings", () => {
 
   it("declares the four clustered light culling storage bindings on group 0", () => {
     expect(wgslContent).toContain(
-      "@group(0) @binding(11) var<storage, read_write> pointClusterGrid: array<vec2u>;",
+      "@group(0) @binding(11) var<storage, read> pointClusterGrid: array<vec2u>;",
     );
     expect(wgslContent).toContain(
-      "@group(0) @binding(12) var<storage, read_write> pointClusterIndices: array<u32>;",
+      "@group(0) @binding(12) var<storage, read> pointClusterIndices: array<u32>;",
     );
     expect(wgslContent).toContain(
-      "@group(0) @binding(13) var<storage, read_write> spotClusterGrid: array<vec2u>;",
+      "@group(0) @binding(13) var<storage, read> spotClusterGrid: array<vec2u>;",
     );
     expect(wgslContent).toContain(
-      "@group(0) @binding(14) var<storage, read_write> spotClusterIndices: array<u32>;",
+      "@group(0) @binding(14) var<storage, read> spotClusterIndices: array<u32>;",
     );
   });
 

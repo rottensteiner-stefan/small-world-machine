@@ -118,26 +118,40 @@ export class GPUMorphTargetSystem {
   ): void {
     if (this._disposed) return;
 
+    const morphed = scene.morphedMeshes;
+    if (morphed !== undefined && morphed.length === 0) {
+      return;
+    }
+
     this._visitedThisFrame.clear();
     let dirtyCount = 0;
 
-    const batches = renderList.opaqueBatches;
-    for (let i = 0; i < batches.length; i++) {
-      const objs = batches[i]!.objects;
-      for (let j = 0; j < objs.length; j++) {
-        const entry = this._evaluateObject(objs[j]!);
+    if (morphed !== undefined) {
+      for (let i = 0; i < morphed.length; i++) {
+        const obj = morphed[i]!;
+        if (!obj.isVisible) continue;
+        const entry = this._evaluateObject(obj);
         if (entry) this._dirtyObjects[dirtyCount++] = entry;
       }
-    }
+    } else {
+      const batches = renderList.opaqueBatches;
+      for (let i = 0; i < batches.length; i++) {
+        const objs = batches[i]!.objects;
+        for (let j = 0; j < objs.length; j++) {
+          const entry = this._evaluateObject(objs[j]!);
+          if (entry) this._dirtyObjects[dirtyCount++] = entry;
+        }
+      }
 
-    const transparent = renderList.transparent;
-    for (let i = 0; i < transparent.length; i++) {
-      const entry = this._evaluateObject(transparent[i]!);
-      if (entry) this._dirtyObjects[dirtyCount++] = entry;
-    }
+      const transparent = renderList.transparent;
+      for (let i = 0; i < transparent.length; i++) {
+        const entry = this._evaluateObject(transparent[i]!);
+        if (entry) this._dirtyObjects[dirtyCount++] = entry;
+      }
 
-    if (hasShadows) {
-      dirtyCount = this._collectShadowCasters(scene.root, dirtyCount);
+      if (hasShadows) {
+        dirtyCount = this._collectShadowCasters(scene.root, dirtyCount);
+      }
     }
 
     this._dirtyObjects.length = dirtyCount;

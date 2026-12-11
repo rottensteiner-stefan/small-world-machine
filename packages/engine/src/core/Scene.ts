@@ -140,8 +140,22 @@ export class Scene {
   private readonly _directionalLights: DirectionalLight[] = [];
   private readonly _fogVolumes: FogVolume[] = [];
   private readonly _skinnedMeshes: SkinnedMesh[] = [];
+  private readonly _morphedMeshes: Object3D[] = [];
   private readonly _behaviorNodes: Object3D[] = [];
   private readonly _physicsNodes: Object3D[] = [];
+  private readonly _dynamicNodes: Object3D[] = [];
+  private readonly _dynamicOctreeProxies: Map<
+    Object3D,
+    {
+      fatMinX: number;
+      fatMinY: number;
+      fatMinZ: number;
+      fatMaxX: number;
+      fatMaxY: number;
+      fatMaxZ: number;
+      inTree: boolean;
+    }
+  > = new Map();
 
   public get lights(): readonly AbstractLight[] {
     return this._lights;
@@ -159,12 +173,20 @@ export class Scene {
     return this._skinnedMeshes;
   }
 
+  public get morphedMeshes(): readonly Object3D[] {
+    return this._morphedMeshes;
+  }
+
   public get behaviorNodes(): readonly Object3D[] {
     return this._behaviorNodes;
   }
 
   public get physicsNodes(): readonly Object3D[] {
     return this._physicsNodes;
+  }
+
+  public get dynamicNodes(): readonly Object3D[] {
+    return this._dynamicNodes;
   }
 
   /** @internal */
@@ -208,6 +230,18 @@ export class Scene {
   }
 
   /** @internal */
+  public _registerMorphedMesh(mesh: Object3D): void {
+    if (!this._morphedMeshes.includes(mesh)) {
+      this._morphedMeshes.push(mesh);
+    }
+  }
+
+  /** @internal */
+  public _unregisterMorphedMesh(mesh: Object3D): void {
+    Scene._unregisterFrom(this._morphedMeshes, mesh);
+  }
+
+  /** @internal */
   public _registerBehaviorNode(node: Object3D): void {
     this._behaviorNodes.push(node);
   }
@@ -225,6 +259,23 @@ export class Scene {
   /** @internal */
   public _unregisterPhysicsNode(node: Object3D): void {
     Scene._unregisterFrom(this._physicsNodes, node);
+  }
+
+  /** @internal */
+  public _registerDynamicNode(node: Object3D): void {
+    this._dynamicNodes.push(node);
+  }
+
+  /** @internal */
+  public _unregisterDynamicNode(node: Object3D): void {
+    Scene._unregisterFrom(this._dynamicNodes, node);
+    const proxy = this._dynamicOctreeProxies.get(node);
+    if (proxy) {
+      if (proxy.inTree && this.dynamicOctree) {
+        this.dynamicOctree.remove(node);
+      }
+      this._dynamicOctreeProxies.delete(node);
+    }
   }
 
   private static _unregisterFrom<T>(arr: T[], item: T): void {
@@ -274,6 +325,7 @@ export class Scene {
   public initOctrees(bounds: BoundingBox, options: OctreeOptions = {}): void {
     this.staticOctree = new Octree(bounds, options);
     this.dynamicOctree = new Octree(bounds, options);
+    this._dynamicOctreeProxies.clear();
   }
 
   public getObjectByName(name: string): Object3D | undefined {
@@ -369,9 +421,92 @@ export class Scene {
   }
 
   public updateDynamicOctree(): void {
-    if (!this.dynamicOctree) return;
-    this.dynamicOctree.clear();
-    this._addObjectToOctree(this.root, false);
+    const octree = this.dynamicOctree;
+    if (!octree) return;
+
+    const dynamicNodes = this._dynamicNodes;
+    const len = dynamicNodes.length;
+
+    for (let i = 0; i < len; i++) {
+      const obj = dynamicNodes[i]!;
+      if (obj.isStatic || Scene.isDebugObject(obj) || !obj.geometry) {
+        continue;
+      }
+
+      obj.computeBounds();
+      const bounds = obj.bounds;
+      if (!bounds) continue;
+
+      let proxy = this._dynamicOctreeProxies.get(obj);
+      if (!proxy) {
+        proxy = {
+          fatMinX: 0,
+          fatMinY: 0,
+          fatMinZ: 0,
+          fatMaxX: 0,
+          fatMaxY: 0,
+          fatMaxZ: 0,
+          inTree: false,
+        };
+        this._dynamicOctreeProxies.set(obj, proxy);
+      }
+
+      let bMinX: number, bMinY: number, bMinZ: number;
+      let bMaxX: number, bMaxY: number, bMaxZ: number;
+
+      if (bounds.type === BoundingType.BOX) {
+        const box = bounds as BoundingBox;
+        bMinX = box.min.x;
+        bMinY = box.min.y;
+        bMinZ = box.min.z;
+        bMaxX = box.max.x;
+        bMaxY = box.max.y;
+        bMaxZ = box.max.z;
+      } else {
+        const r = bounds.getBroadRadius();
+        const c = bounds.center;
+        bMinX = c.x - r;
+        bMinY = c.y - r;
+        bMinZ = c.z - r;
+        bMaxX = c.x + r;
+        bMaxY = c.y + r;
+        bMaxZ = c.z + r;
+      }
+
+      // Check fat-AABB hysteresis:
+      if (
+        proxy.inTree &&
+        bMinX >= proxy.fatMinX &&
+        bMinY >= proxy.fatMinY &&
+        bMinZ >= proxy.fatMinZ &&
+        bMaxX <= proxy.fatMaxX &&
+        bMaxY <= proxy.fatMaxY &&
+        bMaxZ <= proxy.fatMaxZ
+      ) {
+        // Stationary / inside fat shell: skip octree reinsertion!
+        continue;
+      }
+
+      if (proxy.inTree) {
+        octree.remove(obj);
+        proxy.inTree = false;
+      }
+
+      const marginX = Math.max(0.2, (bMaxX - bMinX) * 0.1);
+      const marginY = Math.max(0.2, (bMaxY - bMinY) * 0.1);
+      const marginZ = Math.max(0.2, (bMaxZ - bMinZ) * 0.1);
+
+      proxy.fatMinX = bMinX - marginX;
+      proxy.fatMinY = bMinY - marginY;
+      proxy.fatMinZ = bMinZ - marginZ;
+      proxy.fatMaxX = bMaxX + marginX;
+      proxy.fatMaxY = bMaxY + marginY;
+      proxy.fatMaxZ = bMaxZ + marginZ;
+
+      if (octree.insert(obj)) {
+        proxy.inTree = true;
+      }
+    }
   }
 
   /**
@@ -420,6 +555,8 @@ export class Scene {
   private _lastCamY: number = NaN;
   private _lastCamZ: number = NaN;
   private _lastVp: Float32Array | undefined = undefined;
+  private _lastIgnoreOcclusion: boolean = false;
+  private _ignoreOcclusion: boolean = false;
 
   /**
    * Invalidates the cached RenderList, forcing `getVisibleObjectsSorted()` to re-traverse
@@ -439,13 +576,15 @@ export class Scene {
     vp: Float32Array,
     camPos: Vector3D,
     forceRefresh: boolean = false,
+    ignoreOcclusion: boolean = false,
   ): RenderList {
     if (
       !forceRefresh &&
       this._lastCamX === camPos.x &&
       this._lastCamY === camPos.y &&
       this._lastCamZ === camPos.z &&
-      this._lastVp === vp
+      this._lastVp === vp &&
+      this._lastIgnoreOcclusion === ignoreOcclusion
     ) {
       return this._renderList;
     }
@@ -454,6 +593,8 @@ export class Scene {
     this._lastCamY = camPos.y;
     this._lastCamZ = camPos.z;
     this._lastVp = vp;
+    this._lastIgnoreOcclusion = ignoreOcclusion;
+    this._ignoreOcclusion = ignoreOcclusion;
 
     // Refill the persistent lists by index and trim once at the end: `length = 0` would make V8
     // drop the backing stores, so the (thousands-long) lists regrew from zero every frame.
@@ -568,7 +709,7 @@ export class Scene {
     // Hierarchical-Z occlusion culling (WebGPU-only, see docs/adr/0008-...) -- a second,
     // independent gate: frustum-culled objects never reach here, and this never overrides
     // `inFrustum`. Always false on WebGL1/WebGL2, so this is a permanent no-op there.
-    if (obj.occlusionCulled) {
+    if (!this._ignoreOcclusion && obj.occlusionCulled) {
       this.lastOcclusionCulledCount++;
       this._collectVisibleChildren(obj, renderList);
       return;

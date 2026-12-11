@@ -1,7 +1,7 @@
     // Directional Light
     {
-        let L = normalize(global.dirLightDir.xyz);
-        let H = normalize(V + L);
+        let L = safeNormalize(global.dirLightDir.xyz, vec3f(0.0, 1.0, 0.0));
+        let H = safeNormalize(V + L, N);
         let dotNL = max(dot(N, L), 0.0);
         let dotNH = max(dot(N, H), 0.0);
         let dotVH = max(dot(V, H), 0.0);
@@ -11,7 +11,18 @@
         if (global.dirShadowInfo.z > 0.5) {
             let numCascades = u32(global.dirShadowInfo.w);
             var cascadeIndex = max(numCascades, 1u) - 1u;
-            let viewDist = length(global.viewPos.xyz - i.wp);
+            let csmVpR3 = vec3f(global.vp[0][3], global.vp[1][3], global.vp[2][3]);
+            let csmVpR2 = -vec3f(global.vp[0][2], global.vp[1][2], global.vp[2][2]);
+            let csmCamFwd = select(
+                csmVpR2 / max(length(csmVpR2), 1e-6),
+                csmVpR3,
+                dot(csmVpR3, csmVpR3) > 1e-8,
+            );
+            let viewDist = clamp(
+                dot(i.wp - global.viewPos.xyz, csmCamFwd),
+                global.cameraNearFar.x,
+                global.cameraNearFar.y,
+            );
             for (var c: u32 = 0u; c < numCascades; c++) {
                 if (viewDist < global.cascadeSplits[c]) {
                     cascadeIndex = c;
@@ -32,7 +43,8 @@
             var shadowB = shadowA;
             if (blendToNext > 0.0) {
                 let nextCascade = cascadeIndex + 1u;
-                let shadowPosB = global.cascadeMatrices[nextCascade] * vec4f(dirShadowSamplePos, 1.0);
+                let dirShadowSamplePosB = i.wp + N * global.dirShadowBias[nextCascade] * (1.0 - dotNL);
+                let shadowPosB = global.cascadeMatrices[nextCascade] * vec4f(dirShadowSamplePosB, 1.0);
                 shadowB = getShadowDirBlend(u_dirShadowMap, shadowSampler, shadowPosB, nextCascade, global.dirShadowInfo.x);
             }
             shadow = mix(shadowA, shadowB, blendToNext);
@@ -60,7 +72,7 @@
         let lightVec = pLights[j].pos.xyz - i.wp;
         let dist = max(length(lightVec), 0.0001);
         let L = lightVec / dist;
-        let H = normalize(V + L);
+        let H = safeNormalize(V + L, N);
         // Same range window as lighting_pbr.wgsl so glass and surfaces agree on light reach.
         let pRange = max(pLights[j].pos.w, 0.001);
         let pRatio = dist / pRange;
@@ -96,7 +108,7 @@
         let lightVec = sLights[k].pos.xyz - i.wp;
         let dist = max(length(lightVec), 0.0001);
         let L = lightVec / dist;
-        let H = normalize(V + L);
+        let H = safeNormalize(V + L, N);
         
         let spotDir = normalize(sLights[k].dir.xyz);
         let cosOuter = sLights[k].params.x;

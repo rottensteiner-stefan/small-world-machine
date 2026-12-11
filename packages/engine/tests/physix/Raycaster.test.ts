@@ -213,5 +213,36 @@ describe("Raycaster", () => {
       expect(hit.point.x).toBeCloseTo(5);
       expect(hit.normal.x).toBeCloseTo(-1);
     });
+
+    it("picks unit triangle on mesh with scale=200 without scale-induced epsilon failure (F35)", () => {
+      const raycaster = new Raycaster();
+      const quad = makeQuad();
+      quad.scale.set(200, 200, 200);
+      quad.updateMatrixWorld();
+      quad.bounds = new BoundingBox(new Vector3D(-200, -200, -1), new Vector3D(200, 200, 1));
+
+      // Ray aimed at the quad from (10, 20, 100) towards -Z
+      raycaster.ray.set(new Vector3D(10, 20, 100), new Vector3D(0, 0, -1));
+      const hits = raycaster.intersectObjects([quad]);
+      expect(hits.length).toBe(1);
+      const hit = hits[0]!;
+      expect(hit.point.x).toBeCloseTo(10);
+      expect(hit.point.y).toBeCloseTo(20);
+      expect(hit.point.z).toBeCloseTo(0);
+      expect(hit.distance).toBeCloseTo(100);
+    });
+
+    it("reuses pooled intersection objects across intersectObjects calls (zero allocation)", () => {
+      const raycaster = new Raycaster();
+      const box = new Object3D("Box");
+      box.bounds = new BoundingBox(new Vector3D(5, -1, -1), new Vector3D(7, 1, 1));
+      raycaster.ray.set(new Vector3D(0, 0, 0), new Vector3D(1, 0, 0));
+
+      const hits1 = raycaster.intersectObjects([box]);
+      const firstHitRef = hits1[0];
+      const hits2 = raycaster.intersectObjects([box]);
+      expect(hits1).toBe(hits2); // returns same array
+      expect(hits2[0]).toBe(firstHitRef); // returns same pooled object
+    });
   });
 });

@@ -260,12 +260,16 @@ export class PlanarReflectionNode extends Object3D {
         : this.mirrorCamera.viewProjectionMatrix;
 
       // 6. Render to target
+      const mirrorProj = this.mirrorCamera.projection;
       renderer.setRenderTarget(this.renderTarget);
       renderer.render(
         scene,
         viewProjection,
         this.mirrorCamera.position,
         this.mirrorCamera.viewMatrix,
+        mirrorProj.near,
+        mirrorProj.far,
+        mirrorProj.getMatrix().data,
       );
     } finally {
       MathPool.releaseVector(pos);

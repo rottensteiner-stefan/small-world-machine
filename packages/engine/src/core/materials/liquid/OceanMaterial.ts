@@ -327,7 +327,7 @@ export class OceanMaterial extends AbstractMaterial {
       textures["u_normalMap"] = this.normalMap;
       this._manifestFlags.push(ShaderFlag.NORMAL_MAP);
     } else {
-      delete textures["u_normalMap"];
+      textures["u_normalMap"] = undefined;
     }
 
     if (this.envMap) {
@@ -335,7 +335,7 @@ export class OceanMaterial extends AbstractMaterial {
       this._manifestFlags.push(ShaderFlag.ENV_MAP);
       props["u_useEnvMap"] = this.envMap instanceof RenderTargetCube ? 2.0 : 1.0;
     } else {
-      delete textures["u_envMap"];
+      textures["u_envMap"] = undefined;
       props["u_useEnvMap"] = 0.0;
     }
 
@@ -343,7 +343,7 @@ export class OceanMaterial extends AbstractMaterial {
       textures["u_reflectionMap"] = this.reflectionMap;
       this._manifestFlags.push(ShaderFlag.REFLECTION_MAP);
     } else {
-      delete textures["u_reflectionMap"];
+      textures["u_reflectionMap"] = undefined;
     }
 
     this._colorArray[0] = this.waterColor.r;

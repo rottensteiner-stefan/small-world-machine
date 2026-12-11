@@ -802,7 +802,7 @@ export class StandardMaterial extends AbstractMaterial {
       flags.push(ShaderFlag.UV_TRANSFORMS);
       if (usesUv1) flags.push(ShaderFlag.UV1);
     } else {
-      delete props["u_uvTransforms"];
+      props["u_uvTransforms"] = undefined;
     }
 
     this._commitFlags();

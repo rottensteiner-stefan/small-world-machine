@@ -25,12 +25,18 @@ float specularAntiAliasing(float perceptualRoughness, vec3 n, float normalLength
 }
 #endif
 
+vec3 safeNormalize(vec3 v, vec3 fallback) {
+    float len2 = dot(v, v);
+    return len2 > 1e-12 ? v * inversesqrt(len2) : fallback;
+}
+
 // GGX Normal Distribution Function
 float D_GGX(float dotNH, float roughness) {
-    float a = roughness * roughness;
+    float safeR = max(roughness, 0.045);
+    float a = safeR * safeR;
     float a2 = a * a;
-    float denom = (dotNH * dotNH * (a2 - 1.0) + 1.0);
-    return a2 / (3.14159265359 * denom * denom);
+    float d = (dotNH * a2 - dotNH) * dotNH + 1.0;
+    return a2 / max(3.14159265359 * d * d, 1e-7);
 }
 
 // Smith's Geometric Shadowing Function
@@ -107,7 +113,7 @@ float specularAnisotropic(vec3 T, vec3 B, vec3 V, vec3 L, vec3 H, float dotNL, f
     float D = a2 * w2 * w2 / 3.14159265359;
     float ggxV = dotNL * length(vec3(at * dot(T, V), ab * dot(B, V), dotNV));
     float ggxL = dotNV * length(vec3(at * dot(T, L), ab * dot(B, L), dotNL));
-    return D * clamp(0.5 / max(ggxV + ggxL, 1e-5), 0.0, 1.0);
+    return D * max(0.5 / max(ggxV + ggxL, 1e-5), 0.0);
 }
 
 // Bent normal for the specular IBL lookup (Khronos single-sample recommendation).
@@ -119,7 +125,7 @@ vec3 anisotropyBentNormal(vec3 B, vec3 V, vec3 N, float strength, float roughnes
     vec3 bent = bentLen2 > 1e-12 ? bentRaw * inversesqrt(bentLen2) : N;
     float t = 1.0 - strength * (1.0 - roughness);
     float t2 = t * t;
-    return normalize(mix(bent, N, t2 * t2));
+    return safeNormalize(mix(bent, N, t2 * t2), N);
 }
 
 #endif

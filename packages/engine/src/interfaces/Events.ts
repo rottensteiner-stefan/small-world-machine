@@ -27,4 +27,10 @@ export interface Events {
    * @param eventData Optional data associated with the event.
    */
   dispatchEvent(type: string | EventType, eventData?: Record<string, unknown>): void;
+
+  /**
+   * Returns true if at least one listener is registered for the given event type.
+   * @param type The event type.
+   */
+  hasListeners?(type: string | EventType): boolean;
 }

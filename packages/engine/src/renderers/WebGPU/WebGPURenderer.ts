@@ -24,6 +24,7 @@ import {
   Vector3D,
   Matrix4,
   computeClusterCounts,
+  resolveOffscreenClusterGrid,
   DEFAULT_CLUSTER_TILE_SIZE,
   DEFAULT_CLUSTER_Z_SLICES,
   DEFAULT_MAX_LIGHTS_PER_CLUSTER,
@@ -233,8 +234,15 @@ export class WebGPURenderer
   >();
   private _uvTransformBuffers = new Map<
     string,
-    { buf: GPUBuffer; bindingRes: GPUBufferBinding; lastUsedFrame: number }
+    {
+      buf: GPUBuffer;
+      bindingRes: GPUBufferBinding;
+      lastUsedFrame: number;
+      lastUploadedFrame?: number;
+      cachedData?: Float32Array;
+    }
   >();
+  private readonly _staticUniforms = new WeakMap<Object3D, Float32Array>();
   /** Reused by `_getMaterialBindGroup()` so the per-batch lookup allocates nothing on a hit. */
   private readonly _scratchBgBindings: number[] = [];
   private readonly _scratchBgResources: GPUBindingResource[] = [];
@@ -356,8 +364,49 @@ export class WebGPURenderer
 
   /** Clustered light grid dimensions for the current canvas size, see `setSize()`. */
   private _clusterDims: ClusterGridDims = { x: 1, y: 1, z: 1 };
+  private readonly _activeClusterDims: ClusterGridDims = { x: 1, y: 1, z: 1 };
+  private readonly _activeClusterTileSizePx: [number, number] = [
+    DEFAULT_CLUSTER_TILE_SIZE[0],
+    DEFAULT_CLUSTER_TILE_SIZE[1],
+  ];
   public get clusterDims(): ClusterGridDims {
     return this._clusterDims;
+  }
+  /**
+   * Effective cluster grid dimensions for the active render target (canvas dims when rendering to
+   * the default framebuffer; offscreen target dims clamped to the allocated buffer cell budget when
+   * rendering to a custom RenderTarget/RenderTargetCube). Reuses an internal struct so callers must
+   * not retain or mutate the returned object across passes.
+   */
+  public get activeClusterDims(): ClusterGridDims {
+    const rt = this._activeRenderTarget;
+    if (!rt) {
+      return this._clusterDims;
+    }
+    const clusterConfig = this._quality?.clusteredLighting;
+    resolveOffscreenClusterGrid(
+      rt.width,
+      rt.height,
+      clusterConfig?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE,
+      clusterConfig?.zSlices ?? DEFAULT_CLUSTER_Z_SLICES,
+      clusterConfig?.enabled !== false,
+      this._clusterDims,
+      this._activeClusterDims,
+      this._activeClusterTileSizePx,
+    );
+    return this._activeClusterDims;
+  }
+  /**
+   * Effective screen-space cluster tile size in pixels for the active render target. Matches
+   * `quality.clusteredLighting.tileSize` on the main canvas and `targetDims / activeClusterDims` on
+   * offscreen render targets.
+   */
+  public get activeClusterTileSizePx(): [number, number] {
+    if (!this._activeRenderTarget) {
+      return this._quality?.clusteredLighting?.tileSize ?? DEFAULT_CLUSTER_TILE_SIZE;
+    }
+    void this.activeClusterDims;
+    return this._activeClusterTileSizePx;
   }
   private _clusterMaxLightsPerCluster = 1;
   /** Read by `GlobalUniformWriter.update()` for the clustered-culling metadata block. */
@@ -371,6 +420,17 @@ export class WebGPURenderer
   private _clusterCullPipeline!: GPUComputePipeline;
   public get clusterCullPipeline(): GPUComputePipeline {
     return this._clusterCullPipeline;
+  }
+  private _clusterCullInputBGL!: GPUBindGroupLayout;
+  private _clusterCullInputBindGroup!: GPUBindGroup;
+  /** @derived WebGPU bind group for cluster culling input buffers (global uniform + point/spot light buffers). */
+  public get clusterCullInputBindGroup(): GPUBindGroup {
+    return this._clusterCullInputBindGroup;
+  }
+  private _clusterCullOutputBGL!: GPUBindGroupLayout;
+  private _clusterCullOutputBindGroup!: GPUBindGroup;
+  public get clusterCullOutputBindGroup(): GPUBindGroup {
+    return this._clusterCullOutputBindGroup;
   }
 
   private _depthTexture!: GPUTexture;
@@ -396,21 +456,13 @@ export class WebGPURenderer
     frameIndex: 0,
     readHandle: { slot: 0, view: undefined as unknown as GPUTextureView, mipLevelCount: 1 },
   };
-  private readonly _phase2ColorAttachments: [GPURenderPassColorAttachment] = [
-    {
-      view: undefined as unknown as GPUTextureView,
-      loadOp: "clear",
-      clearValue: { r: 0, g: 0, b: 0, a: 1 },
-      storeOp: "discard",
-    },
-  ];
   private readonly _phase2DepthAttachment: GPURenderPassDepthStencilAttachment = {
     view: undefined as unknown as GPUTextureView,
     depthLoadOp: "load",
     depthStoreOp: "store",
   };
   private readonly _phase2PassDescriptor: GPURenderPassDescriptor = {
-    colorAttachments: this._phase2ColorAttachments,
+    colorAttachments: [],
     depthStencilAttachment: this._phase2DepthAttachment,
   };
 
@@ -878,7 +930,7 @@ export class WebGPURenderer
    * Runs phase-2 rescue culling + depth patching right after the current-frame HZB pyramid is built
    * (mode B, Wihlidal / Haar & Aaltonen). Zero-GC: uses preallocated attachment/pass descriptors.
    */
-  public _recordInstanceFieldPhase2(ce: GPUCommandEncoder, targetView: GPUTextureView): void {
+  public _recordInstanceFieldPhase2(ce: GPUCommandEncoder, _targetView?: GPUTextureView): void {
     if (this._activeRenderTarget) return;
     const fields = this._instanceFields;
     let hasPhase2 = false;
@@ -896,7 +948,6 @@ export class WebGPURenderer
       if (f.twoPhaseOcclusion) f.cullPhase2(ce);
     }
 
-    this._phase2ColorAttachments[0].view = targetView;
     this._phase2DepthAttachment.view = this.activeDepthView;
     const rp = ce.beginRenderPass(this._phase2PassDescriptor);
     rp.setBindGroup(0, this._globalBindGroup);
@@ -907,6 +958,7 @@ export class WebGPURenderer
       }
     }
     rp.end();
+    this._buildHzbPyramid(ce);
   }
 
   /** Records the opt-in cull-probe staging copies for every probed field, right before
@@ -936,6 +988,7 @@ export class WebGPURenderer
   private _objectBGL!: GPUBindGroupLayout;
   private _boneMatricesBuffer!: GPUBuffer;
   private _boneMatricesCapacity: number = 2048;
+  private _boneMatricesStaging: Float32Array = new Float32Array(2048 * 16);
   private _gpuBoneMatricesOffset: number = 0;
   private _boneSlotMap: Map<SkinnedMesh, number> = new Map();
   private _warnedBoneOverflow: boolean = false;
@@ -1225,30 +1278,30 @@ export class WebGPURenderer
           sampler: { type: "comparison" },
         },
         // Clustered light culling (see docs/adr/0007-clustered-lighting-webgl2-webgpu-only.md):
-        // ClusterCullPassGPU (compute) writes these, the main fragment shader only reads them.
+        // ClusterCullPassGPU (compute) writes these via @group(1), shaders read them via @group(0).
         {
           binding: 11,
           visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE,
-          buffer: { type: "storage" },
+          buffer: { type: "read-only-storage" },
         },
         {
           binding: 12,
           visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE,
-          buffer: { type: "storage" },
+          buffer: { type: "read-only-storage" },
         },
         {
           binding: 13,
           visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE,
-          buffer: { type: "storage" },
+          buffer: { type: "read-only-storage" },
         },
         {
           binding: 14,
           visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE,
-          buffer: { type: "storage" },
+          buffer: { type: "read-only-storage" },
         },
         {
           binding: 15,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.COMPUTE,
+          visibility: GPUShaderStage.VERTEX,
           buffer: { type: "read-only-storage" },
         },
         // EVSM moment map (ADR 0043): rgba32float 2d-array. "unfilterable-float" (not "float"):
@@ -1269,6 +1322,34 @@ export class WebGPURenderer
       ],
     });
 
+    this._clusterCullInputBGL = this._device!.createBindGroupLayout({
+      label: "ClusterCullInputBGL",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+      ],
+    });
+
+    this._clusterCullInputBindGroup = this._device!.createBindGroup({
+      label: "ClusterCullInputBindGroup",
+      layout: this._clusterCullInputBGL,
+      entries: [
+        { binding: 0, resource: { buffer: this._globalUniformWriter.globalUniformBuffer } },
+        { binding: 1, resource: { buffer: this._globalUniformWriter.pointLightBuffer } },
+        { binding: 2, resource: { buffer: this._globalUniformWriter.spotLightBuffer } },
+      ],
+    });
+
+    this._clusterCullOutputBGL = this._device!.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+      ],
+    });
+
     // _allocateClusterBuffers() below already creates the initial _globalBindGroup.
     this._allocateClusterBuffers({ x: 1, y: 1, z: 1 }, 1);
 
@@ -1281,7 +1362,9 @@ export class WebGPURenderer
         clusterCullWGSL,
     });
     this._clusterCullPipeline = this._device!.createComputePipeline({
-      layout: this._device!.createPipelineLayout({ bindGroupLayouts: [this._globalBGL] }),
+      layout: this._device!.createPipelineLayout({
+        bindGroupLayouts: [this._clusterCullInputBGL, this._clusterCullOutputBGL],
+      }),
       compute: { module: clusterCullModule, entryPoint: "cullLights" },
     });
 
@@ -1466,6 +1549,18 @@ export class WebGPURenderer
     });
   }
 
+  private _createClusterCullOutputBindGroup(): GPUBindGroup {
+    return this._device!.createBindGroup({
+      layout: this._clusterCullOutputBGL,
+      entries: [
+        { binding: 0, resource: { buffer: this._pointClusterGridBuffer } },
+        { binding: 1, resource: { buffer: this._pointClusterIndexBuffer } },
+        { binding: 2, resource: { buffer: this._spotClusterGridBuffer } },
+        { binding: 3, resource: { buffer: this._spotClusterIndexBuffer } },
+      ],
+    });
+  }
+
   /**
    * (Re)allocates the clustered-light-culling storage buffers for the given grid size and
    * rebuilds the global bind group to reference them -- see
@@ -1540,6 +1635,9 @@ export class WebGPURenderer
 
     if (this._globalBGL) {
       this._globalBindGroup = this._createGlobalBindGroup();
+      if (this._clusterCullOutputBGL) {
+        this._clusterCullOutputBindGroup = this._createClusterCullOutputBindGroup();
+      }
       // Resetting the IBL-change detection forces `GlobalUniformWriter.update()` to rebuild the
       // bind group again on the next frame with the scene's real IBL textures (this method has no
       // `Scene` to pull them from itself).
@@ -1552,6 +1650,20 @@ export class WebGPURenderer
     this._pipelineCache.releasePipelineFor(obj);
     this._textures.releaseObjectTextures(obj);
     this._morphSystem?.releaseObject(obj);
+    if (obj instanceof InstancedMesh) {
+      const instBuf = this._gpuInstanceBuffers.get(obj);
+      if (instBuf) {
+        this._fallback.deferDestroyBuffer(instBuf);
+        this._gpuInstanceBuffers.delete(obj);
+      }
+      const dataBuf = this._gpuInstanceDataBuffers.get(obj);
+      if (dataBuf) {
+        this._fallback.deferDestroyBuffer(dataBuf);
+        this._gpuInstanceDataBuffers.delete(obj);
+      }
+      this._instanceMatricesUploaded.delete(obj);
+      this._instanceDataUploaded.delete(obj);
+    }
   }
 
   private _ensureBoneBufferCapacity(scene: Scene): void {
@@ -1571,6 +1683,9 @@ export class WebGPURenderer
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this._boneMatricesCapacity = nextCap;
+    if (this._boneMatricesStaging.length < nextCap * 16) {
+      this._boneMatricesStaging = new Float32Array(nextCap * 16);
+    }
     this._globalBindGroup = this._createGlobalBindGroup(scene);
     this._globalResourcesVersion++;
   }
@@ -1590,6 +1705,7 @@ export class WebGPURenderer
     near: number = 0.1,
     far: number = 1000,
     projMatrix?: Float32Array,
+    unjitteredVp?: Float32Array,
   ): void {
     if (!this._device || this._isDeviceLost) return;
 
@@ -1610,7 +1726,8 @@ export class WebGPURenderer
 
     // Single computation of the frame's visible-object list (was 5 redundant scene re-trees via
     // the passes): frozen for this frame, consumed by every pass through `frameRenderList`.
-    const renderList = scene.getVisibleObjectsSorted(vp, camPos);
+    const isOffscreen = this._activeRenderTarget !== null;
+    const renderList = scene.getVisibleObjectsSorted(vp, camPos, isOffscreen, isOffscreen);
     this._frameRenderList = renderList;
     this._registerRenderListProviders(renderList);
     this.memoizeLightsFor(undefined);
@@ -1682,10 +1799,8 @@ export class WebGPURenderer
     this._syncNormalTexture();
 
     let renderTargetView: GPUTextureView;
-    let isOffscreen = false;
 
     if (this._activeRenderTarget) {
-      isOffscreen = true;
       renderTargetView = this._targetCache.getActiveTargetView(
         this._activeRenderTarget,
         this._format,
@@ -1721,6 +1836,7 @@ export class WebGPURenderer
           far,
           projMatrix,
           lights,
+          unjitteredVp ?? vp,
         );
       }
 
@@ -1746,6 +1862,7 @@ export class WebGPURenderer
     // Single-flush staging: upload all per-draw object uniforms & instance matrices in 2 calls
     this._objectRing.flush();
     this._instanceRing.flush();
+    this._flushBoneMatrices();
 
     this._device.queue.submit([ce.finish()]);
     if (
@@ -1942,7 +2059,7 @@ export class WebGPURenderer
      * pipeline caching already keys on this format, so overriding a non-main target simply
      * builds the variant the moment pass actually needs instead of mismatching attachment state.
      */
-    targetOverride?: GPUTextureFormat,
+    targetOverride?: GPUTextureFormat | "depth-only",
   ): void {
     // Per-instance RGBA color (e.g. particle tint) is a mesh opt-in; the generic `instanceData`
     // semantics (texture-array index) stay untouched for other meshes. WebGPU-only compute FFT
@@ -1974,7 +2091,7 @@ export class WebGPURenderer
       effManifest.textures = manifest.textures;
       effManifest.flags = flags;
       if (manifest.state) effManifest.state = manifest.state;
-      else delete effManifest.state;
+      else effManifest.state = undefined;
     }
 
     const targetFormat = targetOverride ?? this.currentColorTargetFormat;
@@ -2272,7 +2389,7 @@ export class WebGPURenderer
     topology: GPUPrimitiveTopology,
     wireframeMode: WireframeMode | undefined,
     normalMode: NormalTargetMode,
-    targetFormat: GPUTextureFormat,
+    targetFormat: GPUTextureFormat | "depth-only",
   ): void {
     const cache = this._pipelineCache.getPipeline(
       effManifest,
@@ -2383,6 +2500,24 @@ export class WebGPURenderer
 
     this._scratchModelMatrix.set(identityModel ? IDENTITY_MATRIX : o.worldMatrix.data);
     const state = m.state;
+    const canUseStaticCache =
+      o.isStatic &&
+      !o.matrixWorldNeedsUpdate &&
+      !identityModel &&
+      !state?.isSprite &&
+      !state?.isDecal &&
+      !isSkinnedMesh(o);
+
+    if (canUseStaticCache) {
+      const cached = this._staticUniforms.get(o);
+      if (cached) {
+        this._scratchObjBufferData.set(cached);
+        return true;
+      }
+    } else if (o.matrixWorldNeedsUpdate) {
+      this._staticUniforms.delete(o);
+    }
+
     if (state?.isSprite && vMat) {
       const sx = Math.sqrt(
         this._scratchModelMatrix[0]! ** 2 +
@@ -2441,6 +2576,9 @@ export class WebGPURenderer
     }
 
     UniformPacker.packInto(shaderDef.layout, values, this._scratchObjBufferData);
+    if (canUseStaticCache) {
+      this._staticUniforms.set(o, new Float32Array(this._scratchObjBufferData));
+    }
     return true;
   }
 
@@ -2480,17 +2618,22 @@ export class WebGPURenderer
     const offset = this._gpuBoneMatricesOffset;
 
     const floatsToCopy = Math.min(boneMatrices.length, numMatrices * 16);
-    this._device!.queue.writeBuffer(
-      this._boneMatricesBuffer,
-      offset * 64,
-      boneMatrices.buffer,
-      boneMatrices.byteOffset,
-      floatsToCopy * 4,
-    );
+    this._boneMatricesStaging.set(boneMatrices.subarray(0, floatsToCopy), offset * 16);
 
     this._gpuBoneMatricesOffset += numMatrices;
     this._boneSlotMap.set(skinnedMesh, offset);
     return offset;
+  }
+
+  private _flushBoneMatrices(): void {
+    if (this._gpuBoneMatricesOffset === 0) return;
+    this._device!.queue.writeBuffer(
+      this._boneMatricesBuffer,
+      0,
+      this._boneMatricesStaging.buffer,
+      0,
+      this._gpuBoneMatricesOffset * 64,
+    );
   }
 
   private _updateOceanFftIfVisible(
@@ -2573,7 +2716,31 @@ export class WebGPURenderer
     }
     const data = m.properties["u_uvTransforms"] as Float32Array | undefined;
     if (data) {
-      this._device!.queue.writeBuffer(entry.buf, 0, data.buffer, data.byteOffset, 38 * 16);
+      if (entry.lastUploadedFrame !== this._frameCount) {
+        let changed = false;
+        if (!entry.cachedData) {
+          entry.cachedData = new Float32Array(data.length);
+          changed = true;
+        } else {
+          for (let i = 0; i < data.length; i++) {
+            if (entry.cachedData[i] !== data[i]) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        if (changed) {
+          entry.cachedData.set(data);
+          this._device!.queue.writeBuffer(
+            entry.buf,
+            0,
+            data.buffer,
+            data.byteOffset,
+            data.byteLength,
+          );
+        }
+        entry.lastUploadedFrame = this._frameCount;
+      }
     }
     return entry.bindingRes;
   }
@@ -2806,6 +2973,21 @@ export class WebGPURenderer
   /** @inheritdoc */
   public override destroy(): void {
     if (this._isDestroyed) return;
+
+    // Destroy passes first so their resources/pipelines tear down before renderer caches
+    for (const pass of this._passes) {
+      pass.destroy?.();
+    }
+
+    // Detach every GPU-resident particle system and instance field BEFORE caches are disposed
+    const particles = this._gpuParticleSystems;
+    for (let i = 0; i < particles.length; i++) particles[i]!.dispose();
+    particles.length = 0;
+
+    const fields = this._instanceFields;
+    for (let i = 0; i < fields.length; i++) fields[i]!.dispose();
+    fields.length = 0;
+
     this._objectRing?.dispose();
     this._instanceRing?.destroy();
     this._geometryCache?.dispose();
@@ -2826,6 +3008,13 @@ export class WebGPURenderer
     this._normalTexture?.destroy();
     this._normalTexture = undefined;
     this._normalTextureView = undefined;
+
+    this._viewUniformBuffer?.destroy();
+    this._pointClusterGridBuffer?.destroy();
+    this._pointClusterIndexBuffer?.destroy();
+    this._spotClusterGridBuffer?.destroy();
+    this._spotClusterIndexBuffer?.destroy();
+
     // Tears down the whole HZB occlusion subsystem (pyramid texture, packed buffers, staging
     // pair). destroy() implicitly unmaps a still-mapped buffer per spec -- safe even if a
     // mapAsync() from a not-yet-applied readback is still pending on one of the staging pair.
@@ -2844,17 +3033,6 @@ export class WebGPURenderer
     this._gpuTimer.dispose();
 
     this._opaqueCapture?.dispose();
-
-    // Detach every GPU-resident particle system (frees its buffers/pipelines) before the device
-    // is destroyed -- disposal must not touch a dead device.
-    const particles = this._gpuParticleSystems;
-    for (let i = 0; i < particles.length; i++) particles[i]!.dispose();
-    particles.length = 0;
-
-    // Same for every registered instance field (frees buffers/pipelines + geometry pins).
-    const fields = this._instanceFields;
-    for (let i = 0; i < fields.length; i++) fields[i]!.dispose();
-    fields.length = 0;
 
     for (const entry of this._uvTransformBuffers.values()) entry.buf.destroy();
     this._uvTransformBuffers.clear();

@@ -73,13 +73,23 @@ export class Matrix3 {
       n32: number = me[6]!,
       n33: number = me[10]!;
 
-    // Rigid fast-path: if scale is unit (common case for rigid objects and character skeletons),
-    // the upper 3x3 rotation is orthogonal (R^-1 = R^T), so (R^-1)^T = R.
+    // Rigid fast-path: if columns are unit length AND mutually orthogonal (R^-1 = R^T),
+    // then (R^-1)^T = R. Off-diagonal dot checks exclude shear matrices with unit-length columns.
     const c0 = n11 * n11 + n21 * n21 + n31 * n31;
     const c1 = n12 * n12 + n22 * n22 + n32 * n32;
     const c2 = n13 * n13 + n23 * n23 + n33 * n33;
+    const d01 = n11 * n12 + n21 * n22 + n31 * n32;
+    const d02 = n11 * n13 + n21 * n23 + n31 * n33;
+    const d12 = n12 * n13 + n22 * n23 + n32 * n33;
 
-    if (Math.abs(c0 - 1.0) < 1e-4 && Math.abs(c1 - 1.0) < 1e-4 && Math.abs(c2 - 1.0) < 1e-4) {
+    if (
+      Math.abs(c0 - 1.0) < 1e-4 &&
+      Math.abs(c1 - 1.0) < 1e-4 &&
+      Math.abs(c2 - 1.0) < 1e-4 &&
+      Math.abs(d01) < 1e-4 &&
+      Math.abs(d02) < 1e-4 &&
+      Math.abs(d12) < 1e-4
+    ) {
       te[0] = n11;
       te[1] = n21;
       te[2] = n31;
@@ -98,7 +108,7 @@ export class Matrix3 {
 
     const det: number = n11 * t11 + n21 * t12 + n31 * t13;
 
-    if (0 === det) {
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) {
       return this.identity();
     }
 

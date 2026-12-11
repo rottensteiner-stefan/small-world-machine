@@ -172,10 +172,17 @@ fn fieldHzbVisible(
         let nearClipB = vpMat * vec4f(center - axis * radius, 1.0);
         nearDepth = min(nearClipA.z / nearClipA.w, nearClipB.z / nearClipB.w);
 
-        let ndcRadius = worldRadiusToNdcRadius(radius, clip.w);
-        let uvHalf = ndcRadius * 0.5;
-        uvMin = clamp(uvCenter - uvHalf, vec2f(0.0), vec2f(1.0));
-        uvMax = clamp(uvCenter + uvHalf, vec2f(0.0), vec2f(1.0));
+        let ndcBounds = projectSphereBoundsNdc(ndc.xy, clip.w, radius);
+        uvMin = clamp(
+            vec2f(ndcBounds.x * 0.5 + 0.5, 1.0 - (ndcBounds.w * 0.5 + 0.5)),
+            vec2f(0.0),
+            vec2f(1.0)
+        );
+        uvMax = clamp(
+            vec2f(ndcBounds.z * 0.5 + 0.5, 1.0 - (ndcBounds.y * 0.5 + 0.5)),
+            vec2f(0.0),
+            vec2f(1.0)
+        );
     }
 
     let baseDims = vec2f(textureDimensions(fieldPrevHzb, 0u));

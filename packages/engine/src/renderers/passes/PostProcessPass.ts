@@ -68,10 +68,12 @@ export class PostProcessPass implements RenderPass {
   private _blackTexture: GPUTexture | undefined = undefined;
   private _blackTextureView: GPUTextureView | undefined = undefined;
   /** Neutral 1x1x1 identity 3D LUT stand-in for the post pass. */
-  private _identityLutTexture?: GPUTexture;
-  private _identityLutView?: GPUTextureView;
-  private readonly _lutTextures: Map<Lut3D, { texture: GPUTexture; view: GPUTextureView }> =
-    new Map();
+  private _identityLutTexture: GPUTexture | undefined = undefined;
+  private _identityLutView: GPUTextureView | undefined = undefined;
+  private readonly _lutTextures: Map<
+    Lut3D,
+    { texture: GPUTexture; view: GPUTextureView; size: number }
+  > = new Map();
 
   constructor() {
     // Identity baseline. The group registers every effect by default, so element slices are
@@ -336,7 +338,20 @@ export class PostProcessPass implements RenderPass {
     }
     const lut = elem.lut;
     let entry = this._lutTextures.get(lut);
+    if (entry && entry.size !== lut.size) {
+      entry.texture.destroy();
+      this._lutTextures.delete(lut);
+      entry = undefined;
+    }
     if (!entry) {
+      if (this._lutTextures.size >= 8) {
+        const firstKey = this._lutTextures.keys().next().value;
+        if (firstKey) {
+          const old = this._lutTextures.get(firstKey);
+          if (old) old.texture.destroy();
+          this._lutTextures.delete(firstKey);
+        }
+      }
       const texture = device.createTexture({
         size: [lut.size, lut.size, lut.size],
         dimension: "3d",
@@ -344,7 +359,7 @@ export class PostProcessPass implements RenderPass {
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
       });
       const view = texture.createView({ dimension: "3d" });
-      entry = { texture, view };
+      entry = { texture, view, size: lut.size };
       this._lutTextures.set(lut, entry);
       lut.needsUpdate = true;
     }
@@ -556,5 +571,12 @@ export class PostProcessPass implements RenderPass {
     this._blackTexture?.destroy();
     this._blackTexture = undefined;
     this._blackTextureView = undefined;
+    this._identityLutTexture?.destroy();
+    this._identityLutTexture = undefined;
+    this._identityLutView = undefined;
+    for (const entry of this._lutTextures.values()) {
+      entry.texture.destroy();
+    }
+    this._lutTextures.clear();
   }
 }

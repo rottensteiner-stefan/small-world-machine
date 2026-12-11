@@ -25,11 +25,12 @@ export class ClusterCullPassGPU implements RenderPass {
   ): void {
     // Deliberately NOT skipped for offscreen sub-renders: the culling reads `global.vp` /
     // `viewPos`, so a reflection camera needs its own cluster lists (WebGLClusterCullPass
-    // does not skip either).
-    const dims = renderer.clusterDims;
+    // does not skip either). `activeClusterDims` matches the active render target dimensions.
+    const dims = renderer.activeClusterDims;
     const pass = ce.beginComputePass({ label: "ClusterCullPassGPU" });
     pass.setPipeline(renderer.clusterCullPipeline);
-    pass.setBindGroup(0, renderer.globalBindGroup);
+    pass.setBindGroup(0, renderer.clusterCullInputBindGroup);
+    pass.setBindGroup(1, renderer.clusterCullOutputBindGroup);
     pass.dispatchWorkgroups(Math.ceil(dims.x / 4), Math.ceil(dims.y / 4), Math.ceil(dims.z / 4));
     pass.end();
   }

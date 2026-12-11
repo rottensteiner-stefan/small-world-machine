@@ -35,9 +35,8 @@ describe("ambient energy split parity (G04)", () => {
       /vec3 irradiance = mix\(u_ambientGround, u_ambientColor, clamp\(N\.y \* 0\.5 \+ 0\.5, 0\.0, 1\.0\)\) \* \(1\.0 \/ 3\.14159265359\);/,
     );
     expect(src).toContain("vec3 kD_ambient = (vec3(1.0) - ambientFresnel) * (1.0 - metallic);");
-    // The specular envMap branch reuses the same Fresnel term (energy-consistent split).
-    // G01 extends it with the split-sum scale/bias: kS * scale + bias (analytic Karis fit on GL1).
-    expect(src).toContain("specularAmbient = envColor * (ambientFresnel * envBRDF.x + envBRDF.y);");
+    // The specular envMap branch reuses split-sum FssEss (F0 * scale + F90 * bias) like GL2/WebGPU.
+    expect(src).toContain("specularAmbient = envColor * (F0 * envBRDF.x + F90 * envBRDF.y);");
     // The old Fresnel-less formula is gone.
     expect(src).not.toContain("diffuseAmbient * (1.0 - metallic)");
   });
