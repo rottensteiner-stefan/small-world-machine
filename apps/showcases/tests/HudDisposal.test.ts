@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShowcaseSettingsPanel } from "../shared/ShowcaseSettingsPanel.js";
+import { Hud as Hud3, type HudActions as Actions3 } from "../3/Hud.js";
 import { Hud as Hud29, type HudActions as Actions29 } from "../29/Hud.js";
 import { Hud as Hud41, type HudActions as Actions41 } from "../41/Hud.js";
 import { Hud as Hud42, type HudActions as Actions42 } from "../42/Hud.js";
@@ -47,6 +48,18 @@ describe("ShowcaseSettingsPanel.dispose", () => {
 });
 
 describe("Hud.dispose removes drawer and injected style", () => {
+  it("3", () => {
+    const before = styleCount();
+    const hud = new Hud3(
+      { colorIndex: 0, scale: 5.0, autoRotate: false, rotateSpeed: 1.0 },
+      {} as unknown as Actions3,
+    );
+    expect(styleCount()).toBeGreaterThan(before);
+    hud.dispose();
+    expect(styleCount()).toBe(before);
+    expect(drawerCount()).toBe(0);
+  });
+
   it("29", () => {
     const before = styleCount();
     const hud = new Hud29({} as unknown as Actions29);

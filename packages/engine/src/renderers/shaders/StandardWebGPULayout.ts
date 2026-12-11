@@ -21,7 +21,7 @@ export const StandardWebGPULayout = {
     // packer warn once per field, per object, per frame. (`u_color` falls back to the material's
     // own colour in the renderer.)
     u_color: { type: ShaderPropertyType.COLOR },
-    u_specColor: { type: ShaderPropertyType.COLOR, defaultValue: [1, 1, 1, 1] },
+    u_specColor: { type: ShaderPropertyType.COLOR, defaultValue: [0, 0, 0, 1] },
     u_texOffset: { type: ShaderPropertyType.VEC2, defaultValue: [0, 0] },
     u_texRepeat: { type: ShaderPropertyType.VEC2, defaultValue: [1, 1] },
     u_shininess: { type: ShaderPropertyType.FLOAT, defaultValue: 32 },

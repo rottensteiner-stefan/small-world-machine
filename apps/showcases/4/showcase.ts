@@ -41,8 +41,7 @@ export class Showcase extends AbstractShowcase {
 
     this.camera.setStrategy(CameraStrategyType.SMOOTH);
     // Cinematic elevated 3/4 intro (same approach as Showcase 3), high enough to clear the
-    // large scaled racer so the chase never starts under the vehicle's rear.
-    this.setInitialCamera(new Vector3D(0, 12, 22), new Vector3D(0, 0, 0));
+    this.setInitialCamera(new Vector3D(0, 6, 12), new Vector3D(0, 1, 0));
 
     const ambientLight: AmbientLight = new AmbientLight({ color: Color.WHITE, intensity: 0.3 });
     this.scene.add(ambientLight);

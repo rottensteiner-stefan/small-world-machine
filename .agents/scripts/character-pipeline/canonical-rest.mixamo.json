@@ -1,0 +1,204 @@
+{
+ "description": "Canonical Mixamo bind-pose joint orientations (glTF space: +Y up, character faces +Z). World rotation of each joint at bind (inverse of inverseBindMatrix, scale removed), quaternion [x,y,z,w]. Shared animation clips assume these frames; every humanoid rig must match within gate tolerance. Finger joints are added once the first full-finger rig defines them.",
+ "source": "frozen 2026-11-28 from the 33-joint canonical rig (all four production rigs matched at 0.000 deg)",
+ "joints": {
+  "mixamorig:Head": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:HeadTop_End": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:Hips": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:LeftArm": [
+   -0.66605,
+   -0.237438,
+   0.687122,
+   -0.166923
+  ],
+  "mixamorig:LeftFoot": [
+   0.121696,
+   0.475122,
+   0.86892,
+   -0.066541
+  ],
+  "mixamorig:LeftForeArm": [
+   0.669696,
+   0.226953,
+   -0.648963,
+   0.280798
+  ],
+  "mixamorig:LeftHand": [
+   0.689012,
+   0.158944,
+   -0.66962,
+   0.227177
+  ],
+  "mixamorig:LeftHandFingers": [
+   0.689011,
+   0.158944,
+   -0.66962,
+   0.227177
+  ],
+  "mixamorig:LeftHandFingersTip": [
+   0.689012,
+   0.158943,
+   -0.66962,
+   0.227177
+  ],
+  "mixamorig:LeftHandMiddle1": [
+   0.689012,
+   0.158943,
+   -0.66962,
+   0.227176
+  ],
+  "mixamorig:LeftHandThumb": [
+   0.744448,
+   -0.088551,
+   -0.581008,
+   0.316836
+  ],
+  "mixamorig:LeftLeg": [
+   0.001029,
+   -0.017079,
+   0.998051,
+   -0.060009
+  ],
+  "mixamorig:LeftShoulder": [
+   -0.552073,
+   -0.42403,
+   0.604538,
+   -0.387231
+  ],
+  "mixamorig:LeftToeBase": [
+   0.098076,
+   0.700273,
+   0.700272,
+   -0.098074
+  ],
+  "mixamorig:LeftToe_End": [
+   0.098076,
+   0.700273,
+   0.700272,
+   -0.098074
+  ],
+  "mixamorig:LeftUpLeg": [
+   0.000431,
+   -0.016915,
+   0.999534,
+   -0.025395
+  ],
+  "mixamorig:Neck": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:RightArm": [
+   0.66605,
+   -0.237438,
+   0.687122,
+   0.166923
+  ],
+  "mixamorig:RightFoot": [
+   -0.121696,
+   0.475122,
+   0.868919,
+   0.066541
+  ],
+  "mixamorig:RightForeArm": [
+   0.669696,
+   -0.226953,
+   0.648963,
+   0.280798
+  ],
+  "mixamorig:RightHand": [
+   0.689012,
+   -0.158944,
+   0.66962,
+   0.227177
+  ],
+  "mixamorig:RightHandFingers": [
+   0.689012,
+   -0.158943,
+   0.66962,
+   0.227176
+  ],
+  "mixamorig:RightHandFingersTip": [
+   0.689012,
+   -0.158944,
+   0.66962,
+   0.227177
+  ],
+  "mixamorig:RightHandMiddle1": [
+   0.689012,
+   -0.158943,
+   0.66962,
+   0.227176
+  ],
+  "mixamorig:RightHandThumb": [
+   0.744448,
+   0.088551,
+   0.581008,
+   0.316836
+  ],
+  "mixamorig:RightLeg": [
+   -0.001029,
+   -0.017079,
+   0.998051,
+   0.060009
+  ],
+  "mixamorig:RightShoulder": [
+   0.552073,
+   -0.42403,
+   0.604539,
+   0.38723
+  ],
+  "mixamorig:RightToeBase": [
+   -0.098076,
+   0.700273,
+   0.700272,
+   0.098074
+  ],
+  "mixamorig:RightToe_End": [
+   -0.098076,
+   0.700273,
+   0.700272,
+   0.098074
+  ],
+  "mixamorig:RightUpLeg": [
+   -0.000431,
+   -0.016915,
+   0.999534,
+   0.025395
+  ],
+  "mixamorig:Spine": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:Spine1": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "mixamorig:Spine2": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ }
+}

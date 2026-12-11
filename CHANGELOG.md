@@ -2,6 +2,19 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.130.1] - 2026-12-11
+
+### "Color does not add a pleasant quality to design - it reinforces it." - Pierre Bonnard
+
+- **Features:**
+  - _Showcase 3 vehicle inspector HUD (`apps/showcases/3/Hud.ts`, `showcase.ts`):_ added a drawer HUD with full 8-column `colormap.webp` palette switching, vehicle scaling slider (`0.5×`–`15.0×`) with presets (`1×`–`12×`) and step buttons, turntable auto-rotation with speed adjustment, and keyboard shortcuts (<kbd>1</kbd>–<kbd>8</kbd>, <kbd>[</kbd> / <kbd>]</kbd>, <kbd>Space</kbd>, <kbd>I</kbd>).
+  - _Showcase 9 flutter jump mechanics (`apps/showcases/9/showcase.ts`, `index.html`, `docs/log.md`):_ introduced mid-air flutter struggle jump with dynamic backward strain lean, soft-catch deceleration, and animated leg kicks matching classic 2D platformer mechanics.
+- **Architecture & Bugfixes:**
+  - _WebGPU emissive gating & depth material specular parity (`lighting_pbr.wgsl`, `StandardWebGPULayout.ts`, `DepthMaterial.ts`, `WebGPURenderer.ts`):_ gated emissive sampling behind `USE_EMISSIVE_MAP`, zeroed default `u_specColor` in standard layout and depth material, and keyed static uniform cache by `(Object3D, matKey)` to prevent uniform bleed across depth pre-pass and standard materials in Showcase 6.
+  - _WebGL2 shadow manager texture unit desynchronization (`WebGL2ShadowManager.ts`, `WebGL2Renderer.ts`):_ routed all shadow map unit bindings through `TextureUnitBinder` (`bindTextureUnit`) to prevent desynchronization of `AbstractWebGLRenderer._activeTextureUnit`, eliminating text and shadow texture bleed onto solid geometry in Showcase 6.
+- **Housekeeping & Docs:**
+  - _Character pipeline guide & verification gate tooling (`docs/guides/character-pipeline.md`, `check-characters.mjs`):_ published full 6-gate character verification guide and pipeline tooling alongside Showcase 3 living dev log and comprehensive HUD unit test suite.
+
 ## [0.130.0] - 2026-12-11
 
 ### "Mechanics is the paradise of the mathematical sciences, because by means of it one comes to the fruits of mathematics." - Leonardo da Vinci

@@ -29,6 +29,7 @@ Practical, in-depth guides for each subsystem and tool of Small World Machine. F
 | [2.5D Scenes & Backgrounds](./2-5d-scenes.md) | Perspective matching, movement zones, camera strategy trade-offs. |
 | [Scene Assembly & Level Pipeline](./scene-assembly.md) | Declarative level authoring (*.level.json), Vite asset loading rules, and kit pipeline. |
 | [Asset Sourcing & Budgets](./asset-pipeline.md) | CC0 sourcing, Tripo3D workflow, 4-tier polycount budgets, and modular scaling. |
+| [Character Pipeline & Verification](./character-pipeline.md) | Architectural gates, Mixamo rigging, DIN anthropometry, symmetrization, and post-mortem ledger. |
 | [Gamification & Interactions](./interactions.md) | `InteractionManager`, pointer events, octree picking. |
 | [Physics & Rigid Bodies](./physics.md) | Collision detection, solvers, constraints/joints. |
 | [Audio System](./audio.md) | 3D audio, mixer, procedural synthesizer. |

@@ -76,6 +76,7 @@ export default defineConfig({
             { text: "Ein eigenes Spiel bauen", link: "/guides/custom-game" },
             { text: "Szenenaufbau (Scene Assembly)", link: "/guides/scene-assembly" },
             { text: "Asset-Pipeline", link: "/guides/asset-pipeline" },
+            { text: "Charakter-Pipeline & Verifikation", link: "/guides/character-pipeline" },
             { text: "Decals", link: "/guides/decals" },
             { text: "Volumetrischer Nebel", link: "/guides/volumetric-fog" },
             { text: "Tiefenunschärfe (DoF)", link: "/guides/depth-of-field" },

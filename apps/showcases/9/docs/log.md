@@ -219,3 +219,35 @@ Zur Ergänzung der bisher rein prozeduralen Squash/Stretch- und Dämpfungsverfor
 ## 2026-11-26 · Canonical Mixamo Rig & Locomotion Clip Alignment
 
 - Normalized `assets/character.glb` (`1.000 m`, `Y = 0` flat soles, `+Z` forward) and all 7 locomotion clips (`idle`, `running`, `jump`, `crouch`, `crouch-walk`, `crawl`, `slide`) to the canonical Mixamo bone local coordinate frames (`0.0000°` rest-pose delta), eliminating cross-rig arm/foot angular offsets across both default and `assets/local/character.glb` characters.
+
+## 2026-12-11 · Yoshi Flutter Jump Mechanic
+
+### 1. Context & Motivation
+
+Showcase 9 features a little Dino character in a classic 2.5D Jump & Run. To enhance airborne agility and deliver authentic platformer game feel, Yoshi's signature flutter jump mechanic was adapted from the classic SNES *Yoshi's Island* design and Godot 4 2D implementation patterns into Small World Machine's 3D right-handed physics loop.
+
+### 2. Implemented Features
+
+1. **Mid-Air Flutter Trigger & Fall Arrest:**
+   - When airborne (`!_isGrounded`), falling (`_velocity.y < 0`), holding jump (`Space` / `W` / `Up`), and with flutter eligibility intact (`_canFlutterJump == true`):
+   - Downward momentum is softly arrested (`_velocity.y = -0.5`), initiating a struggle hover.
+   - Flutter flag `_isFluttering` activates for up to `_maxFlutterDuration` (0.85s); eligibility is consumed (`_canFlutterJump = false`, 1 flutter per jump).
+2. **Physics & Forward Damping:**
+   - Normal gravity is suspended during the flutter.
+   - Sustained upward struggle lift is applied (`_flutterLiftAcceleration = 8.5 * deltaTime`), capped at `2.2` m/s to prevent rocket-like ascent.
+   - Horizontal movement speed is damped to `_jogSpeed * 0.45`, conveying physical effort and maintaining controlled platforming precision.
+   - Flutter immediately aborts if jump is released, the timer expires, fast-fall (`Down`/`S`) is triggered, or the ceiling is hit.
+3. **Locomotion & Visual Strain Feedback:**
+   - During `_isFluttering`, the skeletal animation switches to the `run` clip at accelerated `timeScale = 3.2`, causing the dino to kick its legs rapidly in mid-air.
+   - The dino rears back (~24° backward lean, `-0.42 rad` on local pitch `rotation.x`, since `rotation.y = ±PI/2`) with high-frequency effort vibration (`Math.sin(_flutterTimer * 38.0) * 0.05`), visibly straining backwards in the 2.5D plane during the hover lift.
+   - The unrigged fallback cube receives a high-frequency squash/stretch flutter pulse.
+4. **Zero-GC & Controls Update:**
+   - 100% allocation-free hot-path computation (pure scalar arithmetic).
+   - `index.html` controls subtitle updated with `hold [Space] mid-air to flutter jump`.
+
+### 3. Verification
+
+- `npm run typecheck`: Passed (0 errors).
+- `npm run lint`: Passed (0 errors).
+- `npm run build:showcases`: Clean build.
+- `node .agents/scripts/check-showcases.js 9`: All 3 renderer tiers (WebGL1, WebGL2, WebGPU) ✅ OK.

@@ -112,6 +112,13 @@ export class Showcase extends AbstractShowcase {
   private _moveSpeed: number = 5.5;
   private _isGrounded: boolean = false;
 
+  // Flutter Jump (Yoshi-style mid-air struggle lift)
+  private _canFlutterJump: boolean = true;
+  private _isFluttering: boolean = false;
+  private _flutterTimer: number = 0;
+  private readonly _maxFlutterDuration: number = 0.85;
+  private readonly _flutterLiftAcceleration: number = 8.5;
+
   // Procedural Animation & Ducking State
   private _isDucking: boolean = false;
   /** Spawn/respawn column; `?spawnX=<column>` starts mid-level (level-design testing). */
@@ -470,6 +477,10 @@ export class Showcase extends AbstractShowcase {
   protected override update(deltaTime: number): void {
     // --- 1. DUCKING & HORIZONTALE BEWEGUNG (X) ---
     const wantsDuck = this.input.isPressed(Keys.S) || this.input.isPressed(Keys.DOWN);
+    const wantsJump =
+      this.input.isPressed(Keys.SPACE) ||
+      this.input.isPressed(Keys.W) ||
+      this.input.isPressed(Keys.UP);
 
     // Head clearance: blocks inside the standing head zone keep the player ducked (no stand-up
     // under low ceilings) and switch ducked movement from crouch-walk to crawl.
@@ -508,11 +519,14 @@ export class Showcase extends AbstractShowcase {
     this._duckAmount += (targetDuck - this._duckAmount) * this._expDecay(18.0, deltaTime);
 
     const isSprinting = this.input.isPressed(Keys.SHIFT_L) || this.input.isPressed(Keys.SHIFT_R);
+    const flutterSpeed = this._jogSpeed * 0.45;
     this._moveSpeed = this._isDucking
       ? crawlSpeed
-      : isSprinting
-        ? this._sprintSpeed
-        : this._jogSpeed;
+      : this._isFluttering
+        ? flutterSpeed
+        : isSprinting
+          ? this._sprintSpeed
+          : this._jogSpeed;
 
     let inputX = 0;
     if (this.input.isPressed(Keys.A) || this.input.isPressed(Keys.LEFT)) inputX = -1;
@@ -556,16 +570,46 @@ export class Showcase extends AbstractShowcase {
     }
 
     // --- 2. VERTIKALE BEWEGUNG (Y) ---
-    const midAirFastFall = !this._isGrounded && wantsDuck;
-    const effectiveGravity = midAirFastFall ? this._gravity * 1.5 : this._gravity;
-    this._velocity.y += effectiveGravity * deltaTime;
+    // Grounded state resets flutter eligibility
+    if (this._isGrounded) {
+      this._canFlutterJump = true;
+      this._isFluttering = false;
+      this._flutterTimer = 0;
+    }
 
+    // Flutter Jump Trigger: in mid-air, falling, holding jump, not ducking (Yoshi flutter)
     if (
-      this._isGrounded &&
-      (this.input.isPressed(Keys.SPACE) ||
-        this.input.isPressed(Keys.W) ||
-        this.input.isPressed(Keys.UP))
+      !this._isGrounded &&
+      wantsJump &&
+      !wantsDuck &&
+      this._velocity.y < 0 &&
+      this._canFlutterJump &&
+      !this._isFluttering
     ) {
+      this._isFluttering = true;
+      this._canFlutterJump = false;
+      this._flutterTimer = this._maxFlutterDuration;
+      // Soft-catch downward fall (stops the plummet and prepares for lift)
+      this._velocity.y = -0.5;
+    }
+
+    // Flutter termination: releasing jump, pressing duck (fast-fall), or timeout
+    if (this._isFluttering && (!wantsJump || wantsDuck || this._flutterTimer <= 0)) {
+      this._isFluttering = false;
+    }
+
+    if (this._isFluttering) {
+      this._flutterTimer -= deltaTime;
+      // Gentle upwards struggle lift
+      this._velocity.y += this._flutterLiftAcceleration * deltaTime;
+      if (this._velocity.y > 2.2) this._velocity.y = 2.2;
+    } else {
+      const midAirFastFall = !this._isGrounded && wantsDuck;
+      const effectiveGravity = midAirFastFall ? this._gravity * 1.5 : this._gravity;
+      this._velocity.y += effectiveGravity * deltaTime;
+    }
+
+    if (this._isGrounded && wantsJump) {
       this._velocity.y = this._jumpForce;
       this._isGrounded = false;
     }
@@ -589,9 +633,13 @@ export class Showcase extends AbstractShowcase {
           this._player.position.y = b.maxY + 0.501;
           this._isGrounded = true;
           this._velocity.y = 0;
+          this._canFlutterJump = true;
+          this._isFluttering = false;
+          this._flutterTimer = 0;
         } else if (this._velocity.y > 0) {
           this._player.position.y = b.minY - (0.5 - 0.46 * this._duckAmount) - 0.001;
           this._velocity.y = 0;
+          this._isFluttering = false;
         }
       }
     }
@@ -604,6 +652,9 @@ export class Showcase extends AbstractShowcase {
       this._isDucking = false;
       this._isSliding = false;
       this._duckAmount = 0;
+      this._canFlutterJump = true;
+      this._isFluttering = false;
+      this._flutterTimer = 0;
     }
 
     // --- 3. CHARAKTER-AUSRICHTUNG & DUCK ---
@@ -615,23 +666,33 @@ export class Showcase extends AbstractShowcase {
       while (diff > Math.PI) diff -= Math.PI * 2;
       this._characterModel.rotation.y += diff * this._expDecay(18.0, deltaTime);
 
-      // Dynamic tilt during air flight; ducking poses come from the skeletal clips.
+      // Dynamic tilt: Local pitch (rotation.x) tilts the character forward/backward in the 2.5D plane.
+      // (Since rotation.y is ±PI/2 to face left/right, local X is the pitch axis along the track;
+      // negative rot.x rears backward, positive rot.x dives forward).
       const skeletal = this._mixer !== undefined;
-      const airTilt = this._isGrounded ? 0 : MathUtils.clamp(this._velocity.y * 0.022, -0.22, 0.28);
-      const duckTilt =
+      const airPitch = this._isGrounded ? 0 : MathUtils.clamp(-this._velocity.y * 0.02, -0.15, 0.2);
+      const flutterPitch = this._isFluttering
+        ? -0.42 + Math.sin(this._flutterTimer * 38.0) * 0.05
+        : airPitch;
+      const duckPitch =
         !skeletal && this._isDucking && this._isGrounded
-          ? (this._facingRight ? 0.14 : -0.14) * (Math.abs(this._velocity.x) > 0.1 ? 1.0 : 0.4)
+          ? Math.abs(this._velocity.x) > 0.1
+            ? 0.14
+            : 0.05
           : 0;
-      const targetTilt = (this._facingRight ? airTilt : -airTilt) + duckTilt;
-      this._characterModel.rotation.z +=
-        (targetTilt - this._characterModel.rotation.z) * this._expDecay(14.0, deltaTime);
+      const targetPitch = flutterPitch + duckPitch;
+      this._characterModel.rotation.x +=
+        (targetPitch - this._characterModel.rotation.x) * this._expDecay(14.0, deltaTime);
+      this._characterModel.rotation.z = 0;
 
       // The skeletal clips carry jump and duck poses, so a rigged character keeps its base
-      // scale; only the static fallback squashes to show the smaller duck hitbox.
+      // scale; only the static fallback squashes to show the smaller duck hitbox and flutter pulse.
       const baseScale = this._characterBaseScale;
       const fallbackDuck = skeletal ? 0 : this._duckAmount;
-      const finalScaleY = baseScale * (1.0 - 0.46 * fallbackDuck);
-      const finalScaleXZ = baseScale * (1.0 + 0.32 * fallbackDuck);
+      const fallbackFlutter =
+        !skeletal && this._isFluttering ? Math.sin(this._flutterTimer * 40.0) * 0.12 : 0;
+      const finalScaleY = baseScale * (1.0 - 0.46 * fallbackDuck + fallbackFlutter);
+      const finalScaleXZ = baseScale * (1.0 + 0.32 * fallbackDuck - fallbackFlutter * 0.5);
       this._characterModel.scale.set(finalScaleXZ, finalScaleY, finalScaleXZ);
       // Hips translation is stripped from the clips: lower the model by the clip's hips drop.
       this._characterModel.position.y = this._characterOffsetY - this._duckDrop * finalScaleY;
@@ -643,7 +704,8 @@ export class Showcase extends AbstractShowcase {
       const isMoving = speed > 0.1 && this._isGrounded;
 
       let next: LocomotionState;
-      if (!this._isGrounded) next = "jump";
+      if (this._isFluttering) next = "run";
+      else if (!this._isGrounded) next = "jump";
       else if (this._isSliding) next = "slide";
       else if (this._isDucking) next = isMoving ? (headBlocked ? "crawl" : "crouchWalk") : "crouch";
       else next = isMoving ? "run" : "idle";
@@ -659,10 +721,11 @@ export class Showcase extends AbstractShowcase {
         if (active && entry.state !== this._locomotion && entry.state === "slide") action.reset();
         action.weight += ((active ? 1 : 0) - action.weight) * blend;
         if (!active) continue;
-        if (entry.state === "run") action.timeScale = speed * 0.245;
-        else if (entry.state === "crouchWalk" || entry.state === "crawl")
+        if (entry.state === "run") {
+          action.timeScale = this._isFluttering ? 3.2 : speed * 0.245;
+        } else if (entry.state === "crouchWalk" || entry.state === "crawl") {
           action.timeScale = speed / 2.2;
-        else if (entry.state === "slide") {
+        } else if (entry.state === "slide") {
           // One-shot: hold the low end pose instead of looping back to the run-in.
           action.timeScale = action.time >= action.clip.duration - 0.05 ? 0 : 1;
         }

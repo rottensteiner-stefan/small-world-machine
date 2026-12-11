@@ -975,9 +975,12 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
     const extraParams = manifest.properties["u_extraParams"] as Float32Array | number[];
 
     if (extraParams && extraParams[1]! > 0.0 && manifest.textures["u_diffuseMap"]) {
-      this.gl.activeTexture(this.gl.TEXTURE0);
       const tex = manifest.textures["u_diffuseMap"] as Texture;
-      this.gl.bindTexture(this.gl.TEXTURE_2D, this._textures.getWebGLTexture(tex, this._quality));
+      this.bindTextureUnit(
+        0,
+        this.gl.TEXTURE_2D,
+        this._textures.getWebGLTexture(tex, this._quality),
+      );
       const uDiffuseLoc = cache.uniforms.get("u_diffuseMap");
       if (uDiffuseLoc) this.gl.uniform1i(uDiffuseLoc, 0);
       if (uExtraLoc) this.gl.uniform4fv(uExtraLoc, extraParams as Float32Array);
@@ -1019,6 +1022,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       cache,
       this._shadowMaxUnits(),
       this._quality.shadowMode,
+      this,
     );
   }
 
@@ -1296,7 +1300,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   /** Delegates spot + point shadow sampler/uniform binding to `WebGL2ShadowManager`. */
   private _bindSpotShadowMaps(cache: WebGLProgramCacheEntry, lights?: LightDataInterface): void {
-    this._shadows.bindSpotShadowMaps(this.gl, cache, lights);
+    this._shadows.bindSpotShadowMaps(this.gl, cache, lights, this);
   }
 
   /** Delegates directional CSM + EVSM shadow sampler/uniform binding to `WebGL2ShadowManager`. */
@@ -1311,6 +1315,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       this.isOffscreenRenderTarget,
       this._quality,
       this._shadowMaxUnits(),
+      this,
     );
   }
 

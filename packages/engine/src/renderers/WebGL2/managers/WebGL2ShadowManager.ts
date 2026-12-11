@@ -46,6 +46,11 @@ export interface WebGL2ShadowHost {
   ): void;
 }
 
+/** Contract for renderers that track active texture unit and bound textures. */
+export interface TextureUnitBinder {
+  bindTextureUnit(unit: number, target: number, texture: WebGLTexture | null): void;
+}
+
 /**
  * Owns WebGL2 directional CSM, EVSM moment atlas (ADR 0043), spot shadow array, and point-light
  * cube-face shadow resources (ADR 0052), plus their per-program uniform/sampler bindings.
@@ -288,12 +293,28 @@ export class WebGL2ShadowManager {
     }
   }
 
+  private _bindUnit(
+    binder: TextureUnitBinder | undefined,
+    gl: WebGL2RenderingContext,
+    unit: number,
+    target: number,
+    texture: WebGLTexture | null,
+  ): void {
+    if (binder) {
+      binder.bindTextureUnit(unit, target, texture);
+    } else {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(target, texture);
+    }
+  }
+
   /** Binds dummy depth textures to shadow samplers to satisfy WebGL2 sampler2DShadow validation. */
   public bindDummyShadowMaps(
     gl: WebGL2RenderingContext,
     cache: WebGLProgramCacheEntry,
     maxUnits: number,
     shadowMode: ShadowMode | undefined,
+    binder?: TextureUnitBinder,
   ): void {
     const dummyUnit = 12;
     if (dummyUnit >= maxUnits) {
@@ -301,27 +322,36 @@ export class WebGL2ShadowManager {
       return;
     }
 
-    gl.activeTexture(gl.TEXTURE0 + dummyUnit);
-    gl.bindTexture(gl.TEXTURE_2D, this._dummyShadowMap.texture);
+    this._bindUnit(binder, gl, dummyUnit, gl.TEXTURE_2D, this._dummyShadowMap.texture);
 
     const dirMapLoc = this._cachedUniformLocation(gl, cache, "u_dirShadowMap");
     if (dirMapLoc) gl.uniform1i(dirMapLoc, dummyUnit);
 
     const dirMapRawLoc = this._cachedUniformLocation(gl, cache, "u_dirShadowMapRaw");
     if (dirMapRawLoc) {
-      gl.activeTexture(gl.TEXTURE0 + WebGL2ShadowManager.RAW_DEPTH_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, this._dummyShadowMap.texture);
+      this._bindUnit(
+        binder,
+        gl,
+        WebGL2ShadowManager.RAW_DEPTH_UNIT,
+        gl.TEXTURE_2D,
+        this._dummyShadowMap.texture,
+      );
       gl.uniform1i(dirMapRawLoc, WebGL2ShadowManager.RAW_DEPTH_UNIT);
     }
 
     const spotMapLoc = this._cachedUniformLocation(gl, cache, "u_spotShadowMap");
     if (spotMapLoc) {
-      gl.activeTexture(gl.TEXTURE0 + WebGL2ShadowManager.SPOT_SHADOW_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this._dummySpotShadowArray.texture);
+      this._bindUnit(
+        binder,
+        gl,
+        WebGL2ShadowManager.SPOT_SHADOW_UNIT,
+        gl.TEXTURE_2D_ARRAY,
+        this._dummySpotShadowArray.texture,
+      );
       gl.uniform1i(spotMapLoc, WebGL2ShadowManager.SPOT_SHADOW_UNIT);
     }
 
-    this._bindEvsmShadowUniforms(gl, cache, false, shadowMode, maxUnits);
+    this._bindEvsmShadowUniforms(gl, cache, false, shadowMode, maxUnits, binder);
   }
 
   /** Binds the spot shadow array, per-slot matrices/info, and point-light face table (ADR 0052). */
@@ -329,12 +359,18 @@ export class WebGL2ShadowManager {
     gl: WebGL2RenderingContext,
     cache: WebGLProgramCacheEntry,
     lights?: LightDataInterface,
+    binder?: TextureUnitBinder,
   ): void {
     const pointSlots = this._pointShadows.slotCount;
     const mapLoc = cache.uniforms.get("u_spotShadowMap");
     if (mapLoc && (pointSlots > 0 || this._spotShadowSlots.includes(true))) {
-      gl.activeTexture(gl.TEXTURE0 + WebGL2ShadowManager.SPOT_SHADOW_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this._spotShadowArray.texture);
+      this._bindUnit(
+        binder,
+        gl,
+        WebGL2ShadowManager.SPOT_SHADOW_UNIT,
+        gl.TEXTURE_2D_ARRAY,
+        this._spotShadowArray.texture,
+      );
       gl.uniform1i(mapLoc, WebGL2ShadowManager.SPOT_SHADOW_UNIT);
     }
     const pointInfoLoc = cache.uniforms.get("u_pointShadowInfo[0]");
@@ -379,6 +415,7 @@ export class WebGL2ShadowManager {
     isOffscreen: boolean,
     quality: QualityConfig,
     maxUnits: number,
+    binder?: TextureUnitBinder,
   ): void {
     if (
       !isOffscreen &&
@@ -395,16 +432,14 @@ export class WebGL2ShadowManager {
       const infoLoc = cache.uniforms.get("u_dirShadowInfo");
 
       const fbo = this._shadowMaps.get(light);
-      this._bindEvsmShadowUniforms(gl, cache, !!fbo, quality.shadowMode, maxUnits);
+      this._bindEvsmShadowUniforms(gl, cache, !!fbo, quality.shadowMode, maxUnits, binder);
       if (fbo && fbo.texture && numCascades > 0) {
         const texUnit = 12;
         if (!this._ensureShadowMapUnit(texUnit, maxUnits, "directional shadow map")) return;
-        gl.activeTexture(gl.TEXTURE0 + texUnit);
-        gl.bindTexture(gl.TEXTURE_2D, fbo.texture);
+        this._bindUnit(binder, gl, texUnit, gl.TEXTURE_2D, fbo.texture);
         if (mapLoc) gl.uniform1i(mapLoc, texUnit);
 
-        gl.activeTexture(gl.TEXTURE0 + WebGL2ShadowManager.RAW_DEPTH_UNIT);
-        gl.bindTexture(gl.TEXTURE_2D, fbo.texture);
+        this._bindUnit(binder, gl, WebGL2ShadowManager.RAW_DEPTH_UNIT, gl.TEXTURE_2D, fbo.texture);
         if (mapRawLoc) gl.uniform1i(mapRawLoc, WebGL2ShadowManager.RAW_DEPTH_UNIT);
 
         for (let i = 0; i < numCascades; i++) {
@@ -629,6 +664,7 @@ export class WebGL2ShadowManager {
     atlasReady: boolean,
     shadowMode: ShadowMode | undefined,
     maxUnits: number,
+    binder?: TextureUnitBinder,
   ): void {
     if (shadowMode !== ShadowMode.EVSM) return;
     const paramsLoc = this._cachedUniformLocation(gl, cache, "u_evsmParams");
@@ -647,10 +683,14 @@ export class WebGL2ShadowManager {
       const unit = cache.samplerUnits.get("u_dirEVSMMap") ?? WebGL2ShadowManager._EVSM_MAP_UNIT;
       if (this._ensureShadowMapUnit(unit, maxUnits, "EVSM moment map")) {
         const useAtlas = active && this._evsmAtlasTexture;
-        gl.activeTexture(gl.TEXTURE0 + unit);
-        gl.bindTexture(gl.TEXTURE_2D, useAtlas ? this._evsmAtlasTexture : this._evsmDummyTexture);
+        this._bindUnit(
+          binder,
+          gl,
+          unit,
+          gl.TEXTURE_2D,
+          useAtlas ? this._evsmAtlasTexture : this._evsmDummyTexture,
+        );
         gl.uniform1i(mapLoc, unit);
-        gl.activeTexture(gl.TEXTURE0);
       }
     }
   }

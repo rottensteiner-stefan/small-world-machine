@@ -242,7 +242,7 @@ export class WebGPURenderer
       cachedData?: Float32Array;
     }
   >();
-  private readonly _staticUniforms = new WeakMap<Object3D, Float32Array>();
+  private readonly _staticUniforms = new WeakMap<Object3D, Map<string, Float32Array>>();
   /** Reused by `_getMaterialBindGroup()` so the per-batch lookup allocates nothing on a hit. */
   private readonly _scratchBgBindings: number[] = [];
   private readonly _scratchBgResources: GPUBindingResource[] = [];
@@ -2478,7 +2478,10 @@ export class WebGPURenderer
   ): number {
     const isSprite = m.state?.isSprite === true;
     const offset = this._objectRing.acquireObjectSlot(isSprite ? undefined : obj, matUuid);
-    if (!this._objectRing.lastAcquireCached && this._packObjectUniforms(obj, m, vMat)) {
+    if (
+      !this._objectRing.lastAcquireCached &&
+      this._packObjectUniforms(obj, m, vMat, false, matUuid)
+    ) {
       this._objectRing.write(offset, this._scratchObjBufferData);
     }
     return offset;
@@ -2494,6 +2497,7 @@ export class WebGPURenderer
     m: RenderManifest,
     vMat?: Float32Array,
     identityModel: boolean = false,
+    matKey: string = m.shaderId,
   ): boolean {
     const shaderDef = this.context.shaderRegistry.get(m.shaderId);
     if (!shaderDef) return false;
@@ -2509,7 +2513,8 @@ export class WebGPURenderer
       !isSkinnedMesh(o);
 
     if (canUseStaticCache) {
-      const cached = this._staticUniforms.get(o);
+      const objMap = this._staticUniforms.get(o);
+      const cached = objMap?.get(matKey);
       if (cached) {
         this._scratchObjBufferData.set(cached);
         return true;
@@ -2577,7 +2582,12 @@ export class WebGPURenderer
 
     UniformPacker.packInto(shaderDef.layout, values, this._scratchObjBufferData);
     if (canUseStaticCache) {
-      this._staticUniforms.set(o, new Float32Array(this._scratchObjBufferData));
+      let objMap = this._staticUniforms.get(o);
+      if (!objMap) {
+        objMap = new Map();
+        this._staticUniforms.set(o, objMap);
+      }
+      objMap.set(matKey, new Float32Array(this._scratchObjBufferData));
     }
     return true;
   }

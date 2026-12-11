@@ -89,7 +89,7 @@ export class DepthMaterial extends AbstractMaterial {
         shaderId: this.type,
         properties: {
           u_color: new Float32Array([1, 1, 1, 1]),
-          u_specColor: new Float32Array([1, 1, 1, 1]),
+          u_specColor: new Float32Array([0, 0, 0, 1]),
           u_texOffset: [0, 0],
           u_texRepeat: [1, 1],
           u_shininess: 0.0,

@@ -3,6 +3,8 @@
 
 # Code
 node_modules/
+__pycache__/
+*.pyc
 
 # Misc develop stuff
 /*.sh
@@ -28,6 +30,7 @@ docs/.vitepress/dist/
 docs/.vitepress/cache/
 
 /.agents/scratches/
+/.agents/assets/
 .tripo/
 /.playwright-mcp/
 /.mcp.json

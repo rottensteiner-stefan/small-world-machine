@@ -652,9 +652,13 @@ if (transmissionWeight > 0.0) {
 var color = ambient + Lo;
 
 // Emissive
+#ifdef USE_EMISSIVE_MAP
 #ifdef USE_UV_TRANSFORMS
 let emissive = sRGBToLinear(sampleEmissiveMap(swmTransformUv(5u, i.uv0, swmUv1)).rgb) * sRGBToLinear(obj.specColor.rgb) * obj.specColor.a;
 #else
 let emissive = sRGBToLinear(sampleEmissiveMap(i.uv).rgb) * sRGBToLinear(obj.specColor.rgb) * obj.specColor.a;
+#endif
+#else
+let emissive = sRGBToLinear(obj.specColor.rgb) * obj.specColor.a;
 #endif
 color += emissive;
