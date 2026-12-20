@@ -46,6 +46,7 @@ const SCAN_ROOTS = [
   "packages/engine/src/renderers/post/shaders",
   "packages/engine/src/renderers/shaders/source/web_gpu",
   "packages/vfx-extras/src/fire",
+  "packages/vfx-extras/src/analytical",
 ].map((d) => path.resolve(d));
 
 /**

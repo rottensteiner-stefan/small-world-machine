@@ -12,6 +12,9 @@ import {
   Vector3D,
 } from "@small-world-machine/engine";
 import {
+  AsciiPostProcessor,
+  DualSigmaHaloPostProcessor,
+  DualSigmaHaloPresets,
   MetalReliefMaterial,
   MetalReliefScreenMaterial,
   ImpastoStrokeMaterial,
@@ -19,10 +22,17 @@ import {
   rasterizeSplatColor,
   rasterizeSplatDirection,
 } from "@small-world-machine/artistic-extras";
-import type { StrokePoint } from "@small-world-machine/artistic-extras";
+import type { DualSigmaHaloPreset, StrokePoint } from "@small-world-machine/artistic-extras";
 import { Hud } from "./Hud.js";
 import { HudPointerGuard } from "../shared/HudPointerGuard.js";
-import type { HudActions, ReliefParam } from "./Hud.js";
+import type {
+  AsciiColorMode,
+  AsciiParam,
+  HaloParam,
+  HaloPresetKey,
+  HudActions,
+  ReliefParam,
+} from "./Hud.js";
 
 function createBoxMesh(
   name: string,
@@ -151,6 +161,22 @@ export class Showcase extends AbstractShowcase {
   private _studioBaseMode: "steel" | "photo" = "steel";
   private _undoSnapshot: ImageData | null = null;
   private _qaNonce: number = 0;
+  private _asciiEnabled: boolean = false;
+  private _asciiColorMode: AsciiColorMode = "scene";
+  private _asciiBaseCellHeight: number = 12;
+  private _asciiHaloIntensity: number = 1.0;
+  private _asciiContrast: number = 1.0;
+  private _asciiBackgroundOpacity: number = 0.0;
+  private _asciiEdgeThreshold: number = 0.22;
+  private _asciiProcessor: AsciiPostProcessor | null = null;
+  private _haloEnabled: boolean = false;
+  private _haloPreset: HaloPresetKey = "waves";
+  private _haloIntensity: number = DualSigmaHaloPresets.WAVES.intensity;
+  private _haloFarPower: number = DualSigmaHaloPresets.WAVES.farPower;
+  private _haloAnisotropy: number = DualSigmaHaloPresets.WAVES.anisotropy;
+  private _haloGridDivisor: number = DualSigmaHaloPresets.WAVES.gridDivisor;
+  private _haloProcessor: DualSigmaHaloPostProcessor | null = null;
+  private _postOverlayCanvas: HTMLCanvasElement | null = null;
   /** Palette swatches, selected with keys 1-6 while in the studio. */
   private readonly _swatches: string[] = [
     "#c0392b", // oxide red (accent)
@@ -308,8 +334,21 @@ export class Showcase extends AbstractShowcase {
 
   public override destroy(): void {
     this._windowAbort.abort();
+    this._asciiProcessor?.destroy();
+    this._asciiProcessor = null;
+    this._haloProcessor?.destroy();
+    this._haloProcessor = null;
+    this._postOverlayCanvas?.remove();
+    this._postOverlayCanvas = null;
     this._hud.dispose();
     super.destroy();
+  }
+
+  public override step(deltaTime: number): void {
+    super.step(deltaTime);
+    if (this._asciiEnabled || this._haloEnabled) {
+      this._renderPostOverlay();
+    }
   }
 
   protected override update(deltaTime: number): void {
@@ -703,6 +742,16 @@ export class Showcase extends AbstractShowcase {
           return;
         }
 
+        if (e.code === "KeyA") {
+          this._setAsciiEnabled(!this._asciiEnabled);
+          return;
+        }
+
+        if (e.code === "KeyG") {
+          this._setHaloEnabled(!this._haloEnabled);
+          return;
+        }
+
         // ---- Palette Knife Studio controls ----
         if (this._displayMode === "studio") {
           if (e.code === "BracketLeft") {
@@ -1081,6 +1130,18 @@ export class Showcase extends AbstractShowcase {
         this._paintColor = this._swatches[index]!;
         this._eraserMode = false;
       },
+      toggleAscii: () => {
+        this._setAsciiEnabled(!this._asciiEnabled);
+        return this._asciiEnabled;
+      },
+      setAsciiParam: (param, value) => this._applyAsciiParam(param, value),
+      setAsciiColorMode: (mode) => this._applyAsciiColorMode(mode),
+      toggleHalo: () => {
+        this._setHaloEnabled(!this._haloEnabled);
+        return this._haloEnabled;
+      },
+      setHaloPreset: (preset) => this._applyHaloPreset(preset),
+      setHaloParam: (param, value) => this._applyHaloParam(param, value),
       onPanelClosed: () => this._onReliefPanelClosed(),
     };
     this._hud = new Hud(host);
@@ -1146,6 +1207,177 @@ export class Showcase extends AbstractShowcase {
       case "brushMetallic":
         if (this._studioMaterial) this._studioMaterial.metallic = v;
         break;
+    }
+  }
+
+  private _ensurePostOverlay(): HTMLCanvasElement {
+    if (!this._postOverlayCanvas) {
+      const overlay = document.createElement("canvas");
+      overlay.id = "artisticPostOverlay";
+      overlay.style.position = "fixed";
+      overlay.style.top = "0";
+      overlay.style.left = "0";
+      overlay.style.width = "100%";
+      overlay.style.height = "100%";
+      overlay.style.pointerEvents = "none";
+      overlay.style.zIndex = "10";
+      document.body.appendChild(overlay);
+      this._postOverlayCanvas = overlay;
+    }
+    return this._postOverlayCanvas;
+  }
+
+  private _syncOverlayVisibility(): void {
+    if (!this._postOverlayCanvas) return;
+    this._postOverlayCanvas.style.display =
+      this._asciiEnabled || this._haloEnabled ? "block" : "none";
+  }
+
+  private _setAsciiEnabled(enabled: boolean): void {
+    this._asciiEnabled = enabled;
+    if (enabled) {
+      this._haloEnabled = false;
+      this._hud.syncHalo(false);
+      if (!this._asciiProcessor) {
+        this._asciiProcessor = new AsciiPostProcessor({
+          cellHeight: this._asciiBaseCellHeight,
+          haloIntensity: this._asciiHaloIntensity,
+          contrast: this._asciiContrast,
+          backgroundOpacity: this._asciiBackgroundOpacity,
+          edgeThreshold: this._asciiEdgeThreshold,
+          monoColor: this._resolveAsciiMonoColor(this._asciiColorMode),
+        });
+      }
+      this._ensurePostOverlay();
+    }
+    this._syncOverlayVisibility();
+    this._hud.syncAscii(enabled);
+  }
+
+  private _setHaloEnabled(enabled: boolean): void {
+    this._haloEnabled = enabled;
+    if (enabled) {
+      this._asciiEnabled = false;
+      this._hud.syncAscii(false);
+      if (!this._haloProcessor) {
+        const processor = new DualSigmaHaloPostProcessor();
+        processor.applyPreset(this._resolveHaloPreset(this._haloPreset));
+        processor.intensity = this._haloIntensity;
+        processor.farPower = this._haloFarPower;
+        processor.anisotropy = this._haloAnisotropy;
+        processor.gridDivisor = this._haloGridDivisor;
+        this._haloProcessor = processor;
+      }
+      this._ensurePostOverlay();
+    }
+    this._syncOverlayVisibility();
+    this._hud.syncHalo(enabled);
+  }
+
+  private _resolveHaloPreset(key: HaloPresetKey): DualSigmaHaloPreset {
+    if (key === "halation") return DualSigmaHaloPresets.FILM_HALATION;
+    if (key === "anamorphic") return DualSigmaHaloPresets.ANAMORPHIC_CRT;
+    return DualSigmaHaloPresets.WAVES;
+  }
+
+  private _applyHaloPreset(key: HaloPresetKey): void {
+    this._haloPreset = key;
+    const preset = this._resolveHaloPreset(key);
+    this._haloIntensity = preset.intensity;
+    this._haloFarPower = preset.farPower;
+    this._haloAnisotropy = preset.anisotropy;
+    this._haloGridDivisor = preset.gridDivisor;
+    this._haloProcessor?.applyPreset(preset);
+    this._hud.syncHaloPreset(key);
+    this._hud.syncHaloValues(
+      preset.intensity,
+      preset.farPower,
+      preset.anisotropy,
+      preset.gridDivisor,
+    );
+  }
+
+  private _applyHaloParam(param: HaloParam, value: number): void {
+    const processor = this._haloProcessor;
+    switch (param) {
+      case "intensity":
+        this._haloIntensity = value;
+        if (processor) processor.intensity = value;
+        break;
+      case "farPower":
+        this._haloFarPower = value;
+        if (processor) processor.farPower = value;
+        break;
+      case "anisotropy":
+        this._haloAnisotropy = value;
+        if (processor) processor.anisotropy = value;
+        break;
+      case "gridDivisor":
+        this._haloGridDivisor = value;
+        if (processor) processor.gridDivisor = value;
+        break;
+    }
+  }
+
+  private _applyAsciiParam(param: AsciiParam, value: number): void {
+    const processor = this._asciiProcessor;
+    switch (param) {
+      case "cellHeight":
+        this._asciiBaseCellHeight = value;
+        break;
+      case "haloIntensity":
+        this._asciiHaloIntensity = value;
+        if (processor) processor.haloIntensity = value;
+        break;
+      case "contrast":
+        this._asciiContrast = value;
+        if (processor) processor.contrast = value;
+        break;
+      case "backgroundOpacity":
+        this._asciiBackgroundOpacity = value;
+        if (processor) processor.backgroundOpacity = value;
+        break;
+      case "edgeSensitivity": {
+        const threshold = value <= 0.01 ? 0.0 : 0.6 - value * 0.5;
+        this._asciiEdgeThreshold = threshold;
+        if (processor) processor.edgeThreshold = threshold;
+        break;
+      }
+    }
+  }
+
+  private _applyAsciiColorMode(mode: AsciiColorMode): void {
+    this._asciiColorMode = mode;
+    if (this._asciiProcessor) {
+      this._asciiProcessor.monoColor = this._resolveAsciiMonoColor(mode);
+    }
+    this._hud.syncAsciiColorMode(mode);
+  }
+
+  private _resolveAsciiMonoColor(mode: AsciiColorMode): readonly [number, number, number] | null {
+    if (mode === "phosphor") return [0.22, 1.0, 0.45];
+    if (mode === "amber") return [1.0, 0.72, 0.18];
+    return null;
+  }
+
+  private _renderPostOverlay(): void {
+    const overlay = this._postOverlayCanvas;
+    if (!overlay || !this.canvas) return;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (w <= 0 || h <= 0) return;
+
+    if (overlay.width !== w || overlay.height !== h) {
+      overlay.width = w;
+      overlay.height = h;
+    }
+    const dpr = this.canvas.clientHeight > 0 ? h / this.canvas.clientHeight : 1;
+    if (this._asciiEnabled && this._asciiProcessor) {
+      this._asciiProcessor.cellHeight = this._asciiBaseCellHeight * dpr;
+      this._asciiProcessor.applyToCanvas(this.canvas, overlay);
+    } else if (this._haloEnabled && this._haloProcessor) {
+      this._haloProcessor.gridDivisor = Math.max(1, this._haloGridDivisor * dpr);
+      this._haloProcessor.applyToCanvas(this.canvas, overlay);
     }
   }
 
@@ -1362,6 +1594,15 @@ export class Showcase extends AbstractShowcase {
         }
         return sum / (this._STUDIO_WIDTH * this._STUDIO_HEIGHT);
       },
+    };
+    (window as unknown as Record<string, unknown>)["__qaAscii"] = {
+      isEnabled: (): boolean => this._asciiEnabled,
+      setEnabled: (v: boolean): void => this._setAsciiEnabled(v),
+    };
+    (window as unknown as Record<string, unknown>)["__qaHalo"] = {
+      isEnabled: (): boolean => this._haloEnabled,
+      setEnabled: (v: boolean): void => this._setHaloEnabled(v),
+      setPreset: (p: HaloPresetKey): void => this._applyHaloPreset(p),
     };
   }
 }

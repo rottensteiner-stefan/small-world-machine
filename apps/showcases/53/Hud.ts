@@ -33,6 +33,7 @@ export interface FortressHudState {
   hbao: boolean;
   hiDpi: boolean;
   searchlights: boolean;
+  ascii: boolean;
   oceanGeometry: OceanGeometryType;
   oceanParams: OceanTuningState;
 }
@@ -46,6 +47,7 @@ export interface FortressHudActions {
   toggleHbao(): void;
   toggleHiDpi(): void;
   toggleSearchlights(): void;
+  toggleAscii(): void;
   triggerLightning(): void;
   resetView(): void;
   setOceanGeometry(type: OceanGeometryType): void;
@@ -163,6 +165,7 @@ export class Hud {
             <button id="btnHiDpi" class="btn-preset" title="Render at 1.5× Retina resolution">HiDPI 1.5×</button>
             <button id="btnLightning" class="btn-preset" title="Key F">⚡ Lightning (F)</button>
             <button id="btnResetView" class="btn-preset" title="Key R">Reset View</button>
+            <button id="btnAscii" class="btn-preset" style="grid-column:span 2;" title="Key T">ASCII Mode (T)</button>
           </div>`,
         )}
         ${hudSection(
@@ -201,7 +204,7 @@ export class Hud {
         ${hudSection(
           "🕹 Flight Controls",
           "Click to look",
-          `<div class="hud-note"><b>Click</b> canvas for mouse look (Esc releases) &bull; <b>WASD</b>/Arrows fly &bull; <b>Space/E</b> up &bull; <b>C/Q</b> down &bull; <b>Shift</b> boost &bull; <b>Wheel</b> speed &bull; <b>1–5</b> views &bull; <b>F</b> lightning</div>`,
+          `<div class="hud-note"><b>Click</b> canvas for mouse look (Esc releases) &bull; <b>WASD</b>/Arrows fly &bull; <b>Space/E</b> up &bull; <b>C/Q</b> down &bull; <b>Shift</b> boost &bull; <b>Wheel</b> speed &bull; <b>1–5</b> views &bull; <b>F</b> lightning &bull; <b>T</b> ASCII</div>`,
         )}
         ${hudNote('<div id="fortressReadout" style="opacity:0.85;">Loading Wassermond assets...</div>')}
       `,
@@ -237,6 +240,7 @@ export class Hud {
     d.query("#btnSearchlights")?.addEventListener("click", (): void =>
       this._actions.toggleSearchlights(),
     );
+    d.query("#btnAscii")?.addEventListener("click", (): void => this._actions.toggleAscii());
     d.query("#btnLightning")?.addEventListener("click", (): void =>
       this._actions.triggerLightning(),
     );
@@ -284,6 +288,7 @@ export class Hud {
     d.query("#btnHbao")?.classList.toggle("active", state.hbao);
     d.query("#btnHiDpi")?.classList.toggle("active", state.hiDpi);
     d.query("#btnSearchlights")?.classList.toggle("active", state.searchlights);
+    d.query("#btnAscii")?.classList.toggle("active", state.ascii);
     d.query("#btnOceanGeom_radial")?.classList.toggle("active", state.oceanGeometry === "radial");
     d.query("#btnOceanGeom_quadtree")?.classList.toggle(
       "active",

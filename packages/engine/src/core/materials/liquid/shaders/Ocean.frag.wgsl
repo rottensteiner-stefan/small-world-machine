@@ -164,9 +164,28 @@ fn fs(i: Out) -> @location(0) vec4f {
     let refractedColor = targetToLinear(textureSample(u_opaqueMap, s, refractionUv).rgb) / max(global.exposure, 0.001);
 
     let validShoreMask = select(0.0, 1.0, bgDepth < 0.99995);
-    let validShore = step(depthDiff, foamDistance * 2.8) * validShoreMask;
+    let vertDepth = depthDiff * max(V.y, 0.12);
+    var silhouetteFade = 1.0;
+    if (validShoreMask > 0.5 && depthDiff < foamDistance * 2.8) {
+        let maxDepthCoord = vec2<i32>(textureDimensions(u_opaqueDepthMap)) - vec2<i32>(1);
+        let dN1 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(4, 0), vec2<i32>(0), maxDepthCoord), 0);
+        let dN2 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(-4, 0), vec2<i32>(0), maxDepthCoord), 0);
+        let dN3 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(0, 4), vec2<i32>(0), maxDepthCoord), 0);
+        let dN4 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(0, -4), vec2<i32>(0), maxDepthCoord), 0);
+        let nearVoid = select(0.0, 1.0, dN1 >= 0.99995) + select(0.0, 1.0, dN2 >= 0.99995) +
+                       select(0.0, 1.0, dN3 >= 0.99995) + select(0.0, 1.0, dN4 >= 0.99995);
+        let dF1 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(10, 0), vec2<i32>(0), maxDepthCoord), 0);
+        let dF2 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(-10, 0), vec2<i32>(0), maxDepthCoord), 0);
+        let dF3 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(0, 10), vec2<i32>(0), maxDepthCoord), 0);
+        let dF4 = textureLoad(u_opaqueDepthMap, clamp(fragCoords + vec2<i32>(0, -10), vec2<i32>(0), maxDepthCoord), 0);
+        let farVoid = select(0.0, 1.0, dF1 >= 0.99995) + select(0.0, 1.0, dF2 >= 0.99995) +
+                      select(0.0, 1.0, dF3 >= 0.99995) + select(0.0, 1.0, dF4 >= 0.99995);
+        silhouetteFade = clamp(1.0 - nearVoid * 0.28 - farVoid * 0.16, 0.0, 1.0);
+    }
+    let vertShoreFade = exp(-max(vertDepth - 0.55, 0.0) * 1.05);
+    let validShore = smoothstep(foamDistance * 2.8, foamDistance * 1.6, depthDiff) * validShoreMask * silhouetteFade * vertShoreFade;
     let shallowAeration = (1.0 - smoothstep(0.0, foamDistance * 0.95, depthDiff)) * validShore * 0.28;
-    let transmittance = exp(-depthDiff * waterAbsorption);
+    let transmittance = exp(-depthDiff * waterAbsorption) * mix(1.0, silhouetteFade, smoothstep(0.6, 2.2, depthDiff));
     let aeratedWater = mix(waterColor, scatterColor * 1.15, shallowAeration);
     let shallowScatter = mix(aeratedWater, refractedColor * mix(vec3f(1.0), aeratedWater, 0.5), 0.72);
     let waterBody = mix(deepWaterColor, shallowScatter, transmittance);
@@ -224,7 +243,7 @@ fn fs(i: Out) -> @location(0) vec4f {
         let cA = oceanFoamCells(causticUv + windDir * (t * 0.24));
         let cB = oceanFoamCells(causticUv * 1.37 - windPerp * (t * 0.19) + vec2f(4.7, -3.1));
         let causticNet = smoothstep(0.14, 0.48, min(cA, cB)) * smoothstep(0.22, 0.58, max(cA, cB)) * 2.3;
-        let causticDepthEnv = smoothstep(0.02, 0.30, depthDiff) * exp(-depthDiff * 0.36) * step(depthDiff, 12.0) * validShoreMask;
+        let causticDepthEnv = smoothstep(0.02, 0.30, depthDiff) * exp(-depthDiff * 0.36) * step(depthDiff, 12.0) * validShoreMask * silhouetteFade * vertShoreFade;
         let causticTint = mix(scatterColor, max(global.dirLightColor.rgb, vec3f(0.35, 0.48, 0.65)), 0.55) * transmittance;
         baseColor += causticTint * (causticNet * causticDepthEnv * causticsStrength * (0.28 + 0.72 * NdotL * surfaceShadow) * (1.0 - fresnel));
     }
@@ -255,7 +274,8 @@ fn fs(i: Out) -> @location(0) vec4f {
 
     let surgeCellA = oceanFoamFbm(i.wp.xz * 0.16 + windDir * (t * 0.22));
     let surgeCellB = oceanFoamFbm(i.wp.xz * 0.48 - windPerp * (t * 0.34) + vec2f(9.2, -4.1));
-    let shoreDepthWarp = depthDiff + (surgeCellA - 0.48) * 1.95 + (surgeCellB - 0.5) * 1.15;
+    let warpScale = clamp(foamDistance * 0.34, 0.35, 1.85);
+    let shoreDepthWarp = depthDiff + ((surgeCellA - 0.48) * 1.05 + (surgeCellB - 0.5) * 0.62) * warpScale;
     let rockContactGap = smoothstep(0.0, 0.18, shoreDepthWarp + 0.12 * (surgeCellA - 0.4));
     let surfFront = (1.0 - smoothstep(0.08, foamDistance * 0.82, max(shoreDepthWarp, 0.0))) * rockContactGap;
     let surfCycle = 0.55 + 0.45 * sin(depthDiff * 2.1 - t * 2.7 + surgeCellA * 4.2);
@@ -263,13 +283,29 @@ fn fs(i: Out) -> @location(0) vec4f {
     // the sharp leading edge reads as a breaking wave front, the long tail as receding foam.
     let borePhase = fract(t * 0.21 + depthDiff * 0.35 + surgeCellA * 0.9);
     let boreFront = smoothstep(0.0, 0.07, borePhase) * (1.0 - smoothstep(0.07, 0.55, borePhase));
-    let denseSurf = surfFront * max(surfCycle * 0.6, boreFront) * smoothstep(0.28, 0.76, lacyFoam * foamLace * 0.72 + surgeCellB * 0.45);
+    // Asymmetric 14 s storm-breaker layered onto the precursor bore to break metronomic repetition.
+    let majorPhase = fract(t * 0.07142857 + depthDiff * 0.16 + surgeCellA * 0.55);
+    let majorRiseU = clamp(majorPhase / 0.22, 0.0, 1.0);
+    let majorUp = select(1.0 - pow(max(1.0 - majorRiseU, 1e-5), 1.72), 1.0, majorRiseU >= 1.0);
+    let majorFall = smoothstep(0.22, 0.72, majorPhase);
+    let majorBore = smoothstep(0.0, 0.05, majorPhase) * clamp(majorUp - majorFall, 0.0, 1.0);
+    let surfPulse = max(boreFront * 0.68, majorBore * 1.15);
+    let shoreAdvect = smoothstep(foamDistance * 1.85, 0.0, max(depthDiff, 0.0)) * surfPulse;
+    let nearDetailFade = 1.0 - smoothstep(35.0, 180.0, camDist);
+    let microCell = oceanFoamCells(i.wp.xz * 3.6 + windDir * (t * 0.16));
+    let microNoise = oceanValueNoise(i.wp.xz * 5.4 - windPerp * (t * 0.28) + vec2f(6.1, -2.9));
+    let microLace = mix(1.0, smoothstep(0.08, 0.54, microCell * 0.72 + microNoise * 0.38), 0.65 * nearDetailFade);
+    let advectedFoamUv = i.wp.xz * 0.78 - windDir * (shoreAdvect * 1.35) + windPerp * (t * 0.14);
+    let advEddy = oceanFoamFbm(advectedFoamUv) - 0.5;
+    let advFine = oceanValueNoise(advectedFoamUv * 3.2 + vec2f(3.7, -5.1)) - 0.5;
+    let ridgedLace = smoothstep(0.26, 0.02, abs(advEddy * 1.35 + advFine * 0.55));
+    let denseSurf = surfFront * max(surfCycle * 0.55, surfPulse) * smoothstep(0.26, 0.76, lacyFoam * foamLace * 0.62 + surgeCellB * 0.35 + ridgedLace * 0.42) * microLace;
     let wakeBand = (1.0 - smoothstep(foamDistance * 0.45, foamDistance * 1.75, max(shoreDepthWarp, 0.0))) *
                    smoothstep(0.05, 0.45, depthDiff);
-    let lacyWake = wakeBand * smoothstep(0.46, 0.82, foamDetail * 0.65 + surgeCellA * 0.35) * 0.52;
+    let lacyWake = wakeBand * smoothstep(0.42, 0.80, foamDetail * 0.45 + surgeCellA * 0.25 + ridgedLace * 0.48) * microLace * 0.62;
     let shoreFoam = clamp(max(denseSurf, lacyWake), 0.0, 1.0) * validShore;
     // Short-lived bright flash where the bore front hits the rock; >1 so Bloom picks it up.
-    let contactSplash = boreFront * (1.0 - smoothstep(0.0, foamDistance * 0.5, max(shoreDepthWarp, 0.0))) * rockContactGap * validShore;
+    let contactSplash = max(boreFront * 0.72, majorBore * 1.25) * (1.0 - smoothstep(0.0, foamDistance * 0.55, max(shoreDepthWarp, 0.0))) * rockContactGap * validShore;
 
     var foamMask = clamp(max(whitecaps, shoreFoam), 0.0, 1.0);
     foamMask = clamp(max(foamMask, downwashFoam * crestTexture), 0.0, 1.0);

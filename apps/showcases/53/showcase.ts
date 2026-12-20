@@ -41,7 +41,10 @@ import type {
   OceanWaveSample,
   RainStreaks,
 } from "@small-world-machine/engine";
+import { AsciiPostProcessor } from "@small-world-machine/artistic-extras";
 import {
+  buildPerimeterBurstSpecs,
+  buildStatelessParticleGeometry,
   ColorOverLifeAffector,
   DragAffector,
   GravityAffector,
@@ -49,6 +52,7 @@ import {
   ParticleSystem,
   SizeGrowthAffector,
   SmokeSpriteMaterial,
+  StatelessParticleMaterial,
 } from "@small-world-machine/vfx-extras";
 import type { ParticleOptions } from "@small-world-machine/vfx-extras";
 import {
@@ -120,6 +124,7 @@ interface QaSwm53Hook {
   setHbao(on: boolean): void;
   setHiDpi(on: boolean): void;
   setSearchlights(on: boolean): void;
+  setAscii(on: boolean): void;
   setOceanGeometry(type: OceanGeometryType): void;
   triggerLightning(): void;
 }
@@ -243,6 +248,11 @@ export class Showcase extends AbstractShowcase {
   private _spraySystem: ParticleSystem | undefined = undefined;
   private _sprayRenderer: ParticleMeshRenderer | undefined = undefined;
   private _sprayMaterial: SmokeSpriteMaterial | undefined = undefined;
+  private _ballisticSprayMesh: Object3D | undefined = undefined;
+  private _ballisticSprayMat: StatelessParticleMaterial | undefined = undefined;
+  private _asciiEnabled: boolean = false;
+  private _asciiProcessor: AsciiPostProcessor | null = null;
+  private _asciiCanvas: HTMLCanvasElement | null = null;
   private _sprayAccumulator = 0;
   private readonly _sprayRand = mulberry32(5302);
   private readonly _spraySeedRand = mulberry32(5302 ^ 0x5bd1e995);
@@ -693,6 +703,9 @@ export class Showcase extends AbstractShowcase {
       this._rain.update(deltaTime, this._elapsed, this.camera.position);
     }
     this._stepSeaSpray(deltaTime);
+    if (this._ballisticSprayMat) {
+      this._ballisticSprayMat.time = this._elapsed;
+    }
     if (this._reflectionEnabled) {
       this._reflection?.updateReflection(this.scene, this.camera, this.renderer);
     }
@@ -726,6 +739,8 @@ export class Showcase extends AbstractShowcase {
       this._manualLightningTimer = 0.55;
     } else if (event.code === Keys.O) {
       this._setOceanGeometry(this._oceanGeometryType === "radial" ? "quadtree" : "radial");
+    } else if (event.code === Keys.T) {
+      this._setAsciiEnabled(!this._asciiEnabled);
     }
   }
 
@@ -878,10 +893,10 @@ export class Showcase extends AbstractShowcase {
     const ocean = new Object3D("WassermondOcean");
     ocean.geometry = new OceanGridGeometry({
       radius: 4400,
-      radialSegments: 128,
-      angularSegments: 160,
+      radialSegments: 144,
+      angularSegments: 192,
       radialExponent: 3.4,
-      detailRadius: 900,
+      detailRadius: 220,
     }).getGeometryData();
     this._oceanMaterial = new OceanMaterial({
       waterColor: new Color(0.012, 0.048, 0.088),
@@ -899,9 +914,9 @@ export class Showcase extends AbstractShowcase {
       detailStrength: 1.2,
       choppiness: this._choppiness,
       foamColor: new Color(0.72, 0.81, 0.88),
-      foamDistance: 5.5,
+      foamDistance: 2.8,
       foamCoverage: this._foamCoverage,
-      waterAbsorption: [0.65, 0.28, 0.16],
+      waterAbsorption: [1.15, 0.78, 0.58],
       refractionStrength: 0.025,
       reflectionMap: this._reflection.renderTarget,
       reflectionStrength: 0.82,
@@ -970,7 +985,7 @@ export class Showcase extends AbstractShowcase {
     this._sprayMaterial = new SmokeSpriteMaterial({
       tintStart: sprayStart,
       tintEnd: sprayEnd,
-      churn: 0.3,
+      churn: 1.15,
       softFadeDistance: 5.0,
       lightIntensity: 0,
     });
@@ -1007,6 +1022,46 @@ export class Showcase extends AbstractShowcase {
     for (let i = 0; i < 24; i++) {
       this._stepSeaSpray(1 / 12);
     }
+
+    // Zero-state, zero-CPU-loop analytical ballistic Gischt plumes locked to the dual-wave rock surge.
+    const burstSpecs = buildPerimeterBurstSpecs({
+      count: 10800,
+      plumeCount: 72,
+      innerRadius: 126,
+      outerRadius: 164,
+      waterY: FORTRESS_WATER_Y + 0.35,
+      period: 14.0,
+      windDir: [0.84, 0.54],
+      windwardBias: 0.18,
+      upSpeedRange: [7.5, 19.5],
+      radialSpeedRange: [4.0, 12.5],
+      lifeRange: [1.5, 2.9],
+      sizeRange: [1.8, 4.4],
+      minorFraction: 0.48,
+      seed: 5309,
+    });
+    this._ballisticSprayMat = new StatelessParticleMaterial({
+      period: 14.0,
+      gravityY: -13.5,
+      drag: 0.34,
+      wind: new Vector3D(11.5, 0.0, 7.4),
+      sizeGrowth: 0.85,
+      velocityStretch: 0.24,
+      breakup: 0.92,
+      colorStart: new Color(0.68, 0.8, 0.92),
+      colorEnd: new Color(0.3, 0.42, 0.56),
+      opacity: 0.36,
+      intensity: 0.72,
+    });
+    const ballisticMesh = new Object3D("WassermondBallisticSurfSpray");
+    ballisticMesh.geometry = buildStatelessParticleGeometry(burstSpecs);
+    ballisticMesh.material = this._ballisticSprayMat;
+    ballisticMesh.frustumCulled = false;
+    ballisticMesh.castShadow = false;
+    ballisticMesh.receiveShadow = false;
+    this._reflection?.excludedObjects.push(ballisticMesh);
+    this.scene.add(ballisticMesh);
+    this._ballisticSprayMesh = ballisticMesh;
   }
 
   private _stepSeaSpray(deltaTime: number): void {
@@ -1651,6 +1706,7 @@ export class Showcase extends AbstractShowcase {
       hbao: this._hbaoEnabled,
       hiDpi: this._hiDpiEnabled,
       searchlights: this._searchlightsEnabled,
+      ascii: this._asciiEnabled,
       oceanGeometry: this._oceanGeometryType,
       oceanParams: {
         waveScale: this._waveScale,
@@ -1672,6 +1728,7 @@ export class Showcase extends AbstractShowcase {
       toggleHbao: (): void => this._setHbao(!this._hbaoEnabled),
       toggleHiDpi: (): void => this._setHiDpi(!this._hiDpiEnabled),
       toggleSearchlights: (): void => this._setSearchlights(!this._searchlightsEnabled),
+      toggleAscii: (): void => this._setAsciiEnabled(!this._asciiEnabled),
       setOceanGeometry: (type: OceanGeometryType): void => this._setOceanGeometry(type),
       triggerLightning: (): void => {
         this._manualLightningTimer = 0.55;
@@ -1725,11 +1782,66 @@ export class Showcase extends AbstractShowcase {
       setHbao: (on: boolean): void => this._setHbao(on),
       setHiDpi: (on: boolean): void => this._setHiDpi(on),
       setSearchlights: (on: boolean): void => this._setSearchlights(on),
+      setAscii: (on: boolean): void => this._setAsciiEnabled(on),
       setOceanGeometry: (type: OceanGeometryType): void => this._setOceanGeometry(type),
       triggerLightning: (): void => {
         this._manualLightningTimer = 0.55;
       },
     };
+  }
+
+  public override step(deltaTime: number): void {
+    super.step(deltaTime);
+    if (this._asciiEnabled) {
+      this._renderAsciiOverlay();
+    }
+  }
+
+  private _setAsciiEnabled(enabled: boolean): void {
+    this._asciiEnabled = enabled;
+    if (enabled) {
+      if (!this._asciiProcessor) {
+        this._asciiProcessor = new AsciiPostProcessor({
+          cellHeight: 12,
+          edgeThreshold: 0.2,
+          haloIntensity: 1.05,
+        });
+      }
+      if (!this._asciiCanvas) {
+        const overlay = document.createElement("canvas");
+        overlay.id = "fortressAsciiOverlay";
+        overlay.style.position = "fixed";
+        overlay.style.top = "0";
+        overlay.style.left = "0";
+        overlay.style.width = "100%";
+        overlay.style.height = "100%";
+        overlay.style.pointerEvents = "none";
+        overlay.style.zIndex = "10";
+        document.body.appendChild(overlay);
+        this._asciiCanvas = overlay;
+      }
+      this._asciiCanvas.style.display = "block";
+    } else if (this._asciiCanvas) {
+      this._asciiCanvas.style.display = "none";
+    }
+    this._syncHud();
+  }
+
+  private _renderAsciiOverlay(): void {
+    const processor = this._asciiProcessor;
+    const overlay = this._asciiCanvas;
+    if (!processor || !overlay || !this.canvas) return;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (w <= 0 || h <= 0) return;
+
+    if (overlay.width !== w || overlay.height !== h) {
+      overlay.width = w;
+      overlay.height = h;
+    }
+    const dpr = this.canvas.clientHeight > 0 ? h / this.canvas.clientHeight : 1;
+    processor.cellHeight = 12 * dpr;
+    processor.applyToCanvas(this.canvas, overlay);
   }
 
   public override destroy(): void {
@@ -1739,6 +1851,14 @@ export class Showcase extends AbstractShowcase {
     if (this._sprayRenderer) {
       this._sprayRenderer.mesh.parent?.remove(this._sprayRenderer.mesh);
     }
+    if (this._ballisticSprayMesh) {
+      this._ballisticSprayMesh.parent?.remove(this._ballisticSprayMesh);
+      this._ballisticSprayMesh = undefined;
+    }
+    this._asciiProcessor?.destroy();
+    this._asciiProcessor = null;
+    this._asciiCanvas?.remove();
+    this._asciiCanvas = null;
     this._hud?.dispose();
     delete window.__qaSwm53;
     super.destroy();

@@ -1453,6 +1453,44 @@ This document serves to record external sources, algorithms, mathematical deriva
 - **Source:** [Worley: "A Cellular Texture Basis Function" (SIGGRAPH '96)](https://dl.acm.org/doi/10.1145/237170.237267); [Tessendorf: "Simulating Ocean Water" (SIGGRAPH 2001 Course Notes)](https://people.computing.clemson.edu/~jtessen/reports/papers_files/coursenotes2004.pdf)
 - **Usage:** (1) `OceanMaterial.sampleWaveAt(worldX, worldZ, out, cameraX, cameraZ)` evaluates the 5-wave Gerstner dispersion, cross-wave group envelope, analytical tangent/bitangent normal, Jacobian pinch `crest`, and camera-centered horizon `swellFade` on the CPU with zero heap allocations for buoyancy, wave-riding emitters, and camera-above-water clamping. (2) In `Ocean.frag.{wgsl,glsl}`, two counter-scrolled, incommensurate-scale F1 Worley fields (`cA`, `cB` refracted by wave normal `N.xz * 0.65 * clamp(depthDiff, 0, 4)`) combine via `causticNet = smoothstep(0.14, 0.48, min(cA, cB)) * smoothstep(0.22, 0.58, max(cA, cB)) * 2.3` with Beer-Lambert `transmittance` and `exp(-depthDiff * 0.36)` decay to project focusing caustic cusp ridges onto shallow submerged rock (`depthDiff < 12 m`). (3) Across all 3 dialects (`wgsl`, `glsl`, `glsl100`), a guarded radial shockwave (`u_matParam6`, active only when `downwashRadius > 0.1 && downwashStrength > 0.001 && dwNorm < 1.0`) perturbs `detailTangent` with outward-travelling concentric ripples (`dwPhase = 2.6 * dwDist - 9.5 * t`) and blends an annular spindrift ring (`downwashFoam * crestTexture`). (4) `FortressMaterials.ts` synchronizes its world-Y waterline wetness shader to the ocean's `0.21 Hz` bore frequency (`borePhase = fract(t * 0.21 - spatialWave)`), driving an asymmetric `boreSurge` run-up (`smoothstep(0, 0.10, p) * (1 - smoothstep(0.10, 0.78, p))`) and a low-roughness `drainFilm` (`roughness -> 0.04`) plus an upper `saltBand` as each wave recedes.
 
+### `AsciiPostProcessor` (BOX-Downsampled Glyph Atlas, Sobel Edge Glyphs & Dual-Sigma Cell-Grid Halo)
+
+- **File:** `packages/artistic-extras/src/math/AsciiGrid.ts`, `packages/artistic-extras/src/post/AsciiGlyphAtlas.ts`, `packages/artistic-extras/src/post/AsciiPostProcessor.ts`, `packages/artistic-extras/src/post/shaders/Ascii{CellLight,Blur,Composite}.frag.{glsl,glsl100,wgsl}`
+- **Authors/Gurus:** Ported from `.agents/scratches/waves_fxd.py` (`atlas()` and `print_art()`); Sobel edge-glyph classification inspired by Acerola's GPU ASCII renderer; screen blend follows Porter & Duff (1984)
+- **Formulas:**
+  - Glyph coverage packing: $96 \times 144$ aspect-preserved master tile BOX-downsampled to $16 \times 24$ with $\gamma = 0.7$ coverage boost; scalar mean coverage $\bar{c}_g = \frac{1}{WH}\sum c_{x,y}$ stored in the green channel of each tile so emitted cell light is $\text{ink} \cdot \bar{c}_g$. Density ramp slots (`0..rampLength-1`) are followed by 4 directional edge glyphs (`| - / \`).
+  - Anti-flicker filtering & directional edges: 3×3 Gaussian-weighted cell color (`[1,2,1;2,4,2;1,2,1] / 16`) with normalized Sobel gradient $(g_x, g_y)$ folded to $[0, \pi)$ and quantized into 4 contour-normal sectors when $\|(g_x, g_y)\| \ge \tau$.
+  - Isotropic cell-grid halo: separable Gaussian blurs on the `(cols × rows)` cell grid with $\sigma_{\text{near}} = 0.76 \cdot (\text{aspect}, 1)$ on `light` and $\sigma_{\text{far}} = 2.7 \cdot (\text{aspect}, 1)$ on `light^2`, combined as $h = \mathrm{clamp}\!\left(I \cdot (0.42\,G_{\text{near}} + 1.07\,G_{\text{far}}),\,0,\,1\right)$.
+  - Screen composite: $o = p + h - p \cdot h$ on bilinearly upsampled halo over the glyph-masked cell color $p$.
+- **Usage:** Powers the standalone 3-tier (WebGL1, WebGL2, WebGPU) `AsciiPostProcessor` in `@small-world-machine/artistic-extras` and the opt-in ASCII toggles in Showcase 41 (`A`) and Showcase 53 (`T`).
+
+### Two-Wave Shoreline Surge, Advected Ridged Lace & Analytical Wet-Rock Hysteresis
+
+- **File:** `packages/engine/src/core/materials/liquid/shaders/Ocean.frag.{wgsl,glsl}`, `apps/showcases/53/FortressMaterials.ts`, `packages/engine/tests/core/materials/OceanFoamMath.test.ts`
+- **Authors/Gurus:** Adapted from `.agents/scratches/waves_fxd.py` (`pulse()`, `sea()` advection/lace, `beach()` wetness hysteresis)
+- **Formulas:**
+  - Dual-wave surge: layers an asymmetric `14 s` storm breaker (`majorRiseU = clamp(p/0.22, 0, 1)`, `majorUp = 1 - (1 - majorRiseU)^1.72`, `majorFall = smoothstep(0.22, 0.72, p)`) over the `0.21 Hz` sawtooth precursor bore.
+  - Advected ridged foam lace: `ridgedLace = smoothstep(0.26, 0.02, abs(1.35 * eddy + 0.55 * fine))` warped shoreward by `surfPulse`.
+  - Analytical wetness hysteresis: `wetMemory = smoothstep(0.05, 0.16, p) * (1 - smoothstep(0.16, 0.82, p))` extends the rock wet band and sustains glossy receding drainage films (`roughness -> 0.04`) with zero render-target history.
+- **Usage:** Shoreline surf on `OceanMaterial` (`WEB_GPU`, `WEB_GL2`) and synchronized basalt waterline wetness in Showcase 53 (all 3 tiers).
+
+### `StatelessParticleMaterial` (Closed-Form Periodic Ballistic GPU Particles)
+
+- **File:** `packages/vfx-extras/src/analytical/StatelessParticleGeometry.ts`, `packages/vfx-extras/src/analytical/StatelessParticleMaterial.ts`, `packages/vfx-extras/src/analytical/StatelessParticle.{vert,frag}.{wgsl,glsl,glsl100}`
+- **Authors/Gurus:** Adapted from `.agents/scratches/waves_fxd.py` (`sea()` spray particles, lines 262–299)
+- **Formulas:** `age = mod(t - emissionOffset, period)`, `stretch = age / lifetime`, `dampedT = age * (1 - drag * stretch)`, `p(t) = origin + velocity * dampedT + wind * age + 0.5 * g * age^2`, `fade = smoothstep(0, 0.14, stretch) * (1 - smoothstep(0.46, 1, stretch))`.
+- **Usage:** Zero-state, zero-CPU-loop billboarded ambient/surf-spray droplets across WebGPU, WebGL2, and WebGL1 (2,400 wave-locked cliff droplets in Showcase 53).
+
+### `DualSigmaHaloPostProcessor` (Sub-Resolution Dual-Sigma Halo & Screen-Blend Halation)
+
+- **File:** `packages/artistic-extras/src/math/DualSigmaHalo.ts`, `packages/artistic-extras/src/post/DualSigmaHaloPostProcessor.ts`, `packages/artistic-extras/src/post/shaders/DualSigma{Downsample,Blur,Composite}.frag.{glsl,glsl100,wgsl}`
+- **Authors/Gurus:** Generalized from `.agents/scratches/waves_fxd.py` (`print_art()`); screen blend follows Porter & Duff (1984)
+- **Formulas:**
+  - Sub-resolution light extraction: 4-tap bilinear box downsample to `round(w/d) × round(h/d)`.
+  - Dual-sigma separable Gaussian lobes: tight linear near blur $\sigma_{\text{near}} = (\sigma_n \cdot \text{aspect} \cdot a, \sigma_n)$ on $L$, wide highlight-selective far blur $\sigma_{\text{far}} = (\sigma_f \cdot \text{aspect} \cdot a, \sigma_f)$ on $L^p$ (default $p = 2.0$, fast-pathed to $L \cdot L$, zero-guarded for arbitrary $p$).
+  - Combine & composite: $h = \mathrm{clamp}(I \cdot T \cdot (w_n G_{\text{near}} + w_f G_{\text{far}}), 0, 1)$, $o = b + h - b \cdot h$.
+- **Usage:** Standalone 3-tier post-processor in `@small-world-machine/artistic-extras` with `WAVES`, `FILM_HALATION`, and `ANAMORPHIC_CRT` presets, live-switchable via `G` in Showcase 41.
+
 ## AI Coding & Architecture Assistants
 
 

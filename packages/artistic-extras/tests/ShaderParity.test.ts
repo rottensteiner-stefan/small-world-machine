@@ -139,3 +139,92 @@ describe("WGSL assembly parses (same approach as .agents/scripts/lint-wgsl.ts)",
     expect(() => new WgslReflect(code)).not.toThrow();
   });
 });
+
+describe("ASCII post-process dialect parity and WGSL layout", () => {
+  const ASCII_PASSES = [
+    { name: "AsciiCellLight", uniformStruct: "AsciiCellUniforms", expectedBytes: 48 },
+    { name: "AsciiBlur", uniformStruct: "AsciiBlurUniforms", expectedBytes: 32 },
+    { name: "AsciiComposite", uniformStruct: "AsciiCompositeUniforms", expectedBytes: 64 },
+  ] as const;
+
+  for (const { name, uniformStruct, expectedBytes } of ASCII_PASSES) {
+    it(`${name} WGSL parses and matches uniform buffer size (${expectedBytes} bytes)`, () => {
+      const wgsl = read("post/shaders", name, "wgsl");
+      const reflect = new WgslReflect(wgsl);
+      const struct = reflect.structs.find((s) => s.name === uniformStruct);
+      expect(struct).toBeDefined();
+      expect(struct!.size).toBe(expectedBytes);
+    });
+  }
+
+  it("samples screen textures through sampleUp and keeps atlas sampling top-down in WGSL", () => {
+    const cellWgsl = read("post/shaders", "AsciiCellLight", "wgsl");
+    const blurWgsl = read("post/shaders", "AsciiBlur", "wgsl");
+    const compWgsl = read("post/shaders", "AsciiComposite", "wgsl");
+
+    expect(cellWgsl).not.toMatch(/textureSample\(uInputTex/);
+    expect(blurWgsl).not.toMatch(/textureSample\(uSourceTex/);
+    expect(compWgsl).not.toMatch(/textureSample\(u(?:Input|NearHalo|FarHalo)Tex/);
+    expect(compWgsl).toContain("1.0 - cellLocal.y");
+    expect(compWgsl).toMatch(/textureSample\(uAtlasTex/);
+  });
+
+  it("matches Rec.709 luminance and halo weights across GLSL300, GLSL100 and WGSL", () => {
+    for (const d of DIALECTS) {
+      const cell = read("post/shaders", "AsciiCellLight", d);
+      const comp = read("post/shaders", "AsciiComposite", d);
+      for (const src of [cell, comp]) {
+        expect(src).toContain("0.2126");
+        expect(src).toContain("0.7152");
+        expect(src).toContain("0.0722");
+      }
+      expect(comp).toContain("0.42");
+      expect(comp).toContain("1.07");
+      const atanToken = d === "wgsl" ? "atan2(" : "atan(";
+      const edgeToken = d === "wgsl" ? "edgeThreshold" : "u_edgeThreshold";
+      const totalToken = d === "wgsl" ? "totalGlyphs" : "u_totalGlyphs";
+      for (const src of [cell, comp]) {
+        expect(src).toContain(atanToken);
+        expect(src).toContain(edgeToken);
+        expect(src).toContain(totalToken);
+      }
+    }
+  });
+});
+
+describe("Dual-Sigma Halo dialect parity and WGSL layout", () => {
+  const HALO_PASSES = [
+    {
+      name: "DualSigmaDownsample",
+      uniformStruct: "DualSigmaDownsampleUniforms",
+      expectedBytes: 16,
+    },
+    { name: "DualSigmaBlur", uniformStruct: "DualSigmaBlurUniforms", expectedBytes: 32 },
+    { name: "DualSigmaComposite", uniformStruct: "DualSigmaCompositeUniforms", expectedBytes: 32 },
+  ] as const;
+
+  for (const { name, uniformStruct, expectedBytes } of HALO_PASSES) {
+    it(`${name} WGSL parses and matches uniform buffer size (${expectedBytes} bytes)`, () => {
+      const wgsl = read("post/shaders", name, "wgsl");
+      const reflect = new WgslReflect(wgsl);
+      const struct = reflect.structs.find((s) => s.name === uniformStruct);
+      expect(struct).toBeDefined();
+      expect(struct!.size).toBe(expectedBytes);
+    });
+  }
+
+  it("fetches every texture through sampleUp in WGSL and keeps screen blend identical across dialects", () => {
+    expect(read("post/shaders", "DualSigmaDownsample", "wgsl")).not.toMatch(
+      /textureSample\(uInputTex/,
+    );
+    expect(read("post/shaders", "DualSigmaBlur", "wgsl")).not.toMatch(/textureSample\(uSourceTex/);
+    expect(read("post/shaders", "DualSigmaComposite", "wgsl")).not.toMatch(
+      /textureSample\(u(?:Input|NearHalo|FarHalo)Tex/,
+    );
+
+    for (const d of DIALECTS) {
+      const comp = read("post/shaders", "DualSigmaComposite", d);
+      expect(comp).toMatch(/base\.rgb\s*\+\s*halo\s*-\s*base\.rgb\s*\*\s*halo/);
+    }
+  });
+});

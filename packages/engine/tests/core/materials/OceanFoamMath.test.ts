@@ -127,3 +127,59 @@ describe("Ocean foam math (CPU mirror of the shader bore front and Worley cells)
     }
   });
 });
+
+function majorBoreAt(majorPhase: number): number {
+  const riseU = Math.min(1, Math.max(0, majorPhase / 0.22));
+  const up = riseU >= 1 ? 1 : 1 - Math.pow(Math.max(1 - riseU, 1e-5), 1.72);
+  const fall = smoothstep(0.22, 0.72, majorPhase);
+  return smoothstep(0, 0.05, majorPhase) * Math.min(1, Math.max(0, up - fall));
+}
+
+function wetMemoryAt(majorPhase: number): number {
+  return smoothstep(0.05, 0.16, majorPhase) * (1 - smoothstep(0.16, 0.82, majorPhase));
+}
+
+describe("Dual-wave storm breaker, ridged lace, and wet-rock hysteresis", () => {
+  it("keeps majorBore bounded in [0, 1] with a sharper rise than retreat", () => {
+    let peak = 0;
+    let peakPhase = 0;
+    for (let i = 0; i <= 1000; i++) {
+      const p = i / 1000;
+      const v = majorBoreAt(p);
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+      if (v > peak) {
+        peak = v;
+        peakPhase = p;
+      }
+    }
+    expect(peak).toBeGreaterThan(0.95);
+    expect(peakPhase).toBeLessThan(0.25);
+    expect(majorBoreAt(0)).toBe(0);
+    expect(majorBoreAt(0.75)).toBe(0);
+  });
+
+  it("layers precursor bore and major storm breaker so surfPulse dominates either peak", () => {
+    const minorPeak = boreFront(BORE_RISE) * 0.68;
+    const majorPeak = majorBoreAt(0.22) * 1.15;
+    expect(Math.max(minorPeak, majorPeak)).toBeCloseTo(majorPeak, 9);
+    expect(majorPeak).toBeGreaterThan(minorPeak);
+  });
+
+  it("keeps ridged foam lace bounded in [0, 1] and peaks along zero-crossings", () => {
+    const ridged = (eddy: number, fine: number): number =>
+      smoothstep(0.26, 0.02, Math.abs(eddy * 1.35 + fine * 0.55));
+    expect(ridged(0, 0)).toBe(1);
+    expect(ridged(0.4, 0.2)).toBe(0);
+    expect(ridged(-0.4, -0.2)).toBe(0);
+  });
+
+  it("keeps rock wetMemory > 0.3 and lagging above majorBore after the wave peaks and retreats", () => {
+    expect(majorBoreAt(0.55)).toBeLessThan(0.3);
+    expect(wetMemoryAt(0.55)).toBeGreaterThan(0.3);
+    expect(majorBoreAt(0.66)).toBeLessThan(0.05);
+    expect(wetMemoryAt(0.66)).toBeGreaterThan(majorBoreAt(0.66) * 2.5);
+    expect(wetMemoryAt(0.0)).toBe(0);
+    expect(wetMemoryAt(0.85)).toBe(0);
+  });
+});

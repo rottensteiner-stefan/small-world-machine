@@ -1,0 +1,81 @@
+attribute vec3 a_position;
+attribute vec3 a_normal;
+attribute vec2 a_uv;
+attribute vec4 a_tangent;
+
+uniform mat4 u_vp;
+uniform mat4 u_model;
+uniform vec3 u_viewPos;
+uniform vec4 u_matParam0; // [time, period, gravityY, drag]
+uniform vec4 u_matParam1; // [wind.xyz, sizeGrowth]
+uniform vec4 u_matParam2; // [colorStart.rgb, opacity]
+uniform vec4 u_matParam3; // [colorEnd.rgb, intensity]
+uniform vec4 u_matParam4; // [velocityStretch, breakup, -, -]
+
+varying vec3 v_worldPos;
+varying vec3 v_normal;
+varying vec2 v_uv;
+varying vec2 v_uv0;
+varying mat3 v_tbn;
+varying vec4 v_clipPos;
+
+mat3 extractMat3(mat4 m) {
+    return mat3(m[0].xyz, m[1].xyz, m[2].xyz);
+}
+
+void main() {
+    float time = u_matParam0.x;
+    float period = max(u_matParam0.y, 0.001);
+    float gravityY = u_matParam0.z;
+    float drag = clamp(u_matParam0.w, 0.0, 0.85);
+    vec3 wind = u_matParam1.xyz;
+    float sizeGrowth = u_matParam1.w;
+    float velocityStretch = max(u_matParam4.x, 0.0);
+
+    float emissionOffset = a_tangent.x;
+    float life = max(a_tangent.y, 0.001);
+    float baseSize = a_tangent.z;
+    float seed = a_tangent.w;
+
+    float rawAge = time - emissionOffset;
+    float age = rawAge - period * floor(rawAge / period);
+    float stretch = age / life;
+    bool alive = (age > 0.0) && (age < life);
+    float dampedT = age * (1.0 - drag * stretch);
+    float fade = smoothstep(0.0, 0.14, stretch) * (1.0 - smoothstep(0.46, 1.0, stretch));
+    float size = alive ? baseSize * (1.0 + sizeGrowth * stretch) * (0.55 + 0.45 * fade) : 0.0;
+
+    vec3 originWorld = (u_model * vec4(a_position, 1.0)).xyz;
+    vec3 velWorld = extractMat3(u_model) * a_normal;
+    vec3 centerWorld = originWorld + velWorld * dampedT + wind * age + vec3(0.0, 0.5 * gravityY * age * age, 0.0);
+    vec3 instVel = velWorld * (1.0 - 2.0 * drag * stretch) + wind + vec3(0.0, gravityY * age, 0.0);
+
+    vec3 toCam = u_viewPos - centerWorld;
+    vec3 forward = toCam / max(length(toCam), 1e-4);
+    vec3 upRef = abs(forward.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 right = normalize(cross(upRef, forward));
+    vec3 up = cross(forward, right);
+
+    float vRight = dot(instVel, right);
+    float vUp = dot(instVel, up);
+    float screenSpeed = length(vec2(vRight, vUp));
+    bool hasDir = (velocityStretch > 0.001) && (screenSpeed > 0.05);
+    vec2 dir2 = hasDir ? vec2(vRight, vUp) / max(screenSpeed, 1e-4) : vec2(0.0, 1.0);
+    vec3 alongAxis = right * dir2.x + up * dir2.y;
+    vec3 acrossAxis = right * dir2.y - up * dir2.x;
+    float elongation = hasDir ? (1.0 + min(screenSpeed * 0.12 * velocityStretch, 3.2)) : 1.0;
+    float widthScale = hasDir ? (1.0 / (1.0 + min(screenSpeed * 0.03 * velocityStretch, 0.65))) : 1.0;
+
+    vec3 worldPos = centerWorld
+        + acrossAxis * ((a_uv.x - 0.5) * size * widthScale)
+        + alongAxis * ((a_uv.y - 0.5) * size * elongation);
+    v_worldPos = worldPos;
+    // Pack per-particle interpolants unnormalized: (stretch, fade, seed01).
+    v_normal = vec3(stretch, fade, seed);
+    v_uv = a_uv;
+    v_uv0 = a_uv;
+    v_tbn = mat3(acrossAxis, alongAxis, forward);
+
+    gl_Position = u_vp * vec4(worldPos, 1.0);
+    v_clipPos = gl_Position;
+}

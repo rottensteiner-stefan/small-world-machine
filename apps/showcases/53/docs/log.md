@@ -175,3 +175,21 @@ Living log. Newest entries at the bottom, nothing is deleted.
   - Added interactive HUD toggle buttons in `Hud.ts` under `🌊 Ocean & Surf` (`Radial Polar Grid` vs. `CDLOD Quadtree`), keyboard shortcut `O` (`Keys.O`), and wired `window.__qaSwm53.setOceanGeometry`.
   - Excluded `WaterQuadtree.root` from `PlanarReflectionNode` and synchronized dynamic per-frame updates in `update()` (`OceanGridGeometry.snapToTarget` when radial, `WaterQuadtree.update` when quadtree). Analytical wave buoyancy for buoys continues sampling `OceanMaterial.sampleWaveAt(...)` identically under both geometry backends.
 
+## 2026-12-19 — Dual-Wave Surf Choreography, Stateless Ballistic Spray & ASCII Mode
+
+- **Dual-Wave Shoreline & Analytical Wet-Rock Hysteresis (`Ocean.frag.{wgsl,glsl}`, `FortressMaterials.ts`):**
+  - Layered an asymmetric `14 s` storm breaker (`majorBore` / `majorSurge`, `1 - (1 - u)^1.72` rise) and shore-advected ridged foam lace (`ridgedLace = smoothstep(0.26, 0.02, abs(...))`) onto the `0.21 Hz` precursor bore, plus a history-buffer-free `wetMemory` hysteresis envelope driving expanded wet bands and glossy receding drainage films on the basalt foundation across all 3 tiers.
+- **Stateless Analytical Ballistic Spray (`packages/vfx-extras/src/analytical/`, `showcase.ts`):**
+  - Added 2,400 deterministic perimeter surf-spray droplets (`buildPerimeterBurstSpecs` + `buildStatelessParticleGeometry` + `StatelessParticleMaterial`) phase-locked to the dual-wave rock surge with zero per-frame CPU particle stepping, excluded from `PlanarReflectionNode`.
+- **Edge-Aware ASCII Mode (`showcase.ts`, `Hud.ts`, `index.html`):**
+  - Added opt-in `AsciiPostProcessor` overlay (`T` shortcut / HUD toggle, `window.__qaSwm53.setAscii`) with Sobel directional edge glyphs (`|-/\`) and dual-sigma cell-grid halo.
+
+## 2026-12-20 — Ballistic Surf-Spray Gischt Refinement
+
+- **Root Causes Fixed (`packages/vfx-extras/src/analytical/`, `Ocean.frag.{wgsl,glsl}`, `showcase.ts`):**
+  - Eliminated HDR bloom halo blow-out (`intensity: 1.35` + spark spike previously drove `displayToTarget(lit) ≈ 7.6 >> bloom.threshold = 1.0`), replacing it with cooler storm-lit foam radiance (`intensity: 0.72`, `colorStart: (0.68, 0.80, 0.92)`, `colorEnd: (0.30, 0.42, 0.56)`) and higher sea-mist edge churn (`churn: 1.15`).
+  - Replaced oversized round bokeh discs (and the intermediate solid-oval core pass that read as rice grains/needles) with gentle velocity-aligned streaks (`velocityStretch: 0.24`), a domain-warped 3-octave FBM lacy spume sheet, and a zero-loop jittered `8×6` pinprick micro-droplet field (`breakup: 0.92`) across all 3 tiers (`wgsl`, `glsl300`, `glsl100`).
+  - Clustered perimeter impact plumes (`plumeCount: 72`, `count: 10800`, `innerRadius: 126`, `outerRadius: 164`, quadratic size skew `[1.8, 4.4]`, `sizeGrowth: 0.85`, `minorFraction: 0.48` across both `0.21 Hz` precursor beats, `windwardBias: 0.18`, `lifeRange: [1.5, 2.9]`, `opacity: 0.36`) for translucent, billowing Gischt curtains around the basalt crags.
+  - Eliminated straight PS1-style submerged-rock shoreline cutoffs in `Ocean.frag.{wgsl,glsl}` via guarded 8-tap screen-space `silhouetteFade` + `vertShoreFade` + feathered `transmittance`, scaled `shoreDepthWarp` by `foamDistance`, added distance-faded close-range `microLace` bubble detail, tightened Showcase 53 `OceanGridGeometry` (`144×192`, `detailRadius: 220`), lowered `foamDistance: 2.8`, and deepened storm `waterAbsorption: [1.15, 0.78, 0.58]`.
+
+

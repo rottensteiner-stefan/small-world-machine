@@ -15,6 +15,7 @@ const shaderDirs = [
   "packages/engine/src/renderers/post/shaders",
   "packages/liquid-extras/src/materials",
   "packages/vfx-extras/src/fire",
+  "packages/vfx-extras/src/analytical",
   "packages/artistic-extras/src/materials/shaders",
   "packages/artistic-extras/src/post/shaders",
 ].map((d) => path.resolve(d));

@@ -74,3 +74,7 @@ Ausbau von Showcase 41 zum vollwertigen Foto-zu-Metallrelief-Konverter mit authe
 - 2026-11-02 review fix: `Hud.dispose()` (style tag + drawer) from new `destroy()`; all window listeners bound to one `AbortController` aborted in `destroy()`. `syncPreset` resets only the preset buttons (was: every `.btn-preset`, wiping swatch/erase/base/split state). New `Hud.syncBase()`; `_setStudioBase` (Q key, QA hook) now updates `#btnBaseToggle`. Tests: `apps/showcases/tests/HudDisposal.test.ts`.
 
 - 2026-11-02 dedup: HUD hover/drag guard now `shared/HudPointerGuard.ts`; `_bindSlider` uses `bindRange`. `pointerup` is now ignored when no HUD drag is active.
+
+- 2026-12-19 ASCII Post-Process: added opt-in `AsciiPostProcessor` overlay (`A` shortcut / HUD section, off by default) with Scene/Phosphor/Amber tint modes and Cell Height, Halo Intensity, Contrast, and Background Bleed sliders; cleaned up in `destroy()`; exposed `window.__qaAscii`.
+- 2026-12-19 ASCII Edge Glyphs: upgraded `AsciiPostProcessor` to 3×3 Gaussian-weighted cell filtering + Sobel directional edge glyphs (`|-/\`) and added the `Edge Glyphs` sensitivity slider in `Hud.ts`.
+- 2026-12-20 Dual-Sigma Halo: added standalone `DualSigmaHaloPostProcessor` mode (`G` shortcut / HUD section, `Waves`/`Halation`/`CRT` presets, intensity/power/anisotropy/divisor sliders, `window.__qaHalo`) sharing `#artisticPostOverlay` cleanly with `AsciiPostProcessor`.

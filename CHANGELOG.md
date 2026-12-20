@@ -2,6 +2,19 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.131.0] - 2026-12-20
+
+### "In one drop of water are found all the secrets of all the oceans." - Kahlil Gibran
+
+- **Features:**
+  - _Standalone ASCII & Dual-Sigma Halo post-processors (`@small-world-machine/artistic-extras` `0.2.0`):_ added 3-tier `AsciiPostProcessor` (Sobel directional edge glyphs, 3x3 Gaussian anti-flicker, dual-sigma cell halo) and standalone `DualSigmaHaloPostProcessor` with `DualSigmaHaloPresets` (`WAVES`, `FILM_HALATION`, `ANAMORPHIC_CRT`), wired into Showcase 41 (`A`/`G`) on a shared overlay canvas.
+  - _Stateless analytical GPU particles (`@small-world-machine/vfx-extras` `0.3.0`):_ added zero-state, zero-CPU-loop `StatelessParticleMaterial`, `buildStatelessParticleGeometry`, `buildPerimeterBurstSpecs`, and `evaluateStatelessParticle` with velocity-aligned stretching and 3-octave FBM lacy spume plus jittered micro-droplet breakup across WebGL1, WebGL2, and WebGPU.
+  - _Showcase 53 Dark Fortress storm surf & ASCII mode (`apps/showcases/53/`):_ added dual-wave shoreline surge, history-free analytical `wetMemory` basalt hysteresis, clustered ballistic Gischt plumes, and opt-in `AsciiPostProcessor` toggle (`T`).
+- **Architecture & Bugfixes:**
+  - _Ocean dual-wave surf & shoreline silhouette fix (`Ocean.frag.{wgsl,glsl}`, Showcase 53):_ layered a 14 s storm-breaker and shore-advected `ridgedLace` onto the 0.21 Hz bore, eliminated submerged-rock cutoffs via 8-tap `silhouetteFade`, `vertShoreFade`, and feathered `transmittance`, added close-range micro-bubble lace, and tightened Showcase 53 `OceanGridGeometry` (`144x192`, `detailRadius: 220`) with deeper storm `waterAbsorption`.
+- **Housekeeping & Docs:**
+  - _Shader linting, tests, and documentation:_ registered `packages/vfx-extras/src/analytical` in `lint-glsl.ts`/`lint-wgsl.ts`, updated `REFERENCES.md`, `docs/extensions/artistic-extras.md`, package READMEs, and Showcase 41/53 dev logs, and added unit and shader-parity suites (`AsciiGrid`, `DualSigmaHalo`, `StatelessParticles`, `OceanFoamMath`, `ShaderParity`).
+
 ## [0.130.1] - 2026-12-11
 
 ### "Color does not add a pleasant quality to design - it reinforces it." - Pierre Bonnard

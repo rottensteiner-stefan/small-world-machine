@@ -5,7 +5,7 @@
 ## Contents
 
 - **CPU particles:** `ParticleSystem` (SoA `Float32Array`, zero-GC tick), `ParticleMeshRenderer`, `ParticleTrailRenderer`, `ParticleLightPool`.
-- **GPU particles:** `GPUParticleSystem` (WebGPU compute).
+- **GPU particles:** `GPUParticleSystem` (WebGPU compute), `StatelessParticleMaterial` / `buildStatelessParticleGeometry` / `buildPerimeterBurstSpecs` (zero-state closed-form ballistic particles across WebGL1/WebGL2/WebGPU).
 - **Affectors & spawners:** `affectors/*` (attractor, vortex, turbulence, curl noise, SDF collider), `EmitterShapes`, `SubEmitter`.
 - **Math:** `Curve1D`, `ColorRamp`.
 - **Prefabs:** `Fire` (`fire/*`), `AccretionDiskEmitter`.
@@ -18,6 +18,7 @@
 | CPU particles / renderers | yes                   | yes    | yes    |
 | Soft particles (smoke)    | degraded (hard edges) | yes    | yes    |
 | `GPUParticleSystem`       | —                     | —      | yes    |
+| `StatelessParticleMaterial` | yes                 | yes    | yes    |
 
 ## Usage
 

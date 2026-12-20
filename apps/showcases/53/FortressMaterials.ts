@@ -175,12 +175,19 @@ const WGSL_WATERLINE_BLOCK = `
         let spatialWave = sin(i.wp.x * 0.18 + i.wp.z * 0.14) * 0.35 + cos(i.wp.x * 0.31 - i.wp.z * 0.27) * 0.2;
         let borePhase = fract(obj.time * 0.21 - spatialWave);
         let boreSurge = smoothstep(0.0, 0.10, borePhase) * (1.0 - smoothstep(0.10, 0.78, borePhase));
-        let tideHeight = waterY + waveLap + boreSurge * waveAmp * 2.2;
+        let majorPhase = fract(obj.time * 0.07142857 - spatialWave * 0.45);
+        let majorRiseU = clamp(majorPhase / 0.22, 0.0, 1.0);
+        let majorUp = select(1.0 - pow(max(1.0 - majorRiseU, 1e-5), 1.72), 1.0, majorRiseU >= 1.0);
+        let majorFall = smoothstep(0.22, 0.72, majorPhase);
+        let majorSurge = smoothstep(0.0, 0.05, majorPhase) * clamp(majorUp - majorFall, 0.0, 1.0);
+        let wetMemory = smoothstep(0.05, 0.16, majorPhase) * (1.0 - smoothstep(0.16, 0.82, majorPhase));
+        let tideHeight = waterY + waveLap + max(boreSurge * 1.8, majorSurge * 3.1) * waveAmp;
+        let effectiveWetBand = wetBand * (0.85 + 0.35 * wetMemory);
         let distAboveWater = i.wp.y - tideHeight;
-        let wetMask = 1.0 - smoothstep(-0.15, wetBand, distAboveWater);
-        let drainFilm = (1.0 - smoothstep(-0.1, wetBand * 0.58, distAboveWater)) * (0.35 + 0.65 * boreSurge);
-        let saltBand = smoothstep(wetBand * 0.45, wetBand * 0.78, distAboveWater) *
-                       (1.0 - smoothstep(wetBand * 0.78, wetBand * 1.05, distAboveWater));
+        let wetMask = 1.0 - smoothstep(-0.15, effectiveWetBand, distAboveWater);
+        let drainFilm = (1.0 - smoothstep(-0.1, effectiveWetBand * 0.64, distAboveWater)) * (0.30 + 0.70 * max(boreSurge, max(majorSurge, wetMemory * 0.75)));
+        let saltBand = smoothstep(effectiveWetBand * 0.45, effectiveWetBand * 0.78, distAboveWater) *
+                       (1.0 - smoothstep(effectiveWetBand * 0.78, effectiveWetBand * 1.05, distAboveWater));
         let albedoFactor = mix(1.0, wetAlbedoScale, wetMask) * (1.0 - 0.14 * drainFilm) * (1.0 - 0.18 * saltBand);
         albedo = albedo * albedoFactor;
         let wetRoughness = clamp(roughness * 0.25, 0.06, 0.12);
@@ -200,12 +207,19 @@ const GLSL_WATERLINE_BLOCK = `
         float spatialWave = sin(v_worldPos.x * 0.18 + v_worldPos.z * 0.14) * 0.35 + cos(v_worldPos.x * 0.31 - v_worldPos.z * 0.27) * 0.2;
         float borePhase = fract(u_time * 0.21 - spatialWave);
         float boreSurge = smoothstep(0.0, 0.10, borePhase) * (1.0 - smoothstep(0.10, 0.78, borePhase));
-        float tideHeight = waterY + waveLap + boreSurge * waveAmp * 2.2;
+        float majorPhase = fract(u_time * 0.07142857 - spatialWave * 0.45);
+        float majorRiseU = clamp(majorPhase / 0.22, 0.0, 1.0);
+        float majorUp = majorRiseU >= 1.0 ? 1.0 : (1.0 - pow(max(1.0 - majorRiseU, 1e-5), 1.72));
+        float majorFall = smoothstep(0.22, 0.72, majorPhase);
+        float majorSurge = smoothstep(0.0, 0.05, majorPhase) * clamp(majorUp - majorFall, 0.0, 1.0);
+        float wetMemory = smoothstep(0.05, 0.16, majorPhase) * (1.0 - smoothstep(0.16, 0.82, majorPhase));
+        float tideHeight = waterY + waveLap + max(boreSurge * 1.8, majorSurge * 3.1) * waveAmp;
+        float effectiveWetBand = wetBand * (0.85 + 0.35 * wetMemory);
         float distAboveWater = v_worldPos.y - tideHeight;
-        float wetMask = 1.0 - smoothstep(-0.15, wetBand, distAboveWater);
-        float drainFilm = (1.0 - smoothstep(-0.1, wetBand * 0.58, distAboveWater)) * (0.35 + 0.65 * boreSurge);
-        float saltBand = smoothstep(wetBand * 0.45, wetBand * 0.78, distAboveWater) *
-                         (1.0 - smoothstep(wetBand * 0.78, wetBand * 1.05, distAboveWater));
+        float wetMask = 1.0 - smoothstep(-0.15, effectiveWetBand, distAboveWater);
+        float drainFilm = (1.0 - smoothstep(-0.1, effectiveWetBand * 0.64, distAboveWater)) * (0.30 + 0.70 * max(boreSurge, max(majorSurge, wetMemory * 0.75)));
+        float saltBand = smoothstep(effectiveWetBand * 0.45, effectiveWetBand * 0.78, distAboveWater) *
+                         (1.0 - smoothstep(effectiveWetBand * 0.78, effectiveWetBand * 1.05, distAboveWater));
         float albedoFactor = mix(1.0, wetAlbedoScale, wetMask) * (1.0 - 0.14 * drainFilm) * (1.0 - 0.18 * saltBand);
         albedo *= albedoFactor;
         float wetRoughness = clamp(roughness * 0.25, 0.06, 0.12);
