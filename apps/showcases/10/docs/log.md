@@ -113,3 +113,19 @@ Upgraded the flat ground plane to full PBR lighting and 3D silhouette foliage:
 * **Relocation:** Removed `WaterQuadtree` and `Hud.ts` from Showcase 10. The continuous CDLOD quadtree ocean was relocated to Showcase 53 (Dark Fortress / Wassermond) where it serves as a full-featured ocean geometry backend alongside `OceanGridGeometry`.
 * **State:** Restored Showcase 10 to its clean, lightweight 16-pool gallery baseline.
 
+## 2026-12-20 · Camera Floor Clamp Above Pool Rim
+
+* **Root cause:** `Showcase.update()` clamped `camera.position.y` *before* `camera.update()` ran `FPSController.update()`, allowing `KeyQ` descent to push the camera under the `y = 0` meadow within the same frame; `_minEyeHeight = 0.1` also sat flush on the `+0.10 m` pool curb with zero near-plane clearance (`defaultNear = 0.1 m`).
+* **Fix (`PoolLayout.ts`, `showcase.ts`):** Exported `POOL_RIM_TOP_Y` (`WALL_CENTER_Y + WALL_HEIGHT / 2 = 0.10`), raised `_minEyeHeight` to `POOL_RIM_TOP_Y + 0.25` (`0.35 m`), and registered `camera.setConstraints({ min: new Vector3D(-Infinity, this._minEyeHeight, -Infinity) })` so `FPSStrategy.update()` clamps `camera.position.y` *after* `FPSController.update()` and *before* `updateViewMatrix()` and rendering.
+
+## 2026-12-20 · 2x2 Ocean Surf Basin (Beach, Rocks & Stylized Palm)
+
+* **Goal:** Embed the engine's `OceanMaterial` into Showcase 10 as a ~2x2 coastal basin with an irregular gently sloping sandy beach, breaking surf, NW coastal rocks, and a stylized 3D palm tree without altering any of the 16 existing pools or their 32 Liquid Golden baselines.
+* **Implementation (`OceanSurfPool.ts`, `showcase.ts`, `index.html`):**
+  * Added `OceanSurfPool.ts`: `13.916 m x 13.916 m` (`98` tiles outer, `3`-tile `tiles.salt` curb rim, `OCEAN_WATER_Y = -0.04 m`, `OCEAN_FLOOR_Y = -1.65 m`) placed in the East wing at `(28.0, 0, 7.5)`.
+  * Sculpted `64x64` irregular sandy seabed + matching procedural diffuse/normal/roughness maps (dry golden berm in NE corner, moist swash zone along the curved shoreline, broad shallow surf ramp for breaking bores and caustics, raised NW reef shelf).
+  * Added 7 displaced coastal granite/basalt boulders in the NW corner, a swaying stylized 3D palm tree (11-segment curved trunk, 3 coconuts, 9 double-sided serrated fronds), and a procedural daylight sky `CubeTexture` so `OceanMaterial` reflects bright sky/sun on WebGPU without scene IBL.
+  * Configured `OceanMaterial` (`80x80` tucked water sheet, `fftEnabled: true`, `fftPatchSize: 28`, `windDirection: (0.78, -0.62)`, `waveScale: 0.46`, `waveWavelength: 4.8`, `foamDistance: 2.15`, `causticsStrength: 0.78`, planar reflection reuse).
+  * Generalized `_buildGroundWithPoolHoles` to accept arbitrary rectangular footprints and guarded both the extra meadow hole, grass-tuft exclusion/perimeter append, and basin build behind `undefined === this._golden`.
+
+

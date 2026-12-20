@@ -2,6 +2,17 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.131.1] - 2026-12-20
+
+### "You cannot cross the sea merely by standing and staring at the water." - Rabindranath Tagore
+
+- **Features:**
+  - _Showcase 10 2x2 Ocean Surf Basin (`OceanSurfPool.ts`, `showcase.ts`, `index.html`):_ added a `13.92 m x 13.92 m` coastal travertine basin in the East wing with a `64x64` irregular sandy beach, wet/dry PBR sand maps, 7 fractured NW granite boulders, a swaying stylized 3D palm tree, a daylight sky `CubeTexture`, and tuned `OceanMaterial` surf (FFT/Gerstner, caustics, planar reflection), disabled in `__golden` mode to preserve all 32 Liquid Goldens.
+- **Architecture & Bugfixes:**
+  - _Showcase 10 camera floor clamp (`PoolLayout.ts`, `showcase.ts`):_ exported `POOL_RIM_TOP_Y` (`+0.10 m`), raised `_minEyeHeight` to `0.35 m`, and registered `camera.setConstraints({ min: new Vector3D(-Infinity, this._minEyeHeight, -Infinity) })` so `FPSStrategy.update()` clamps vertical descent after `FPSController.update()` and keeps the near plane strictly above the pool curbs and meadow.
+- **Housekeeping & Docs:**
+  - _Agent skills & Showcase 10 dev log (`.agents/skills/collaborate/`, `thermo-nuclear-code-quality-review-revised/SKILL.md`, `apps/showcases/10/docs/log.md`):_ upgraded the Blackboard v2 multi-agent collaborate protocol (modular `references/`, `collab.mjs` refactor, and `collab.test.mjs` suite), refined the maintainability review skill, and documented the Showcase 10 camera clamp and Ocean Surf Basin.
+
 ## [0.131.0] - 2026-12-20
 
 ### "In one drop of water are found all the secrets of all the oceans." - Kahlil Gibran

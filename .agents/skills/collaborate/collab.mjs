@@ -1,23 +1,32 @@
 #!/usr/bin/env node
-// collab.mjs — deterministische Zustandsmaschine für das collaborate-Protokoll (siehe SKILL.md, Abschnitt 11).
-// Keine Abhängigkeiten. Ersetzt das händische JSON-Editieren der <topic>.pid: Index-Arithmetik, revision,
-// atomares Schreiben (tmp + rename) und eine echte Sperre (O_EXCL-Lockfile) liegen hier, nicht beim LLM.
+// collab.mjs — Deterministic event-sourced Blackboard state machine for the collaborate skill.
+// Zero external dependencies. Atomic POSIX appends (<= 4096B per JSON line), Single-Writer batching,
+// deadlock/budget circuit breakers, and verification gates.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 
-const DEFAULT_DIR = '.agents/collaborate';
-const LOCK_STALE_MS = 120_000;
-const DEFAULT_NAMES = ['Alice', 'Bob', 'Charly', 'Dave', 'Erin', 'Frank']; // Reihenfolge für Einladungen ohne Namen
-const BLOCKED_BEGIN = ['paused', 'terminated', 'deadlock', 'waiting_for_moderator'];
+const getDefaultDir = () => process.env.COLLAB_DIR || '.agents/collaborate';
+const MAX_ATOMIC_EVENT_BYTES = 4096;
+const DEFAULT_MAX_CYCLES = 2;
+const DEFAULT_MAX_EVENTS = 40;
+
+const VALID_MODES = new Set(['plan', 'decide']);
+const VALID_EVIDENCE = new Set(['MEASURED', 'SOURCED', 'ASSUMED', 'JUDGMENT']);
+const VALID_SEVERITIES = new Set(['info', 'minor', 'major', 'critical']);
+const VALID_OUTCOMES = new Set(['CONSENSUS', 'MAJORITY_WITH_DISSENT', 'NO_CONSENSUS', 'MODERATOR_DECISION']);
+const VALID_VOTES = new Set(['AGREE', 'DISAGREE', 'DISSENT']);
+const VALID_VERIFICATIONS = new Set(['PASSED', 'FAILED', 'SIGN_OFF']);
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 class CollabError extends Error {}
 
-// Wirft statt process.exit, damit das finally in withLock die Sperre auch bei Fehlern freigibt.
-function fail(msg) {
-  throw new CollabError(msg);
+function fail(msg, exitCode = 1) {
+  const err = new CollabError(msg);
+  err.exitCode = exitCode;
+  throw err;
 }
 
 function parseArgs(argv) {
@@ -25,31 +34,31 @@ function parseArgs(argv) {
   const opt = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (!a.startsWith('--')) { pos.push(a); continue; }
+    if (!a.startsWith('--')) {
+      pos.push(a);
+      continue;
+    }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) opt[a.slice(2)] = true;
-    else { opt[a.slice(2)] = next; i++; }
+    if (next === undefined || next.startsWith('--')) {
+      opt[a.slice(2)] = true;
+    } else {
+      opt[a.slice(2)] = next;
+      i++;
+    }
   }
   return { pos, opt };
 }
 
-function resolvePid(topic) {
-  if (!topic) fail('Topic-Datei fehlt.');
-  let t = topic;
-  if (!t.includes('/') && !fs.existsSync(t)) t = path.join(DEFAULT_DIR, t);
-  return t.replace(/\.[^./]+$/, '') + '.pid';
-}
-
 function resolveBoard(topic) {
-  if (!topic) fail('Topic-Datei fehlt.');
+  if (!topic) fail('Missing <topic> argument.');
   let t = topic;
-  if (!t.includes('/') && !fs.existsSync(t)) t = path.join(DEFAULT_DIR, t);
+  if (!t.includes('/') && !fs.existsSync(t)) t = path.join(getDefaultDir(), t);
   if (t.endsWith('.board.jsonl')) return t;
   return t.replace(/\.[^./]+$/, '') + '.board.jsonl';
 }
 
 function readBoardEvents(boardPath) {
-  if (!fs.existsSync(boardPath)) fail(`${boardPath} existiert nicht (zuerst "board-init").`);
+  if (!fs.existsSync(boardPath)) fail(`${boardPath} does not exist (run "board-init" first).`);
   const content = fs.readFileSync(boardPath, 'utf8');
   const lines = content.split('\n').filter((l) => l.trim().length > 0);
   const events = [];
@@ -57,7 +66,7 @@ function readBoardEvents(boardPath) {
     try {
       events.push(JSON.parse(lines[i]));
     } catch (e) {
-      fail(`Korrupte Zeile ${i + 1} in ${boardPath}: ${e.message}`);
+      fail(`Corrupt JSON line ${i + 1} in ${boardPath}: ${e.message}`);
     }
   }
   return events;
@@ -68,27 +77,78 @@ function appendBoardEvent(boardPath, event) {
   const dir = path.dirname(boardPath);
   fs.mkdirSync(dir, { recursive: true });
   const line = JSON.stringify(event) + '\n';
+  const bytes = Buffer.byteLength(line, 'utf8');
+  if (bytes > MAX_ATOMIC_EVENT_BYTES) {
+    fail(
+      `Event payload exceeds ${MAX_ATOMIC_EVENT_BYTES}B atomic POSIX append cap (${bytes}B). Write long prose to a markdown file and cite its path.`,
+    );
+  }
   fs.appendFileSync(boardPath, line, { flag: 'a' });
   return event;
 }
+
+function escapeTableCell(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  return String(value).replace(/\|/g, '\\|').replace(/\r?\n+/g, '<br>');
+}
+
+function parsePositiveInt(raw, flagName) {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) fail(`${flagName} must be a positive integer.`);
+  return n;
+}
+
+function parseTeamSpec(raw) {
+  return String(raw)
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [name, role = '', stance = null] = entry.split(':').map((s) => s.trim());
+      if (!name) fail(`Invalid --team entry "${entry}". Expected "Name[:Role[:Stance]]".`);
+      return { name, role, stance: stance || null };
+    });
+}
+
+// ---- Pure Event-Sourcing Projection --------------------------------------------------------
 
 function projectBoard(events) {
   const state = {
     topic: null,
     mode: 'plan',
-    status: 'active',
+    question: null,
+    status: 'active', // 'active' | 'paused' | 'deadlock' | 'resolved'
+    deadlockReason: null,
     coordinator: null,
     max_agents: null,
+    max_cycles: DEFAULT_MAX_CYCLES,
+    max_events: DEFAULT_MAX_EVENTS,
     created_at: null,
     resolved_at: null,
     outcome: null,
     summary: null,
-    roster: {},
+    roster: {}, // name -> { name, role, stance, voting, joinedAt }
     tasks: {},
     findings: [],
+    blindSubmissions: {},
+    blindRevealed: false,
     proposals: {},
+    verifications: [],
+    taskFailCounts: {},
     notes: [],
+    warnings: [],
     eventCount: events.length,
+  };
+
+  const ensureRoster = (name, timestamp, defaults = {}) => {
+    if (!name || name === 'moderator' || state.roster[name]) return;
+    state.roster[name] = {
+      name,
+      role: defaults.role ?? '',
+      stance: defaults.stance ?? null,
+      voting: defaults.voting ?? true,
+      joinedAt: timestamp,
+    };
   };
 
   for (const ev of events) {
@@ -96,14 +156,18 @@ function projectBoard(events) {
       case 'board_initialized':
         state.topic = ev.topic;
         state.mode = ev.mode ?? 'plan';
+        state.question = ev.question ?? null;
         state.coordinator = ev.coordinator ?? null;
         state.max_agents = ev.max_agents ? Number(ev.max_agents) : null;
+        state.max_cycles = ev.max_cycles ? Number(ev.max_cycles) : DEFAULT_MAX_CYCLES;
+        state.max_events = ev.max_events ? Number(ev.max_events) : DEFAULT_MAX_EVENTS;
         state.created_at = ev.timestamp;
         if (ev.coordinator) {
           state.roster[ev.coordinator] = {
             name: ev.coordinator,
-            role: 'Coordinator',
-            stance: null,
+            role: ev.coordinatorRole ?? 'Coordinator',
+            stance: ev.coordinatorStance ?? null,
+            voting: ev.coordinatorVoting !== false,
             joinedAt: ev.timestamp,
           };
         }
@@ -111,6 +175,27 @@ function projectBoard(events) {
 
       case 'board_limit_set':
         state.max_agents = Number(ev.limit);
+        break;
+
+      case 'board_budget_extended':
+        if (ev.cycles) state.max_cycles += Number(ev.cycles);
+        if (ev.events) state.max_events += Number(ev.events);
+        break;
+
+      case 'board_paused':
+        state.status = 'paused';
+        break;
+
+      case 'board_deadlocked':
+        state.status = 'deadlock';
+        state.deadlockReason = ev.reason ?? 'Deadlock declared';
+        break;
+
+      case 'board_resumed':
+        if (state.status === 'paused' || state.status === 'deadlock') {
+          state.status = 'active';
+          state.deadlockReason = null;
+        }
         break;
 
       case 'agent_evicted':
@@ -129,15 +214,20 @@ function projectBoard(events) {
           name: ev.agent,
           role: ev.role ?? '',
           stance: ev.stance ?? null,
+          voting: ev.voting !== false,
           joinedAt: ev.timestamp,
         };
         break;
 
       case 'task_posted':
+        if (state.tasks[ev.taskId]) {
+          state.warnings.push(`Duplicate taskId "${ev.taskId}" detected in event log.`);
+        }
         state.tasks[ev.taskId] = {
           id: ev.taskId,
           title: ev.title,
           assignedTo: ev.assignedTo ?? null,
+          overlap: ev.overlap ?? null,
           status: ev.assignedTo ? 'claimed' : 'open',
           createdBy: ev.author,
           createdAt: ev.timestamp,
@@ -145,9 +235,8 @@ function projectBoard(events) {
           completedAt: null,
           result: null,
         };
-        if (ev.author && !state.roster[ev.author]) {
-          state.roster[ev.author] = { name: ev.author, role: '', stance: null, joinedAt: ev.timestamp };
-        }
+        ensureRoster(ev.author, ev.timestamp);
+        ensureRoster(ev.assignedTo, ev.timestamp);
         break;
 
       case 'task_claimed':
@@ -156,9 +245,7 @@ function projectBoard(events) {
           state.tasks[ev.taskId].status = 'in_progress';
           state.tasks[ev.taskId].claimedAt = ev.timestamp;
         }
-        if (ev.agent && !state.roster[ev.agent]) {
-          state.roster[ev.agent] = { name: ev.agent, role: '', stance: null, joinedAt: ev.timestamp };
-        }
+        ensureRoster(ev.agent, ev.timestamp);
         break;
 
       case 'task_completed':
@@ -168,6 +255,7 @@ function projectBoard(events) {
           state.tasks[ev.taskId].result = ev.result ?? null;
           if (ev.agent) state.tasks[ev.taskId].assignedTo = ev.agent;
         }
+        ensureRoster(ev.agent, ev.timestamp);
         break;
 
       case 'finding_posted':
@@ -175,6 +263,7 @@ function projectBoard(events) {
           id: ev.findingId ?? `F${state.findings.length + 1}`,
           taskId: ev.taskId ?? null,
           severity: ev.severity ?? 'info',
+          evidence: ev.evidence ?? null,
           file: ev.file ?? null,
           line: ev.line ?? null,
           title: ev.title,
@@ -182,9 +271,21 @@ function projectBoard(events) {
           author: ev.author,
           timestamp: ev.timestamp,
         });
-        if (ev.author && !state.roster[ev.author]) {
-          state.roster[ev.author] = { name: ev.author, role: '', stance: null, joinedAt: ev.timestamp };
-        }
+        ensureRoster(ev.author, ev.timestamp);
+        break;
+
+      case 'blind_submitted':
+        state.blindSubmissions[ev.agent] = {
+          agent: ev.agent,
+          hash: ev.hash,
+          file: ev.file,
+          submittedAt: ev.timestamp,
+        };
+        ensureRoster(ev.agent, ev.timestamp);
+        break;
+
+      case 'blind_revealed':
+        state.blindRevealed = true;
         break;
 
       case 'proposal_posted':
@@ -192,18 +293,21 @@ function projectBoard(events) {
           id: ev.proposalId,
           title: ev.title,
           description: ev.description ?? '',
+          retractCondition: ev.retractCondition ?? null,
           proposedBy: ev.author,
           timestamp: ev.timestamp,
           votes: {},
           status: 'open',
+          missingVoters: [],
         };
-        state.proposals[ev.proposalId].votes[ev.author] = {
-          vote: 'AGREE',
-          reason: 'Proposer',
-          timestamp: ev.timestamp,
-        };
-        if (ev.author && !state.roster[ev.author]) {
-          state.roster[ev.author] = { name: ev.author, role: '', stance: null, joinedAt: ev.timestamp };
+        ensureRoster(ev.author, ev.timestamp);
+        if (ev.author !== 'moderator' && state.roster[ev.author]?.voting !== false) {
+          state.proposals[ev.proposalId].votes[ev.author] = {
+            vote: 'AGREE',
+            reason: 'Proposer',
+            doubt: null,
+            timestamp: ev.timestamp,
+          };
         }
         break;
 
@@ -212,13 +316,30 @@ function projectBoard(events) {
           state.proposals[ev.proposalId].votes[ev.agent] = {
             vote: ev.vote,
             reason: ev.reason ?? null,
+            doubt: ev.doubt ?? null,
             timestamp: ev.timestamp,
           };
         }
-        if (ev.agent && !state.roster[ev.agent]) {
-          state.roster[ev.agent] = { name: ev.agent, role: '', stance: null, joinedAt: ev.timestamp };
-        }
+        ensureRoster(ev.agent, ev.timestamp);
         break;
+
+      case 'verification_posted': {
+        state.verifications.push({
+          id: ev.verificationId ?? `V${state.verifications.length + 1}`,
+          taskId: ev.taskId ?? null,
+          reviewer: ev.reviewer,
+          status: ev.status,
+          tool: ev.tool ?? null,
+          summary: ev.summary ?? '',
+          timestamp: ev.timestamp,
+        });
+        if (ev.status === 'FAILED') {
+          const key = ev.taskId ?? '__global__';
+          state.taskFailCounts[key] = (state.taskFailCounts[key] ?? 0) + 1;
+        }
+        ensureRoster(ev.reviewer, ev.timestamp);
+        break;
+      }
 
       case 'board_resolved':
         state.status = 'resolved';
@@ -237,79 +358,171 @@ function projectBoard(events) {
     }
   }
 
-  const rosterNames = Object.keys(state.roster);
+  // Derive proposal statuses strictly from active voting roster members
+  const activeVoters = Object.values(state.roster)
+    .filter((r) => r.voting !== false)
+    .map((r) => r.name);
+  const voterSet = new Set(activeVoters);
+  const isSoloPlan = state.mode === 'plan' && activeVoters.length === 1;
+
   for (const p of Object.values(state.proposals)) {
-    if (state.status === 'resolved') break;
-    const agreeVotes = Object.values(p.votes).filter((v) => v.vote === 'AGREE');
-    if (rosterNames.length > 0 && agreeVotes.length >= rosterNames.length) {
-      p.status = 'accepted';
-    } else if (Object.values(p.votes).some((v) => v.vote === 'DISAGREE')) {
+    const activeVotes = Object.entries(p.votes).filter(([agent]) => voterSet.has(agent));
+    const agreeCount = activeVotes.filter(([, v]) => v.vote === 'AGREE').length;
+    const hasDispute = activeVotes.some(([, v]) => v.vote === 'DISAGREE' || v.vote === 'DISSENT');
+    p.missingVoters = activeVoters.filter((v) => !p.votes[v]);
+
+    if (hasDispute) {
       p.status = 'disputed';
+    } else if (activeVoters.length > 0 && agreeCount >= activeVoters.length) {
+      if (isSoloPlan && p.votes.moderator?.vote !== 'AGREE') {
+        p.status = 'awaiting_moderator';
+        p.missingVoters = ['moderator'];
+      } else {
+        p.status = 'accepted';
+      }
+    } else {
+      p.status = 'open';
     }
   }
 
   return state;
 }
 
+function getUnresolvedFailedVerifications(state) {
+  const latestByScope = new Map();
+  for (const v of state.verifications) {
+    if (v.status === 'SIGN_OFF') continue;
+    const key = v.taskId ?? '__global__';
+    latestByScope.set(key, v);
+  }
+  const unresolved = [];
+  for (const [scope, v] of latestByScope.entries()) {
+    if (v.status === 'FAILED') {
+      unresolved.push({ scope: scope === '__global__' ? 'board' : scope, id: v.id, summary: v.summary });
+    }
+  }
+  return unresolved;
+}
+
+// ---- Guard Helpers -------------------------------------------------------------------------
+
+function assertBoardMutable(state, { allowWhenPaused = false, allowWhenDeadlock = false, bypassEventCap = false } = {}) {
+  if (state.status === 'resolved') {
+    fail(`Board "${state.topic}" is already resolved (${state.outcome}); no further mutations allowed.`);
+  }
+  if (state.status === 'paused' && !allowWhenPaused) {
+    fail(`Board "${state.topic}" is paused; moderator/coordinator must run "board-resume" first.`);
+  }
+  if (state.status === 'deadlock' && !allowWhenDeadlock) {
+    fail(
+      `Board "${state.topic}" is in deadlock (${state.deadlockReason ?? 'limit reached'}). Resolve via "resolve-board" or resume via "board-resume --extend-cycles <K>".`,
+    );
+  }
+  if (!bypassEventCap && state.max_events && state.eventCount >= state.max_events) {
+    fail(
+      `Event budget reached (${state.eventCount}/${state.max_events}). Escalate to moderator: run "resolve-board" or "board-resume --extend-events <K>".`,
+    );
+  }
+}
+
+function assertCanJoinRoster(state, agent) {
+  if (!agent || agent === 'moderator') return;
+  if (state.roster[agent]) return;
+  if (state.max_agents && Object.keys(state.roster).length >= state.max_agents) {
+    fail(`Team limit (${state.max_agents} active agents) reached; cannot add "${agent}".`);
+  }
+}
+
+function nextId(existingIds, prefix) {
+  const re = new RegExp(`^${prefix}(\\d+)$`);
+  let maxNum = 0;
+  for (const id of existingIds) {
+    const m = re.exec(id);
+    if (m) maxNum = Math.max(maxNum, Number(m[1]));
+  }
+  return `${prefix}${maxNum + 1}`;
+}
+
+// ---- Markdown Renderer ---------------------------------------------------------------------
+
 function renderBoardToMarkdown(state, topicPath) {
   const lines = [];
   const title = path.basename(topicPath).replace(/\.[^./]+$/, '');
   lines.push(`# Blackboard: ${title}\n`);
   const maxInfo = state.max_agents ? ` | **Max Agents:** ${state.max_agents}` : '';
-  lines.push(`> **Mode:** \`${state.mode}\` | **Status:** \`${state.status}\` | **Coordinator:** ${state.coordinator ? `**${state.coordinator}**` : '—'}${maxInfo} | **Events:** ${state.eventCount}`);
-  if (state.resolved_at) {
-    lines.push(`> **Outcome:** \`${state.outcome}\` | **Resolved At:** ${state.resolved_at}`);
-  }
+  lines.push(
+    `> **Mode:** \`${state.mode}\` | **Status:** \`${state.status}\` | **Coordinator:** ${state.coordinator ? `**${state.coordinator}**` : '—'}${maxInfo} | **Events:** ${state.eventCount}/${state.max_events} | **Max QA Cycles:** ${state.max_cycles}`,
+  );
+  if (state.question) lines.push(`> **Question / Goal:** ${state.question}`);
+  if (state.deadlockReason) lines.push(`> **Deadlock:** ${state.deadlockReason}`);
+  if (state.resolved_at) lines.push(`> **Outcome:** \`${state.outcome}\` | **Resolved At:** ${state.resolved_at}`);
   lines.push('');
 
-  lines.push('## 👥 Roster\n');
+  lines.push('## Roster\n');
   const rosterEntries = Object.values(state.roster);
   if (rosterEntries.length === 0) {
     lines.push('*No agents registered yet.*\n');
   } else {
-    lines.push('| Agent | Role | Stance | Joined |');
-    lines.push('| :--- | :--- | :--- | :--- |');
+    lines.push('| Agent | Role | Voting | Stance | Joined |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- |');
     for (const r of rosterEntries) {
-      lines.push(`| **${r.name}** | ${r.role || '—'} | ${r.stance || '—'} | ${r.joinedAt || '—'} |`);
+      lines.push(
+        `| **${escapeTableCell(r.name)}** | ${escapeTableCell(r.role)} | ${r.voting === false ? 'observer' : 'voter'} | ${escapeTableCell(r.stance)} | ${escapeTableCell(r.joinedAt)} |`,
+      );
     }
     lines.push('');
   }
 
-  lines.push('## 📋 Tasks\n');
+  lines.push('## Tasks\n');
   const taskEntries = Object.values(state.tasks);
   if (taskEntries.length === 0) {
     lines.push('*No tasks posted yet.*\n');
   } else {
-    lines.push('| ID | Title | Assigned To | Status | Result / Summary |');
-    lines.push('| :--- | :--- | :--- | :--- | :--- |');
+    lines.push('| ID | Title | Assigned To | Overlap | Status | Result / Summary |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
     for (const t of taskEntries) {
-      const statusIcon = t.status === 'completed' ? '✅ completed' : t.status === 'in_progress' ? '⚡ in_progress' : t.status === 'claimed' ? '📌 claimed' : '⏳ open';
-      lines.push(`| \`${t.id}\` | ${t.title} | ${t.assignedTo ? `**${t.assignedTo}**` : '—'} | ${statusIcon} | ${t.result || '—'} |`);
+      lines.push(
+        `| \`${t.id}\` | ${escapeTableCell(t.title)} | ${t.assignedTo ? `**${escapeTableCell(t.assignedTo)}**` : '—'} | ${escapeTableCell(t.overlap)} | \`${t.status}\` | ${escapeTableCell(t.result)} |`,
+      );
     }
     lines.push('');
   }
 
   if (state.findings.length > 0) {
-    lines.push('## 🔍 Findings\n');
-    lines.push('| ID | Task | Severity | Location | Title & Description | Author |');
-    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+    lines.push('## Findings\n');
+    lines.push('| ID | Task | Severity | Evidence | Location | Title & Description | Author |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- | :--- |');
     for (const f of state.findings) {
       const loc = f.file ? (f.line ? `\`${f.file}:${f.line}\`` : `\`${f.file}\``) : '—';
-      const desc = f.description ? `<br>*${f.description}*` : '';
-      lines.push(`| \`${f.id}\` | ${f.taskId ? `\`${f.taskId}\`` : '—'} | \`${f.severity}\` | ${loc} | **${f.title}**${desc} | **${f.author}** |`);
+      const desc = f.description ? `<br>*${escapeTableCell(f.description)}*` : '';
+      const evTag = f.evidence ? `\`[${f.evidence}]\`` : '—';
+      lines.push(
+        `| \`${f.id}\` | ${f.taskId ? `\`${f.taskId}\`` : '—'} | \`${f.severity}\` | ${evTag} | ${loc} | **${escapeTableCell(f.title)}**${desc} | **${escapeTableCell(f.author)}** |`,
+      );
+    }
+    lines.push('');
+  }
+
+  const blindEntries = Object.values(state.blindSubmissions);
+  if (blindEntries.length > 0) {
+    lines.push(`## Blind Submissions (${state.blindRevealed ? 'revealed' : 'sealed'})\n`);
+    lines.push('| Agent | File | SHA-256 (prefix) | Submitted |');
+    lines.push('| :--- | :--- | :--- | :--- |');
+    for (const b of blindEntries) {
+      lines.push(`| **${escapeTableCell(b.agent)}** | \`${escapeTableCell(b.file)}\` | \`${b.hash.slice(0, 12)}\` | ${escapeTableCell(b.submittedAt)} |`);
     }
     lines.push('');
   }
 
   if (Object.keys(state.proposals).length > 0) {
-    lines.push('## ⚖️ Proposals & Consensus\n');
+    lines.push('## Proposals & Consensus\n');
     for (const p of Object.values(state.proposals)) {
       lines.push(`### Proposal \`${p.id}\`: ${p.title}`);
       lines.push(`- **Proposed by:** **${p.proposedBy}** at ${p.timestamp}`);
       lines.push(`- **Status:** \`${p.status}\``);
-      if (p.description) {
-        lines.push(`- **Description:** ${p.description}`);
-      }
+      if (p.missingVoters.length > 0) lines.push(`- **Missing Votes:** ${p.missingVoters.join(', ')}`);
+      if (p.description) lines.push(`- **Description:** ${p.description}`);
+      if (p.retractCondition) lines.push(`- **Retract Condition:** ${p.retractCondition}`);
       lines.push('- **Votes:**');
       const votes = Object.entries(p.votes);
       if (votes.length === 0) {
@@ -317,15 +530,28 @@ function renderBoardToMarkdown(state, topicPath) {
       } else {
         for (const [agent, v] of votes) {
           const reason = v.reason ? ` (*${v.reason}*)` : '';
-          lines.push(`  - **${agent}**: \`${v.vote}\`${reason}`);
+          const doubt = v.doubt ? ` [Residual doubt: ${v.doubt}]` : '';
+          lines.push(`  - **${agent}**: \`${v.vote}\`${reason}${doubt}`);
         }
       }
       lines.push('');
     }
   }
 
+  if (state.verifications.length > 0) {
+    lines.push('## Runtime Verification\n');
+    lines.push('| ID | Task | Reviewer | Status | Tool | Summary |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+    for (const v of state.verifications) {
+      lines.push(
+        `| \`${v.id}\` | ${v.taskId ? `\`${v.taskId}\`` : '—'} | **${escapeTableCell(v.reviewer)}** | \`${v.status}\` | ${escapeTableCell(v.tool)} | ${escapeTableCell(v.summary)} |`,
+      );
+    }
+    lines.push('');
+  }
+
   if (state.notes.length > 0) {
-    lines.push('## 📝 Notes & Discussion\n');
+    lines.push('## Notes & Discussion\n');
     for (const n of state.notes) {
       lines.push(`- **[${n.timestamp}] ${n.author}:** ${n.text}`);
     }
@@ -334,690 +560,223 @@ function renderBoardToMarkdown(state, topicPath) {
 
   if (state.status === 'resolved') {
     lines.push('---\n');
-    lines.push('## 🏁 Final Resolution\n');
+    lines.push('## Final Resolution\n');
     lines.push(`- **Outcome:** \`${state.outcome}\``);
     lines.push(`- **Resolved At:** ${state.resolved_at}`);
-    if (state.summary) {
-      lines.push(`- **Summary:**\n\n${state.summary}\n`);
-    }
+    if (state.summary) lines.push(`- **Summary:**\n\n${state.summary}\n`);
   }
 
   return lines.join('\n');
 }
 
-// ---- Sperre + atomares Schreiben -----------------------------------------------------------
-
-function withLock(pidPath, fn) {
-  const lockPath = `${pidPath}.lock`;
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  let fd;
-  try {
-    fd = fs.openSync(lockPath, 'wx');
-  } catch {
-    const age = Date.now() - fs.statSync(lockPath).mtimeMs;
-    fail(`Sperre ${lockPath} gehalten (Alter ${Math.round(age / 1000)}s). ` +
-      (age > LOCK_STALE_MS ? 'Veraltet — falls kein Zug läuft, Datei löschen.' : 'Ein anderer Zug läuft — warten.'));
-  }
-  fs.writeSync(fd, `${process.pid} ${now()}\n`);
-  fs.closeSync(fd);
-  try {
-    return fn();
-  } finally {
-    fs.rmSync(lockPath, { force: true });
-  }
-}
-
-function load(pidPath) {
-  if (!fs.existsSync(pidPath)) fail(`${pidPath} existiert nicht (zuerst "init" bzw. "invite").`);
-  const s = JSON.parse(fs.readFileSync(pidPath, 'utf8'));
-  s.mode ??= 'plan';
-  s.outcome ??= null;
-  s.consensus ??= { reached: false, proposal_id: null, proposed_by: null, signatures: [] };
-  return s;
-}
-
-function save(pidPath, s) {
-  const errs = validate(s);
-  if (errs.length) fail(`Invariante verletzt, nichts geschrieben: ${errs.join('; ')}`);
-  s.revision += 1;
-  const tmp = `${pidPath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n');
-  fs.renameSync(tmp, pidPath);
-}
-
-function log(s, agent, action, extra = {}) {
-  s.history.push({ round: s.current_round, agent, action, ...extra, timestamp: now() });
-}
-
-function validate(s) {
-  const errs = [];
-  if (!Number.isInteger(s.revision) || s.revision < 0) errs.push('revision ungültig');
-  if (!['plan', 'decide'].includes(s.mode)) errs.push(`mode ungültig: ${s.mode}`);
-  const names = s.roster.map((r) => r.name);
-  if (new Set(names).size !== names.length) errs.push('Roster-Namen nicht eindeutig');
-  const expected = s.roster[s.turn_index]?.name ?? null;
-  if (s.active_agent !== expected) errs.push(`active_agent (${s.active_agent}) ≠ roster[turn_index] (${expected})`);
-  if (s.status === 'working' && !s.active_agent) errs.push('working ohne active_agent');
-  return errs;
-}
-
-const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
-const blindPath = (pidPath, agent) => `${pidPath.replace(/\.pid$/, '')}.blind.${agent}.md`;
-const blindHash = (s, agent) => s.history.findLast((h) => h.action === 'blind_submitted' && h.agent === agent)?.hash;
-
-const soloPlan = (s) => s.mode === 'plan' && s.roster.length === 1;
-
-function mustBeActive(s, agent, needStatus = 'working') {
-  if (s.active_agent !== agent) fail(`${agent} ist nicht dran (aktiv: ${s.active_agent}).`);
-  if (s.status !== needStatus) fail(`Status ist "${s.status}", erwartet "${needStatus}".`);
-}
-
-function out(s, extra = {}) {
-  console.log(JSON.stringify({
-    status: s.status, round: `${s.current_round}/${s.max_rounds}`, active_agent: s.active_agent,
-    revision: s.revision, outcome: s.outcome, timestamp: s.history.at(-1)?.timestamp, ...extra,
-  }, null, 2));
-}
-
-// ---- Handover (Section 5, Step 3) ----------------------------------------------------------
-
-function handover(s, agent, skipLimit = false) {
-  const n = s.roster.length;
-  const turns = s.history.filter((h) => h.action === 'turn_completed');
-  if (s.mode === 'decide' && turns.length >= n && turns.slice(-n).every((h) => h.novelty === false)) {
-    s.status = 'deadlock';
-    log(s, agent, 'deadlock_stalled');
-    return { deadlock: 'stalled' };
-  }
-  const next = (s.turn_index + 1) % n;
-  if (next === 0) s.current_round += 1;
-  if (!skipLimit && s.current_round > s.max_rounds) {
-    const c = s.consensus;
-    const open = c.proposal_id && !c.reached;
-    // Spec 5 Step 3 (Unterschriftsrunde): Das Limit ruht, bis jedes andere Roster-Mitglied nach dem Vorschlag
-    // einen Zug hatte — aber nur für einen Vorschlag, der innerhalb des Limits gestellt wurde (sonst Endlos-Kette).
-    const at = s.history.findLastIndex((h) => h.action === 'proposal' && h.proposal === c.proposal_id);
-    const proposedInRound = at >= 0 ? s.history[at].round : Infinity;
-    const hadTurn = new Set(s.history.slice(at + 1).filter((h) => h.action === 'turn_completed').map((h) => h.agent));
-    const missing = s.roster.filter((r) => r.name !== c.proposed_by && !hadTurn.has(r.name));
-    if (open && missing.length && proposedInRound <= s.max_rounds) {
-      if (c.grace_for !== c.proposal_id) {
-        c.grace_for = c.proposal_id;
-        log(s, agent, 'signing_round_granted', { proposal: c.proposal_id });
-      }
-    } else {
-      s.status = 'deadlock';
-      log(s, agent, 'deadlock_round_limit');
-      return { deadlock: 'round_limit' };
-    }
-  }
-  s.turn_index = next;
-  s.active_agent = s.roster[next].name;
-  s.status = s.consensus.reached && s.status === 'consensus_reached' ? 'consensus_reached' : 'idle';
-  return {};
-}
-
-// ---- Befehle -------------------------------------------------------------------------------
+// ---- Command Handlers (return plain objects; CLI wrapper prints JSON) ----------------------
 
 const commands = {
-  init(pidPath, pos, opt) {
-    if (fs.existsSync(pidPath)) fail(`${pidPath} existiert bereits.`);
-    const mode = opt.mode ?? 'plan';
-    if (!['plan', 'decide'].includes(mode)) fail('--mode plan|decide');
-    const s = {
-      protocol_version: '1.1', mode,
-      topic_file: pidPath.replace(/\.pid$/, '.md'), pid_file: pidPath,
-      revision: 0, max_rounds: Number(opt['max-rounds'] ?? 5), current_round: 1, turn_index: 0,
-      active_agent: null, status: 'waiting_for_moderator', paused_agent: null, roster: [],
-      consensus: { reached: false, proposal_id: null, proposed_by: null, signatures: [] },
-      outcome: null, history: [], custom_data: {},
-    };
-    log(s, 'moderator', 'session_initialized');
-    save(pidPath, s);
-    if (!opt._quiet) out(s);
-  },
-
-  invite(pidPath, pos, opt) {
-    if (!fs.existsSync(pidPath)) commands.init(pidPath, [], { ...opt, _quiet: true });
-    const s = load(pidPath);
-    // Ohne Namen: erster freier Standardname (Alice, Bob, Charly, Dave, Erin, Frank).
-    const name = pos[0] ?? DEFAULT_NAMES.find((n) => !s.roster.some((r) => r.name === n));
-    if (!name) fail('Alle Standardnamen (Alice … Frank) sind vergeben — bitte einen Namen angeben: invite <topic> <AgentName>');
-    if (s.roster.some((r) => r.name === name)) return out(s, { name, roster: s.roster.map((r) => r.name), note: `${name} bereits registriert` });
-    if (!['waiting_for_moderator', 'idle', 'paused', 'consensus_reached'].includes(s.status)) {
-      fail(`Spät-Einstieg nur bei idle/paused, Status ist "${s.status}".`);
-    }
-    const entry = { name, role: opt.role ?? '', channel: opt.channel ?? 'manual' };
-    if (opt.stance) entry.stance = String(opt.stance);
-    if (entry.channel === 'unix_signal') {
-      if (!opt.pid) fail('channel unix_signal braucht --pid <OS-PID>');
-      entry.pid = Number(opt.pid);
-    }
-    s.roster.push(entry);
-    if (s.roster.length === 1) { s.turn_index = 0; s.active_agent = name; }
-    log(s, name, 'agent_invited');
-    save(pidPath, s);
-    out(s, { name, roster: s.roster.map((r) => r.name) });
-  },
-
-  start(pidPath, pos) {
-    const s = load(pidPath);
-    if (s.status !== 'waiting_for_moderator') fail(`start nur bei waiting_for_moderator, Status ist "${s.status}".`);
-    if (s.roster.length < 1) fail('Mindestens 1 Agent nötig.');
-    const idx = pos[0] ? s.roster.findIndex((r) => r.name === pos[0]) : 0;
-    if (idx < 0) fail(`Starter ${pos[0]} nicht im Roster.`);
-    s.turn_index = idx; s.active_agent = s.roster[idx].name; s.current_round = 1; s.status = 'working';
-    log(s, s.active_agent, 'session_started');
-    save(pidPath, s);
-    out(s);
-  },
-
-  'begin-turn'(pidPath, pos) {
-    const s = load(pidPath);
-    const agent = pos[0];
-    if (BLOCKED_BEGIN.includes(s.status) || (s.mode === 'decide' && s.status === 'consensus_reached')) {
-      fail(`Kein Zug möglich: Status "${s.status}" (Statuszeile: Waiting).`);
-    }
-    if (s.active_agent !== agent) fail(`${agent} ist nicht dran (aktiv: ${s.active_agent}) — Waiting.`);
-    // Läuft der Zug schon, darf nur der frisch übergebene Zug (nach start/resume) betreten werden.
-    const last = s.history.at(-1)?.action;
-    if (s.status === 'working' && !['session_started', 'session_resumed_by_moderator'].includes(last)) {
-      fail(`Zug von ${agent} läuft bereits. Ist die Instanz abgestürzt: pause, dann resume --agent ${agent}.`);
-    }
-    s.status = 'working';
-    log(s, agent, 'turn_started');
-    save(pidPath, s);
-    out(s);
-  },
-
-  'end-turn'(pidPath, pos, opt) {
-    const s = load(pidPath);
-    const agent = pos[0];
-    if (s.active_agent !== agent) fail(`${agent} ist nicht dran (aktiv: ${s.active_agent}).`);
-    if (s.status !== 'working') fail(`Status ist "${s.status}", erwartet "working" (begin-turn vergessen oder Moderator-Eingriff).`);
-    if (s.mode === 'decide' && opt.novelty === undefined) fail('Modus decide: --novelty true|false ist Pflicht.');
-    if (s.mode === 'decide' && s.roster.length > 1 && s.current_round === 1 && !blindHash(s, agent)) {
-      fail('Runde 1 (decide) ist blind: zuerst blind <topic> <Agent> (Beitrag in <topic>.blind.<Agent>.md).');
-    }
-    log(s, agent, 'turn_completed', opt.novelty === undefined ? {} : { novelty: opt.novelty === 'true' });
-    let result = {};
-    if (opt.consensus) {
-      const c = s.consensus;
-      const required = s.roster.map((r) => r.name);
-      if (soloPlan(s)) required.push('moderator'); // Selbst-Planung: Moderator ist zweiter Teilnehmer (--approve)
-      const missing = required.filter((n) => !c.signatures.includes(n));
-      if (!c.proposal_id || missing.length) fail(`Konsens nicht belegt: Vorschlag ${c.proposal_id}, es fehlen Unterschriften von: ${missing.join(', ') || '—'}`);
-      c.reached = true; s.status = 'consensus_reached'; s.outcome = 'CONSENSUS';
-      log(s, agent, 'consensus_reached', { proposal: c.proposal_id });
-      if (s.mode === 'decide') { save(pidPath, s); return out(s, { next: 'Endzustand — der Ergebnis-Block (10.6) muss im Topic-Dokument stehen (vorher schreiben, danach sind keine Züge mehr möglich)' }); }
-    }
-    result = handover(s, agent, Boolean(opt.consensus)); // Konsenszug ist vom Limit ausgenommen
-    save(pidPath, s);
-    out(s, { ...result, handoff: s.status === 'deadlock' ? null : `/collaborate --invite ${s.active_agent} ${topic}` });
-  },
-
-  propose(pidPath, pos) {
-    const s = load(pidPath);
-    const [agent, id] = pos;
-    mustBeActive(s, agent);
-    if (!id) fail('propose <topic> <Agent> <P<n>>');
-    if (s.history.some((h) => h.action === 'proposal' && h.proposal === id)) fail(`Vorschlags-ID ${id} wurde schon verwendet.`);
-    s.consensus = { reached: false, proposal_id: id, proposed_by: agent, signatures: [agent] };
-    log(s, agent, 'proposal', { proposal: id });
-    save(pidPath, s);
-    out(s, { proposal: id });
-  },
-
-  sign(pidPath, pos) {
-    const s = load(pidPath);
-    const agent = pos[0];
-    mustBeActive(s, agent);
-    const c = s.consensus;
-    if (!c.proposal_id) fail('Kein offener Vorschlag.');
-    if (!c.signatures.includes(agent)) c.signatures.push(agent);
-    log(s, agent, 'signed', { proposal: c.proposal_id });
-    save(pidPath, s);
-    const missing = s.roster.filter((r) => !c.signatures.includes(r.name)).map((r) => r.name);
-    out(s, { proposal: c.proposal_id, missing });
-  },
-
-  blind(pidPath, pos) {
-    const s = load(pidPath);
-    const agent = pos[0];
-    if (s.mode !== 'decide' || s.roster.length < 2) fail('blind gilt nur im Modus decide mit mindestens 2 Agenten.');
-    if (s.current_round !== 1) fail('Blind-Beiträge gibt es nur in Runde 1.');
-    mustBeActive(s, agent);
-    const file = blindPath(pidPath, agent);
-    if (!fs.existsSync(file)) fail(`${file} fehlt — zuerst den Blind-Beitrag dort schreiben.`);
-    if (blindHash(s, agent)) fail(`${agent} hat bereits eingereicht (Hash festgeschrieben).`);
-    const hash = sha(fs.readFileSync(file, 'utf8'));
-    log(s, agent, 'blind_submitted', { hash });
-    save(pidPath, s);
-    out(s, { committed: hash.slice(0, 12) });
-  },
-
-  reveal(pidPath, pos) {
-    const s = load(pidPath);
-    const agent = pos[0];
-    mustBeActive(s, agent);
-    if (s.mode !== 'decide' || s.current_round !== 1) fail('reveal nur in Runde 1 (decide).');
-    if (agent !== s.roster.at(-1).name) fail(`Aufdecken darf nur der letzte Agent der Rotation (${s.roster.at(-1).name}).`);
-    const parts = [];
-    for (const r of s.roster) {
-      const hash = blindHash(s, r.name);
-      if (!hash) fail(`${r.name} hat keinen Blind-Beitrag eingereicht.`);
-      const text = fs.readFileSync(blindPath(pidPath, r.name), 'utf8');
-      if (sha(text) !== hash) fail(`${r.name}: Blind-Datei wurde nach dem Einreichen verändert (Hash stimmt nicht).`);
-      parts.push(`## Round 1: ${r.name} (blind)\n\n${text.trim()}\n`);
-    }
-    log(s, agent, 'blind_revealed');
-    save(pidPath, s);
-    console.log(parts.join('\n'));
-  },
-
-  approve(pidPath, pos) {
-    const s = load(pidPath);
-    if (!soloPlan(s)) fail('approve gilt nur im Modus plan mit genau 1 Agent (Selbst-Planung); sonst unterschreiben die Agenten.');
-    if (['terminated', 'waiting_for_moderator'].includes(s.status)) fail(`approve nicht möglich im Status "${s.status}".`);
-    const c = s.consensus;
-    if (!c.proposal_id || c.reached) fail('Kein offener Vorschlag.');
-    if (pos[0] && pos[0] !== c.proposal_id) fail(`Offener Vorschlag ist ${c.proposal_id}, nicht ${pos[0]}.`);
-    if (!c.signatures.includes('moderator')) c.signatures.push('moderator');
-    const ts = now();
-    s.history.push({ round: s.current_round, agent: 'moderator', action: 'moderator_approval', proposal: c.proposal_id, timestamp: ts });
-    save(pidPath, s);
-    console.log(`[MODERATOR_APPROVAL ${c.proposal_id} ${ts}]`);
-  },
-
-  pause(pidPath) {
-    const s = load(pidPath);
-    if (['paused', 'terminated'].includes(s.status)) return out(s, { note: 'No-op (bereits ' + s.status + ')' });
-    if (s.status === 'waiting_for_moderator') fail('pause erst nach start (nichts zu pausieren).');
-    s.paused_agent = s.active_agent; s.status = 'paused';
-    log(s, s.active_agent, 'session_paused_by_moderator');
-    save(pidPath, s);
-    out(s, { paused_agent: s.paused_agent });
-  },
-
-  resume(pidPath, pos, opt) {
-    const s = load(pidPath);
-    if (s.status !== 'paused') return out(s, { note: 'No-op (nicht pausiert)' });
-    s.status = opt.agent && opt.agent === s.paused_agent ? 'working' : 'idle';
-    s.active_agent = s.paused_agent;
-    s.turn_index = s.roster.findIndex((r) => r.name === s.paused_agent);
-    log(s, s.active_agent, 'session_resumed_by_moderator');
-    save(pidPath, s);
-    out(s);
-  },
-
-  stop(pidPath, pos, opt) {
-    const s = load(pidPath);
-    if (s.status === 'terminated') return out(s, { note: 'No-op (bereits terminated)' });
-    const before = s.status;
-    s.status = 'terminated';
-    if (opt.outcome) {
-      if (opt.outcome === 'MAJORITY_WITH_DISSENT') {
-        const c = s.consensus;
-        const votes = c.signatures.filter((n) => s.roster.some((r) => r.name === n)).length;
-        if (s.mode !== 'decide' || before !== 'deadlock' || !c.proposal_id) fail('MAJORITY_WITH_DISSENT nur im Modus decide, Status deadlock, mit offenem Vorschlag.');
-        if (votes * 2 <= s.roster.length) fail(`Keine Mehrheit: ${votes} von ${s.roster.length} haben unterschrieben (> 50 % nötig).`);
-      } else if (opt.outcome !== 'NO_CONSENSUS') {
-        fail('stop --outcome erlaubt nur NO_CONSENSUS oder MAJORITY_WITH_DISSENT (Entscheidung des Moderators: decide).');
-      }
-      s.outcome = String(opt.outcome);
-    }
-    else if (!s.outcome && !s.consensus.reached) s.outcome = s.mode === 'decide' ? 'NO_CONSENSUS' : null;
-    log(s, s.active_agent, 'session_terminated_by_moderator');
-    save(pidPath, s);
-    out(s);
-  },
-
-  decide(pidPath, pos) {
-    const s = load(pidPath);
-    if (s.status === 'terminated') fail('Session ist bereits beendet.');
-    if (!pos[0]) fail('decide <topic> "<Entscheidung>"');
-    s.status = 'terminated'; s.outcome = 'MODERATOR_DECISION';
-    log(s, 'moderator', 'moderator_decision', { text: pos[0] });
-    save(pidPath, s);
-    out(s, { next: 'Ergebnis-Block schreiben (10.6)' });
-  },
-
-  extend(pidPath, pos) {
-    const s = load(pidPath);
-    const k = Number(pos[0]);
-    if (!Number.isInteger(k) || k < 1) fail('extend <topic> <Runden>');
-    s.max_rounds += k;
-    if (s.status === 'deadlock') s.status = 'idle';
-    log(s, 'moderator', 'rounds_extended', { by: k });
-    save(pidPath, s);
-    out(s);
-  },
-
-  note(pidPath, pos) {
-    const s = load(pidPath);
-    if (!pos[0]) fail('note <topic> "<Text>"');
-    const ts = now();
-    s.history.push({ round: s.current_round, agent: 'moderator', action: 'moderator_note', timestamp: ts });
-    save(pidPath, s);
-    console.log(`[MODERATOR_NOTE ${ts}] ${pos[0]}`);
-  },
-
-  kick(pidPath, pos) {
-    const s = load(pidPath);
-    const name = pos[0];
-    const old = s.roster.findIndex((r) => r.name === name);
-    if (old < 0) fail(`${name} nicht im Roster.`);
-    const wasActive = s.active_agent === name;
-    const prev = s.active_agent;
-    const nextName = s.roster[(old + 1) % s.roster.length].name;
-    const wrapped = wasActive && old === s.roster.length - 1;
-    s.roster.splice(old, 1);
-    s.consensus.signatures = s.consensus.signatures.filter((n) => n !== name);
-    const orphan = s.consensus.proposed_by === name && s.consensus.proposal_id && !s.consensus.reached;
-    if (orphan) s.consensus = { reached: false, proposal_id: null, proposed_by: null, signatures: [] };
-    let extra = {};
-    if (s.roster.length === 0) {
-      s.status = 'terminated'; s.active_agent = null; s.turn_index = 0;
-    } else if (wasActive) {
-      s.turn_index = s.roster.findIndex((r) => r.name === nextName);
-      s.active_agent = nextName; s.status = 'idle';
-      if (wrapped) {
-        s.current_round += 1;
-        if (s.current_round > s.max_rounds) { s.status = 'deadlock'; extra = { deadlock: 'round_limit' }; }
-      }
-    } else {
-      s.turn_index = s.roster.findIndex((r) => r.name === prev);
-    }
-    log(s, 'moderator', 'agent_kicked_by_moderator', { removed: name, case: wasActive ? 'B' : 'A', ...(orphan ? { withdrawn_proposal: true } : {}) });
-    save(pidPath, s);
-    out(s, extra);
-  },
-
-  // Rolling Archive (SKILL.md Abschnitt 5, Step 2): verschiebt `## Round <n>`-Abschnitte mit n <= --upto
-  // (Standard: current_round - 2) wörtlich nach <topic>.archive.md und lässt eine Stub-Zeile stehen.
-  // Verbatim und idempotent; der Abschnitt mit dem offenen Vorschlag bleibt stehen (zum Unterschreiben).
-  // Läuft nur im eigenen Zug des aktiven Agenten (nach begin-turn) — dann schreibt sonst niemand ins Dokument.
-  archive(pidPath, pos, opt) {
-    const s = load(pidPath);
-    const topicPath = s.topic_file;
-    if (!fs.existsSync(topicPath)) fail(`${topicPath} existiert nicht.`);
-    const upto = opt.upto === undefined ? s.current_round - 2 : Number(opt.upto);
-    if (!Number.isInteger(upto)) fail('--upto <N> erwartet eine ganze Zahl.');
-    const c = s.consensus;
-    const openId = c.proposal_id && !c.reached ? c.proposal_id : null;
-    const openProposal = openId && new RegExp(`\\[(CONSENSUS|DECISION)_PROPOSAL: ?${openId}\\b`);
-
-    const lines = fs.readFileSync(topicPath, 'utf8').split('\n');
-    const sections = []; // { start, end } je `## `-Abschnitt; Fences (```) werden übersprungen
-    let fence = false;
-    lines.forEach((l, i) => {
-      if (/^\s*```/.test(l)) fence = !fence;
-      if (!fence && /^## /.test(l)) sections.push({ start: i, end: lines.length });
-      if (sections.length > 1 && sections.at(-1).start === i) sections.at(-2).end = i;
-    });
-
-    const archiveName = path.basename(topicPath).replace(/\.[^./]+$/, '') + '.archive.md';
-    const archivePath = path.join(path.dirname(topicPath), archiveName);
-    const moved = [];
-    const kept = [];
-    let cursor = 0;
-    for (const sec of sections) {
-      const m = /^## Round (\d+):/.exec(lines[sec.start]);
-      const body = lines.slice(sec.start, sec.end);
-      if (!m || Number(m[1]) > upto || (openProposal && openProposal.test(body.join('\n')))) continue;
-      kept.push(...lines.slice(cursor, sec.start), `## [ARCHIVED] ${lines[sec.start].slice(3)} → ${archiveName}`, '');
-      moved.push({ heading: lines[sec.start], body });
-      cursor = sec.end;
-    }
-    if (!moved.length) return out(s, { archived: 0, note: `nichts zu archivieren (upto=${upto})` });
-    kept.push(...lines.slice(cursor));
-
-    const header = fs.existsSync(archivePath) ? '' : `# Archive — ${path.basename(topicPath)}\n\nWörtlich aus dem Topic-Dokument verschobene Runden (collab.mjs archive). Beweiskräftig für [AGREED]/[OBJECTION] wie im Original.\n\n`;
-    fs.appendFileSync(archivePath, header + moved.map((x) => x.body.join('\n').replace(/\n+$/, '')).join('\n\n') + '\n\n');
-    const tmp = `${topicPath}.tmp`;
-    fs.writeFileSync(tmp, kept.join('\n'));
-    fs.renameSync(tmp, topicPath);
-    out(s, { archived: moved.length, sections: moved.map((x) => x.heading), bytes_moved: moved.reduce((n, x) => n + Buffer.byteLength(x.body.join('\n')), 0), archive: archivePath });
-  },
-
-  validate(pidPath) {
-    const errs = validate(load(pidPath));
-    if (errs.length) {
-      const e = new CollabError(`INVALID: ${errs.join('; ')}`);
-      e.exitCode = 2;
-      throw e;
-    }
-    console.log('OK');
-  },
-
-  async watch(pidPath, pos, opt) {
-    const agent = pos[0];
-    if (!agent) fail('watch <topic> <AgentName> [--timeout <Sekunden>] [--interval <ms>]');
-    const timeoutSec = opt.timeout !== undefined ? Number(opt.timeout) : 0;
-    const intervalMs = opt.interval !== undefined ? Number(opt.interval) : 1000;
-
-    const check = () => {
-      if (!fs.existsSync(pidPath)) return null;
-      try {
-        const s = load(pidPath);
-        if (s.status === 'terminated' || s.status === 'deadlock') {
-          return { done: true, event: 'session_ended', status: s.status, outcome: s.outcome, round: s.current_round };
-        }
-        if (s.active_agent === agent && ['idle', 'working'].includes(s.status)) {
-          return { done: true, event: 'turn_ready', agent, round: s.current_round, status: s.status, timestamp: now() };
-        }
-        return { done: false, active_agent: s.active_agent, status: s.status };
-      } catch {
-        return null;
-      }
-    };
-
-    const initial = check();
-    if (initial?.done) {
-      console.log(JSON.stringify(initial, null, 2));
-      return;
-    }
-
-    return new Promise((resolve, reject) => {
-      let timeoutTimer = null;
-      let intervalTimer = null;
-      let fsWatcher = null;
-      let dirWatcher = null;
-      let finished = false;
-
-      const cleanup = () => {
-        finished = true;
-        if (timeoutTimer) clearTimeout(timeoutTimer);
-        if (intervalTimer) clearInterval(intervalTimer);
-        if (fsWatcher) { try { fsWatcher.close(); } catch {} }
-        if (dirWatcher) { try { dirWatcher.close(); } catch {} }
-      };
-
-      const onStateChange = () => {
-        if (finished) return;
-        const res = check();
-        if (res?.done) {
-          cleanup();
-          console.log(JSON.stringify(res, null, 2));
-          resolve();
-        }
-      };
-
-      const dir = path.dirname(pidPath);
-      try {
-        if (fs.existsSync(dir)) {
-          dirWatcher = fs.watch(dir, (eventType, filename) => {
-            if (!filename || filename === path.basename(pidPath)) {
-              onStateChange();
-            }
-          });
-        }
-      } catch {}
-
-      try {
-        if (fs.existsSync(pidPath)) {
-          fsWatcher = fs.watch(pidPath, () => onStateChange());
-        }
-      } catch {}
-
-      intervalTimer = setInterval(onStateChange, intervalMs);
-
-      if (timeoutSec > 0) {
-        timeoutTimer = setTimeout(() => {
-          cleanup();
-          const lastState = check();
-          const err = new CollabError(`Timeout (${timeoutSec}s) beim Warten auf Zug von ${agent}. Aktueller Status: ${lastState?.status ?? 'unbekannt'}, aktiv: ${lastState?.active_agent ?? 'unbekannt'}`);
-          err.exitCode = 3;
-          reject(err);
-        }, timeoutSec * 1000);
-      }
-    });
-  },
-
   status() {
-    const dir = DEFAULT_DIR;
-    const pidFiles = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.pid')) : [];
+    const dir = getDefaultDir();
     const boardFiles = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.board.jsonl')) : [];
-    if (!pidFiles.length && !boardFiles.length) return console.log(`Keine Sessions in ${dir}.`);
-
-    if (pidFiles.length) {
-      console.log('### 🔄 Round-Robin Sessions (.pid)\n');
-      console.log('| Thema | Modus | Status | Runde | Aktiv | Letzter Eintrag |\n| :-- | :-- | :-- | :-- | :-- | :-- |');
-      for (const f of pidFiles) {
-        try {
-          const s = load(path.join(dir, f));
-          const last = s.history.at(-1)?.timestamp ?? '—';
-          console.log(`| ${f.replace(/\.pid$/, '')} | ${s.mode} | ${s.status} | ${s.current_round}/${s.max_rounds} | ${s.active_agent ?? '—'} | ${last} |`);
-        } catch {}
-      }
-      console.log('');
+    if (!boardFiles.length) {
+      console.log(`No active sessions in ${dir}.`);
+      return null;
     }
-
-    if (boardFiles.length) {
-      console.log('### 📋 Blackboard Sessions (.board.jsonl)\n');
-      console.log('| Thema | Modus | Status | Coordinator | Tasks (Offen/Gesamt) | Events | Letzter Eintrag |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |');
-      for (const f of boardFiles) {
-        try {
-          const boardPath = path.join(dir, f);
-          const events = readBoardEvents(boardPath);
-          const state = projectBoard(events);
-          const tasks = Object.values(state.tasks);
-          const openTasks = tasks.filter((t) => t.status !== 'completed').length;
-          const last = events.at(-1)?.timestamp ?? '—';
-          console.log(`| ${f.replace(/\.board\.jsonl$/, '')} | ${state.mode} | ${state.status} | ${state.coordinator ?? '—'} | ${openTasks}/${tasks.length} | ${events.length} | ${last} |`);
-        } catch {}
-      }
+    console.log('### Blackboard Sessions (.board.jsonl)\n');
+    console.log('| Topic | Mode | Status | Coordinator | Tasks (Open/Total) | Events | Last Event |\n| :-- | :-- | :-- | :-- | :-- | :-- | :-- |');
+    for (const f of boardFiles) {
+      try {
+        const bp = path.join(dir, f);
+        const events = readBoardEvents(bp);
+        const state = projectBoard(events);
+        const tasks = Object.values(state.tasks);
+        const openTasks = tasks.filter((t) => t.status !== 'completed').length;
+        const last = events.at(-1)?.timestamp ?? '—';
+        console.log(
+          `| ${f.replace(/\.board\.jsonl$/, '')} | ${state.mode} | ${state.status} | ${state.coordinator ?? '—'} | ${openTasks}/${tasks.length} | ${events.length}/${state.max_events} | ${last} |`,
+        );
+      } catch {}
     }
+    return null;
   },
 
   'board-init'(boardPath, pos, opt) {
-    if (fs.existsSync(boardPath)) fail(`${boardPath} existiert bereits.`);
+    if (fs.existsSync(boardPath)) fail(`${boardPath} already exists.`);
     const coordinator = pos[0] ?? opt.coordinator ?? null;
     const mode = opt.mode ?? 'plan';
+    if (!VALID_MODES.has(mode)) fail(`Invalid --mode "${mode}". Expected "plan" or "decide".`);
+
     const topic = path.basename(boardPath).replace(/\.board\.jsonl$/, '');
-    const max_agents = opt['max-agents'] ? Number(opt['max-agents']) : null;
+    const max_agents = opt['max-agents'] ? parsePositiveInt(opt['max-agents'], '--max-agents') : null;
+    const max_cycles = opt['max-cycles'] ? parsePositiveInt(opt['max-cycles'], '--max-cycles') : DEFAULT_MAX_CYCLES;
+    const max_events = opt['max-events'] ? parsePositiveInt(opt['max-events'], '--max-events') : DEFAULT_MAX_EVENTS;
+    const team = opt.team ? parseTeamSpec(opt.team) : [];
+
+    const initialMembers = new Set();
+    if (coordinator) initialMembers.add(coordinator);
+    for (const m of team) initialMembers.add(m.name);
+    if (max_agents && initialMembers.size > max_agents) {
+      fail(`Initial team size (${initialMembers.size}) exceeds --max-agents (${max_agents}).`);
+    }
+
     appendBoardEvent(boardPath, {
       type: 'board_initialized',
       topic,
       coordinator,
+      coordinatorRole: opt.role ?? 'Coordinator',
+      coordinatorStance: opt.stance ?? null,
+      coordinatorVoting: !opt.observer,
       mode,
+      ...(opt.question ? { question: opt.question } : {}),
       ...(max_agents ? { max_agents } : {}),
+      max_cycles,
+      max_events,
     });
-    if (coordinator && opt.role) {
+
+    for (const m of team) {
+      if (m.name === coordinator) continue;
       appendBoardEvent(boardPath, {
         type: 'agent_joined',
-        agent: coordinator,
-        role: opt.role,
-        stance: opt.stance ?? null,
+        agent: m.name,
+        role: m.role,
+        stance: m.stance,
+        voting: true,
       });
     }
+
     const state = projectBoard(readBoardEvents(boardPath));
-    console.log(JSON.stringify({
+    return {
       status: state.status,
       mode: state.mode,
+      question: state.question,
       coordinator: state.coordinator,
+      roster: Object.keys(state.roster),
       max_agents: state.max_agents,
+      max_cycles: state.max_cycles,
+      max_events: state.max_events,
       board: boardPath,
       events: state.eventCount,
-    }, null, 2));
-  },
-
-  'board-limit'(boardPath, pos, opt) {
-    const rawLimit = pos[0] ?? opt.limit;
-    if (!rawLimit) fail('board-limit <topic> <N>');
-    const limit = Number(rawLimit);
-    if (!Number.isInteger(limit) || limit < 1) fail('board-limit: N muss eine positive ganze Zahl sein.');
-
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    const rosterList = Object.keys(state.roster);
-
-    appendBoardEvent(boardPath, {
-      type: 'board_limit_set',
-      limit,
-    });
-
-    const evicted = [];
-    const reallocatedTasks = [];
-
-    if (rosterList.length > limit) {
-      // Keep coordinator if possible, evict most recently joined agents beyond limit
-      const candidates = rosterList.filter((name) => name !== state.coordinator);
-      const toRemoveCount = rosterList.length - limit;
-      const agentsToEvict = candidates.slice(-toRemoveCount);
-
-      for (const agent of agentsToEvict) {
-        appendBoardEvent(boardPath, {
-          type: 'agent_evicted',
-          agent,
-          reason: `Reduced team limit to ${limit}`,
-        });
-        evicted.push(agent);
-      }
-
-      // Check tasks previously assigned to evicted agents that need reassignment
-      for (const t of Object.values(state.tasks)) {
-        if (agentsToEvict.includes(t.assignedTo) && t.status !== 'completed') {
-          reallocatedTasks.push(t.id);
-        }
-      }
-    }
-
-    const updatedState = projectBoard(readBoardEvents(boardPath));
-    console.log(JSON.stringify({
-      status: 'limit_updated',
-      max_agents: limit,
-      active_agents: Object.keys(updatedState.roster),
-      evicted,
-      tasks_reopened_for_reassignment: reallocatedTasks,
-    }, null, 2));
+    };
   },
 
   'board-join'(boardPath, pos, opt) {
     const agent = pos[0];
-    if (!agent) fail('board-join <topic> <Agent> [--role <Role>] [--stance <Stance>]');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (state.max_agents && Object.keys(state.roster).length >= state.max_agents && !state.roster[agent]) {
-      fail(`Team-Limit (${state.max_agents} Agenten) bereits erreicht.`);
-    }
+    if (!agent) fail('board-join <topic> <Agent> [--role <Role>] [--stance <Stance>] [--observer]');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    assertCanJoinRoster(state, agent);
     appendBoardEvent(boardPath, {
       type: 'agent_joined',
       agent,
       role: opt.role ?? '',
       stance: opt.stance ?? null,
+      voting: !opt.observer,
     });
-    console.log(JSON.stringify({ agent, role: opt.role ?? '', stance: opt.stance ?? null }, null, 2));
+    return { agent, role: opt.role ?? '', stance: opt.stance ?? null, voting: !opt.observer };
+  },
+
+  'board-limit'(boardPath, pos, opt) {
+    const rawLimit = pos[0] ?? opt.limit;
+    if (!rawLimit) fail('board-limit <topic> <N>');
+    const limit = parsePositiveInt(rawLimit, 'board-limit');
+
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+    const rosterList = Object.keys(state.roster);
+
+    appendBoardEvent(boardPath, { type: 'board_limit_set', limit });
+
+    const evicted = [];
+    const reallocatedTasks = [];
+    if (rosterList.length > limit) {
+      const candidates = rosterList.filter((name) => name !== state.coordinator);
+      const agentsToEvict = candidates.slice(-(rosterList.length - limit));
+      for (const agent of agentsToEvict) {
+        appendBoardEvent(boardPath, { type: 'agent_evicted', agent, reason: `Reduced team limit to ${limit}` });
+        evicted.push(agent);
+      }
+      for (const t of Object.values(state.tasks)) {
+        if (agentsToEvict.includes(t.assignedTo) && t.status !== 'completed') reallocatedTasks.push(t.id);
+      }
+    }
+
+    const updatedState = projectBoard(readBoardEvents(boardPath));
+    return {
+      status: 'limit_updated',
+      max_agents: limit,
+      active_agents: Object.keys(updatedState.roster),
+      evicted,
+      tasks_reopened_for_reassignment: reallocatedTasks,
+    };
+  },
+
+  'board-pause'(boardPath, pos, opt) {
+    const author = pos[0] ?? 'moderator';
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+    if (state.status === 'paused') return { status: 'paused', note: 'Already paused' };
+    appendBoardEvent(boardPath, { type: 'board_paused', author, reason: opt.reason ?? null });
+    return { status: 'paused', author, reason: opt.reason ?? null };
+  },
+
+  'board-deadlock'(boardPath, pos, opt) {
+    const author = pos[0] ?? 'Coordinator';
+    const reason = opt.reason ?? pos[1] ?? 'Stagnation or retry cap reached';
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+    appendBoardEvent(boardPath, { type: 'board_deadlocked', author, reason });
+    return { status: 'deadlock', author, reason };
+  },
+
+  'board-resume'(boardPath, pos, opt) {
+    const author = pos[0] ?? 'moderator';
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+
+    const extendCycles = opt['extend-cycles'] ? parsePositiveInt(opt['extend-cycles'], '--extend-cycles') : 0;
+    const extendEvents = opt['extend-events'] ? parsePositiveInt(opt['extend-events'], '--extend-events') : 0;
+    if (extendCycles > 0 || extendEvents > 0) {
+      appendBoardEvent(boardPath, {
+        type: 'board_budget_extended',
+        author,
+        ...(extendCycles ? { cycles: extendCycles } : {}),
+        ...(extendEvents ? { events: extendEvents } : {}),
+      });
+    }
+    if (state.status === 'paused' || state.status === 'deadlock') {
+      appendBoardEvent(boardPath, { type: 'board_resumed', author });
+    }
+    const updated = projectBoard(readBoardEvents(boardPath));
+    return { status: updated.status, author, max_cycles: updated.max_cycles, max_events: updated.max_events };
+  },
+
+  'board-kick'(boardPath, pos, opt) {
+    const agent = pos[0];
+    if (!agent) fail('board-kick <topic> <Agent> [--by <Author>] [--reason "<Reason>"]');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+    if (!state.roster[agent]) fail(`Agent "${agent}" is not in the active roster.`);
+    if (agent === state.coordinator) fail(`Cannot kick coordinator "${agent}".`);
+    appendBoardEvent(boardPath, {
+      type: 'agent_evicted',
+      agent,
+      by: opt.by ?? 'moderator',
+      reason: opt.reason ?? 'Evicted by moderator',
+    });
+    const reopened = Object.values(state.tasks)
+      .filter((t) => t.assignedTo === agent && t.status !== 'completed')
+      .map((t) => t.id);
+    return { evicted: agent, reopened_tasks: reopened };
   },
 
   'post-task'(boardPath, pos, opt) {
     const author = pos[0];
     const title = pos[1] ?? opt.title;
-    if (!author || !title) fail('post-task <topic> <Author> "<Title>" [--assign <Agent>] [--id <TaskId>]');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    const taskId = opt.id ?? pos[2] ?? `T${Object.keys(state.tasks).length + 1}`;
+    if (!author || !title) fail('post-task <topic> <Author> "<Title>" [--assign <Agent>] [--id <TaskId>] [--overlap "<Domain>"]');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    const taskId = opt.id ?? pos[2] ?? nextId(Object.keys(state.tasks), 'T');
+    if (state.tasks[taskId]) fail(`Task "${taskId}" already exists.`);
     const assignedTo = opt.assign ?? null;
+    assertCanJoinRoster(state, author);
+    if (assignedTo && assignedTo !== author) assertCanJoinRoster(state, assignedTo);
 
     appendBoardEvent(boardPath, {
       type: 'task_posted',
@@ -1025,92 +784,162 @@ const commands = {
       title,
       author,
       assignedTo,
+      ...(opt.overlap ? { overlap: opt.overlap } : {}),
     });
-    console.log(JSON.stringify({ taskId, title, assignedTo, author, status: assignedTo ? 'claimed' : 'open' }, null, 2));
+    return { taskId, title, assignedTo, overlap: opt.overlap ?? null, author, status: assignedTo ? 'claimed' : 'open' };
   },
 
   'claim-task'(boardPath, pos) {
     const [agent, taskId] = pos;
     if (!agent || !taskId) fail('claim-task <topic> <Agent> <TaskId>');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (!state.tasks[taskId]) fail(`Task ${taskId} existiert nicht.`);
-    if (state.tasks[taskId].status === 'completed') fail(`Task ${taskId} ist bereits abgeschlossen.`);
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    if (!state.tasks[taskId]) fail(`Task "${taskId}" does not exist.`);
+    if (state.tasks[taskId].status === 'completed') fail(`Task "${taskId}" is already completed.`);
+    assertCanJoinRoster(state, agent);
 
-    appendBoardEvent(boardPath, {
-      type: 'task_claimed',
-      taskId,
-      agent,
-    });
-    console.log(JSON.stringify({ taskId, agent, status: 'in_progress' }, null, 2));
+    appendBoardEvent(boardPath, { type: 'task_claimed', taskId, agent });
+    return { taskId, agent, status: 'in_progress' };
   },
 
   'complete-task'(boardPath, pos, opt) {
     const [agent, taskId] = pos;
     if (!agent || !taskId) fail('complete-task <topic> <Agent> <TaskId> [--result "<Summary>"]');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (!state.tasks[taskId]) fail(`Task ${taskId} existiert nicht.`);
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    if (!state.tasks[taskId]) fail(`Task "${taskId}" does not exist.`);
+    assertCanJoinRoster(state, agent);
 
     const result = opt.result ?? pos[2] ?? null;
-    appendBoardEvent(boardPath, {
-      type: 'task_completed',
-      taskId,
-      agent,
-      result,
-    });
-    console.log(JSON.stringify({ taskId, agent, status: 'completed', result }, null, 2));
+    appendBoardEvent(boardPath, { type: 'task_completed', taskId, agent, result });
+    return { taskId, agent, status: 'completed', result };
   },
 
   'post-finding'(boardPath, pos, opt) {
     const agent = pos[0];
     const title = opt.title ?? pos[1];
-    if (!agent || !title) fail('post-finding <topic> <Agent> --title "<Title>" [--task <TaskId>] [--severity info|minor|major|critical] [--file <Path>] [--line <N>] [--desc "<Desc>"]');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    const findingId = opt.id ?? `F${state.findings.length + 1}`;
+    if (!agent || !title) {
+      fail('post-finding <topic> <Agent> --title "<Title>" [--task <TaskId>] [--severity info|minor|major|critical] [--evidence MEASURED|SOURCED|ASSUMED|JUDGMENT] [--file <Path>] [--line <N>] [--desc "<Desc>"]');
+    }
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    assertCanJoinRoster(state, agent);
 
+    const severity = opt.severity ?? 'info';
+    if (!VALID_SEVERITIES.has(severity)) fail(`Invalid --severity "${severity}". Expected info|minor|major|critical.`);
+    const evidence = opt.evidence ? String(opt.evidence).toUpperCase() : null;
+    if (evidence && !VALID_EVIDENCE.has(evidence)) fail(`Invalid --evidence "${evidence}". Expected MEASURED|SOURCED|ASSUMED|JUDGMENT.`);
+
+    const findingId = opt.id ?? nextId(state.findings.map((f) => f.id), 'F');
     appendBoardEvent(boardPath, {
       type: 'finding_posted',
       findingId,
       taskId: opt.task ?? null,
-      severity: opt.severity ?? 'info',
+      severity,
+      evidence,
       file: opt.file ?? null,
       line: opt.line ? Number(opt.line) : null,
       title,
       description: opt.desc ?? opt.description ?? '',
       author: agent,
     });
-    console.log(JSON.stringify({ findingId, taskId: opt.task ?? null, severity: opt.severity ?? 'info', title, author: agent }, null, 2));
+    return { findingId, taskId: opt.task ?? null, severity, evidence, title, author: agent };
+  },
+
+  'post-note'(boardPath, pos, opt) {
+    const author = pos[0];
+    const text = pos[1] ?? opt.text;
+    if (!author || !text) fail('post-note <topic> <Author> "<Text>"');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: author === 'moderator' });
+    appendBoardEvent(boardPath, { type: 'note_posted', author, text });
+    return { author, text };
+  },
+
+  'post-blind'(boardPath, pos, opt) {
+    const agent = pos[0];
+    if (!agent) fail('post-blind <topic> <Agent> [--file <Path>]');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    if (state.mode !== 'decide') fail('post-blind is only valid in "decide" mode.');
+    assertCanJoinRoster(state, agent);
+    if (state.blindSubmissions[agent]) fail(`"${agent}" already committed a blind submission (immutable).`);
+
+    const defaultBlind = `${boardPath.replace(/\.board\.jsonl$/, '')}.blind.${agent}.md`;
+    const file = opt.file ?? pos[1] ?? defaultBlind;
+    if (!fs.existsSync(file)) fail(`Blind submission file "${file}" not found. Write the position file before committing its hash.`);
+    const hash = sha(fs.readFileSync(file, 'utf8'));
+
+    appendBoardEvent(boardPath, { type: 'blind_submitted', agent, file, hash });
+    return { agent, file, committed: hash.slice(0, 12) };
+  },
+
+  'reveal-blind'(boardPath, pos, opt) {
+    const author = pos[0] ?? 'Coordinator';
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    if (state.mode !== 'decide') fail('reveal-blind is only valid in "decide" mode.');
+
+    // Only active voting roster members are required to submit blind positions (observers never block reveal)
+    const requiredVoters = Object.values(state.roster)
+      .filter((r) => r.voting !== false)
+      .map((r) => r.name);
+    const missing = requiredVoters.filter((a) => !state.blindSubmissions[a]);
+    if (missing.length > 0 && !opt['allow-partial']) {
+      fail(`Cannot reveal blind submissions yet; missing submissions from voters: ${missing.join(', ')}`);
+    }
+
+    const revealed = [];
+    for (const [agent, sub] of Object.entries(state.blindSubmissions)) {
+      if (!fs.existsSync(sub.file)) fail(`Blind file "${sub.file}" for "${agent}" is missing.`);
+      const actualHash = sha(fs.readFileSync(sub.file, 'utf8'));
+      if (actualHash !== sub.hash) {
+        fail(`Integrity error: blind file "${sub.file}" for "${agent}" was modified after commitment.`);
+      }
+      revealed.push({ agent, file: sub.file, hash: sub.hash.slice(0, 12), content: fs.readFileSync(sub.file, 'utf8').trim() });
+    }
+
+    appendBoardEvent(boardPath, { type: 'blind_revealed', author, count: revealed.length });
+    return { revealed: revealed.length, entries: revealed };
   },
 
   'post-proposal'(boardPath, pos, opt) {
     const [agent, proposalId, titleArg] = pos;
     const title = titleArg ?? opt.title;
-    if (!agent || !proposalId || !title) fail('post-proposal <topic> <Agent> <P<n>> "<Title>" [--desc "<Desc>"]');
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (state.proposals[proposalId]) fail(`Vorschlags-ID ${proposalId} existiert bereits.`);
+    if (!agent || !proposalId || !title) fail('post-proposal <topic> <Agent> <P<n>> "<Title>" [--desc "<Desc>"] [--retract "<Condition>"]');
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    if (state.proposals[proposalId]) fail(`Proposal ID "${proposalId}" already exists.`);
+    assertCanJoinRoster(state, agent);
 
     appendBoardEvent(boardPath, {
       type: 'proposal_posted',
       proposalId,
       title,
       description: opt.desc ?? opt.description ?? '',
+      retractCondition: opt.retract ?? null,
       author: agent,
     });
-    console.log(JSON.stringify({ proposalId, title, proposedBy: agent }, null, 2));
+    const updated = projectBoard(readBoardEvents(boardPath));
+    return {
+      proposalId,
+      title,
+      proposedBy: agent,
+      status: updated.proposals[proposalId].status,
+      missing_votes: updated.proposals[proposalId].missingVoters,
+    };
   },
 
   'post-vote'(boardPath, pos, opt) {
     const [agent, proposalId, voteArg] = pos;
     const vote = (voteArg ?? opt.vote ?? '').toUpperCase();
-    if (!agent || !proposalId || !['AGREE', 'DISAGREE', 'DISSENT'].includes(vote)) {
-      fail('post-vote <topic> <Agent> <P<n>> <AGREE|DISAGREE|DISSENT> [--reason "<Reason>"]');
+    if (!agent || !proposalId || !VALID_VOTES.has(vote)) {
+      fail('post-vote <topic> <Agent> <P<n>> <AGREE|DISAGREE|DISSENT> [--reason "<Reason>"] [--doubt "<ResidualDoubt>"]');
     }
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (!state.proposals[proposalId]) fail(`Vorschlag ${proposalId} existiert nicht.`);
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenDeadlock: agent === 'moderator', bypassEventCap: agent === 'moderator' });
+    if (!state.proposals[proposalId]) fail(`Proposal "${proposalId}" does not exist.`);
+    assertCanJoinRoster(state, agent);
 
     appendBoardEvent(boardPath, {
       type: 'vote_posted',
@@ -1118,14 +947,107 @@ const commands = {
       agent,
       vote,
       reason: opt.reason ?? null,
+      doubt: opt.doubt ?? null,
     });
-    console.log(JSON.stringify({ proposalId, agent, vote, reason: opt.reason ?? null }, null, 2));
+    const updated = projectBoard(readBoardEvents(boardPath));
+    return {
+      proposalId,
+      agent,
+      vote,
+      proposalStatus: updated.proposals[proposalId].status,
+      missing_votes: updated.proposals[proposalId].missingVoters,
+      reason: opt.reason ?? null,
+    };
+  },
+
+  'post-verification'(boardPath, pos, opt) {
+    const [reviewer, statusArg] = pos;
+    const status = (statusArg ?? opt.status ?? '').toUpperCase();
+    if (!reviewer || !VALID_VERIFICATIONS.has(status)) {
+      fail('post-verification <topic> <Reviewer> <PASSED|FAILED|SIGN_OFF> [--task <TaskId>] [--tool "<Tool>"] [--summary "<Summary>"]');
+    }
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state);
+    assertCanJoinRoster(state, reviewer);
+
+    const verificationId = nextId(state.verifications.map((v) => v.id), 'V');
+    appendBoardEvent(boardPath, {
+      type: 'verification_posted',
+      verificationId,
+      taskId: opt.task ?? null,
+      reviewer,
+      status,
+      tool: opt.tool ?? null,
+      summary: opt.summary ?? '',
+    });
+
+    let deadlocked = false;
+    const updated = projectBoard(readBoardEvents(boardPath));
+    if (status === 'FAILED') {
+      const key = opt.task ?? '__global__';
+      const failCount = updated.taskFailCounts[key] ?? 0;
+      if (failCount >= updated.max_cycles) {
+        const label = opt.task ? `Task ${opt.task}` : 'Board';
+        const reason = `${label} reached max verification failure cycles (${failCount}/${updated.max_cycles}); escalate to coordinator/moderator.`;
+        appendBoardEvent(boardPath, { type: 'board_deadlocked', author: 'system', reason });
+        deadlocked = true;
+      }
+    }
+
+    return {
+      verificationId,
+      reviewer,
+      status,
+      taskId: opt.task ?? null,
+      tool: opt.tool ?? null,
+      ...(deadlocked ? { circuit_breaker_triggered: true, board_status: 'deadlock' } : {}),
+    };
   },
 
   'resolve-board'(boardPath, pos, opt) {
     const author = pos[0];
-    const outcome = opt.outcome ?? pos[1];
-    if (!author || !outcome) fail('resolve-board <topic> <Author> --outcome <Outcome> [--summary "<Summary>"]');
+    const outcome = (opt.outcome ?? pos[1] ?? '').toUpperCase();
+    if (!author || !outcome) {
+      fail('resolve-board <topic> <Author> --outcome <CONSENSUS|MAJORITY_WITH_DISSENT|NO_CONSENSUS|MODERATOR_DECISION> [--summary "<Summary>"] [--force]');
+    }
+    if (!VALID_OUTCOMES.has(outcome)) {
+      fail(`Invalid outcome "${outcome}". Expected CONSENSUS | MAJORITY_WITH_DISSENT | NO_CONSENSUS | MODERATOR_DECISION.`);
+    }
+
+    const state = projectBoard(readBoardEvents(boardPath));
+    assertBoardMutable(state, { allowWhenPaused: true, allowWhenDeadlock: true, bypassEventCap: true });
+
+    if (!opt.force) {
+      const activeVoters = Object.values(state.roster)
+        .filter((r) => r.voting !== false)
+        .map((r) => r.name);
+      const proposals = Object.values(state.proposals);
+
+      if (outcome === 'CONSENSUS') {
+        const unresolvedFails = getUnresolvedFailedVerifications(state);
+        if (unresolvedFails.length > 0) {
+          const list = unresolvedFails.map((u) => `${u.scope} (${u.id})`).join(', ');
+          fail(`Cannot resolve with CONSENSUS: unresolved FAILED verification(s): ${list}. Re-verify with PASSED or use --force.`);
+        }
+        const accepted = proposals.find((p) => p.status === 'accepted');
+        if (!accepted) {
+          const hints = proposals.map((p) => `${p.id}: ${p.status} (missing: ${p.missingVoters.join(', ') || 'none'})`).join('; ');
+          fail(`Cannot resolve with CONSENSUS: no accepted proposal (${hints || 'none posted'}). Use --force to override.`);
+        }
+      } else if (outcome === 'MAJORITY_WITH_DISSENT') {
+        if (state.mode !== 'decide') {
+          fail('MAJORITY_WITH_DISSENT is only valid in "decide" mode (use --force to override).');
+        }
+        const voterSet = new Set(activeVoters);
+        const hasMajority = proposals.some((p) => {
+          const agrees = Object.entries(p.votes).filter(([a, v]) => voterSet.has(a) && v.vote === 'AGREE').length;
+          return agrees * 2 > activeVoters.length;
+        });
+        if (!hasMajority) {
+          fail(`Cannot resolve with MAJORITY_WITH_DISSENT: no proposal has >50% AGREE votes among ${activeVoters.length} active voter(s).`);
+        }
+      }
+    }
 
     appendBoardEvent(boardPath, {
       type: 'board_resolved',
@@ -1133,32 +1055,72 @@ const commands = {
       summary: opt.summary ?? pos[2] ?? null,
       author,
     });
-    console.log(JSON.stringify({ outcome, summary: opt.summary ?? null, status: 'resolved' }, null, 2));
+    return { outcome, summary: opt.summary ?? null, status: 'resolved' };
+  },
+
+  batch(boardPath, pos, opt) {
+    let raw = opt.ops ?? pos[0];
+    if (opt.file) raw = fs.readFileSync(opt.file, 'utf8');
+    if (!raw) raw = fs.readFileSync(0, 'utf8').trim();
+    if (!raw) fail('batch <topic> --ops \'<JSON array>\' | --file <path> | stdin');
+
+    let ops;
+    try {
+      ops = JSON.parse(raw);
+    } catch (e) {
+      fail(`Invalid JSON for batch: ${e.message}`);
+    }
+    if (!Array.isArray(ops) || ops.length === 0) fail('batch expects a non-empty JSON array of { cmd, args?, opt? }.');
+
+    const results = [];
+    for (let i = 0; i < ops.length; i++) {
+      const entry = ops[i];
+      if (!entry || typeof entry.cmd !== 'string' || !commands[entry.cmd] || entry.cmd === 'batch' || entry.cmd === 'board-watch') {
+        fail(`Invalid batch step #${i + 1}: unsupported command "${entry?.cmd}".`);
+      }
+      const res = commands[entry.cmd](boardPath, entry.args ?? [], entry.opt ?? {});
+      results.push({ step: i + 1, cmd: entry.cmd, result: res });
+    }
+    return { executed: results.length, results };
   },
 
   board(boardPath, pos, opt) {
-    const events = readBoardEvents(boardPath);
-    const state = projectBoard(events);
-    if (opt.json) {
-      console.log(JSON.stringify(state, null, 2));
-    } else {
-      const tasks = Object.values(state.tasks);
-      const openTasks = tasks.filter((t) => t.status !== 'completed');
-      console.log(JSON.stringify({
-        topic: state.topic,
-        status: state.status,
-        mode: state.mode,
-        coordinator: state.coordinator,
-        max_agents: state.max_agents,
-        roster: Object.keys(state.roster),
-        tasks_total: tasks.length,
-        tasks_open: openTasks.map((t) => ({ id: t.id, title: t.title, assignedTo: t.assignedTo, status: t.status })),
-        findings: state.findings.length,
-        proposals: Object.keys(state.proposals).map((k) => ({ id: k, status: state.proposals[k].status, votes: Object.keys(state.proposals[k].votes).length })),
-        outcome: state.outcome,
-        events: state.eventCount,
-      }, null, 2));
-    }
+    const state = projectBoard(readBoardEvents(boardPath));
+    if (opt.json) return state;
+
+    const tasks = Object.values(state.tasks);
+    const openTasks = tasks.filter((t) => t.status !== 'completed');
+    const activeVoters = Object.values(state.roster).filter((r) => r.voting !== false).map((r) => r.name);
+    const missingBlind =
+      state.mode === 'decide' && !state.blindRevealed
+        ? activeVoters.filter((a) => !state.blindSubmissions[a])
+        : [];
+
+    return {
+      topic: state.topic,
+      status: state.status,
+      deadlock_reason: state.deadlockReason,
+      mode: state.mode,
+      question: state.question,
+      coordinator: state.coordinator,
+      max_agents: state.max_agents,
+      budget: { events: `${state.eventCount}/${state.max_events}`, max_cycles: state.max_cycles },
+      roster: Object.keys(state.roster),
+      voters: activeVoters,
+      tasks_total: tasks.length,
+      tasks_open: openTasks.map((t) => ({ id: t.id, title: t.title, assignedTo: t.assignedTo, status: t.status })),
+      findings: state.findings.length,
+      blind_submissions: Object.keys(state.blindSubmissions).length,
+      missing_blind: missingBlind,
+      unresolved_failed_verifications: getUnresolvedFailedVerifications(state),
+      proposals: Object.values(state.proposals).map((p) => ({
+        id: p.id,
+        status: p.status,
+        votes: Object.keys(p.votes).length,
+        missing_votes: p.missingVoters,
+      })),
+      outcome: state.outcome,
+    };
   },
 
   render(boardPath, pos, opt) {
@@ -1168,19 +1130,20 @@ const commands = {
     const md = renderBoardToMarkdown(state, topicPath);
     if (opt.stdout) {
       console.log(md);
-    } else {
-      fs.writeFileSync(topicPath, md + '\n', 'utf8');
-      console.log(JSON.stringify({ rendered: topicPath, events: events.length, status: state.status }, null, 2));
+      return null;
     }
+    fs.writeFileSync(topicPath, md + '\n', 'utf8');
+    return { rendered: topicPath, events: events.length, status: state.status };
   },
 
   async 'board-watch'(boardPath, pos, opt) {
     const taskId = opt.task;
     const agent = opt.agent;
+    const proposalId = opt.proposal;
+    const targetStatus = opt.status;
     const timeoutSec = opt.timeout !== undefined ? Number(opt.timeout) : 0;
     const intervalMs = opt.interval !== undefined ? Number(opt.interval) : 500;
-
-    let lastEventCount = fs.existsSync(boardPath) ? readBoardEvents(boardPath).length : 0;
+    const lastEventCount = fs.existsSync(boardPath) ? readBoardEvents(boardPath).length : 0;
 
     const check = () => {
       if (!fs.existsSync(boardPath)) return null;
@@ -1188,28 +1151,31 @@ const commands = {
         const events = readBoardEvents(boardPath);
         const state = projectBoard(events);
 
-        if (state.status === 'resolved') {
-          return { done: true, event: 'board_resolved', outcome: state.outcome, summary: state.summary };
+        if (state.status === 'resolved' || state.status === 'deadlock') {
+          return { done: true, event: `board_${state.status}`, status: state.status, outcome: state.outcome, reason: state.deadlockReason };
         }
-
+        if (targetStatus && state.status === targetStatus) {
+          return { done: true, event: 'status_reached', status: state.status };
+        }
+        if (proposalId && state.proposals[proposalId]) {
+          const p = state.proposals[proposalId];
+          if (p.status === 'accepted' || p.status === 'disputed') {
+            return { done: true, event: 'proposal_decided', proposal: p };
+          }
+        }
         if (taskId && state.tasks[taskId]) {
           const task = state.tasks[taskId];
           if (task.status === 'completed' || (agent && task.assignedTo === agent)) {
             return { done: true, event: 'task_updated', task };
           }
         }
-
-        if (agent) {
+        if (agent && !taskId) {
           const assigned = Object.values(state.tasks).find((t) => t.assignedTo === agent && t.status !== 'completed');
-          if (assigned) {
-            return { done: true, event: 'task_assigned', task: assigned };
-          }
+          if (assigned) return { done: true, event: 'task_assigned', task: assigned };
         }
-
-        if (!taskId && !agent && events.length > lastEventCount) {
+        if (!taskId && !agent && !proposalId && !targetStatus && events.length > lastEventCount) {
           return { done: true, event: 'new_events', count: events.length - lastEventCount, lastEvent: events.at(-1) };
         }
-
         return { done: false, eventCount: events.length, status: state.status };
       } catch {
         return null;
@@ -1217,10 +1183,7 @@ const commands = {
     };
 
     const initial = check();
-    if (initial?.done) {
-      console.log(JSON.stringify(initial, null, 2));
-      return;
-    }
+    if (initial?.done) return initial;
 
     return new Promise((resolve, reject) => {
       let timeoutTimer = null;
@@ -1242,70 +1205,57 @@ const commands = {
         const res = check();
         if (res?.done) {
           cleanup();
-          console.log(JSON.stringify(res, null, 2));
-          resolve();
+          resolve(res);
         }
       };
 
       const dir = path.dirname(boardPath);
       try {
         if (fs.existsSync(dir)) {
-          dirWatcher = fs.watch(dir, (eventType, filename) => {
-            if (!filename || filename === path.basename(boardPath)) {
-              onEvent();
-            }
+          dirWatcher = fs.watch(dir, (_eventType, filename) => {
+            if (!filename || filename === path.basename(boardPath)) onEvent();
           });
         }
       } catch {}
-
       try {
-        if (fs.existsSync(boardPath)) {
-          fsWatcher = fs.watch(boardPath, () => onEvent());
-        }
+        if (fs.existsSync(boardPath)) fsWatcher = fs.watch(boardPath, () => onEvent());
       } catch {}
 
       intervalTimer = setInterval(onEvent, intervalMs);
-
       if (timeoutSec > 0) {
         timeoutTimer = setTimeout(() => {
           cleanup();
-          const err = new CollabError(`Timeout (${timeoutSec}s) beim Warten auf Blackboard-Event in ${boardPath}.`);
-          err.exitCode = 3;
-          reject(err);
+          reject(Object.assign(new CollabError(`Timeout (${timeoutSec}s) waiting for event in ${boardPath}.`), { exitCode: 3 }));
         }, timeoutSec * 1000);
       }
     });
   },
 };
 
-// ---- Einstieg ------------------------------------------------------------------------------
-
-const BOARD_COMMANDS = new Set([
-  'board-init', 'board-limit', 'board-join', 'post-task', 'claim-task', 'complete-task',
-  'post-finding', 'post-proposal', 'post-vote', 'resolve-board',
-  'board', 'render', 'board-watch',
-]);
-
-const READ_ONLY_COMMANDS = new Set(['validate', 'watch', 'status', 'board', 'render', 'board-watch', 'archive']); // archive schreibt nur das Topic-Dokument, nie die .pid
+// ---- CLI Entrypoint ------------------------------------------------------------------------
 
 const { pos, opt } = parseArgs(process.argv.slice(2));
 const [cmd, topic, ...rest] = pos;
+
 if (!cmd || !commands[cmd]) {
-  console.error(`Befehle: ${Object.keys(commands).join(' | ')}\nBeispiel: node collab.mjs end-turn diorama.md Alice --novelty true`);
+  console.error(
+    `Commands: ${Object.keys(commands).join(' | ')}\nExample: node collab.mjs board-init arch Alice --mode plan --team "Bob:Implementation,Charlie:QA"`,
+  );
   process.exit(1);
 }
-if (cmd === 'status') { commands.status(); process.exit(0); }
 
-const targetPath = BOARD_COMMANDS.has(cmd) ? resolveBoard(topic) : resolvePid(topic);
 try {
-  if (READ_ONLY_COMMANDS.has(cmd) || BOARD_COMMANDS.has(cmd)) {
-    await commands[cmd](targetPath, rest, opt);
+  if (cmd === 'status') {
+    commands.status();
   } else {
-    await withLock(targetPath, async () => commands[cmd](targetPath, rest, opt));
+    const boardPath = resolveBoard(topic);
+    const output = await commands[cmd](boardPath, rest, opt);
+    if (output !== null && output !== undefined) {
+      console.log(JSON.stringify(output, null, 2));
+    }
   }
 } catch (e) {
   if (!(e instanceof CollabError)) throw e;
   console.error(`ERROR: ${e.message}`);
   process.exitCode = e.exitCode ?? 1;
 }
-

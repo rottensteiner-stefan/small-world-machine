@@ -46,6 +46,14 @@ import {
   parseGoldenSpec,
 } from "./GoldenCapture.js";
 import { LiveTunePad } from "./LiveTunePad.js";
+import type { OceanSurfPoolHandle } from "./OceanSurfPool.js";
+import {
+  OCEAN_POOL_CENTER_X,
+  OCEAN_POOL_CENTER_Z,
+  OCEAN_POOL_FOOTPRINT,
+  OCEAN_POOL_SIZE,
+  buildOceanSurfPool,
+} from "./OceanSurfPool.js";
 import { PoolHomeBehavior, SplashDropBehavior } from "./PoolBehaviors.js";
 import type { PoolKey } from "./PoolLayout.js";
 import {
@@ -53,6 +61,7 @@ import {
   LIQUID_Y,
   POOL_CELLS,
   POOL_GRID_ROWS,
+  POOL_RIM_TOP_Y,
   POOL_SIZE,
   TILE_CELL_PX,
   TILE_UNIT_SIZE,
@@ -106,7 +115,8 @@ interface BuiltPool {
 export class Showcase extends AbstractShowcase {
   private readonly _moveSpeed: number = 12.0;
   private readonly _startEyeHeight: number = 18.0;
-  private readonly _minEyeHeight: number = 0.1;
+  // Keeps the 0.10 m near-clip plane strictly above the +0.10 m pool curb even at 120 deg FOV.
+  private readonly _minEyeHeight: number = POOL_RIM_TOP_Y + 0.25;
   private readonly _lightPulseSpeed: number = 2.1;
 
   private _liquids: PoolLiquid[] = [];
@@ -119,6 +129,7 @@ export class Showcase extends AbstractShowcase {
   private readonly _rippleScratch: [number, number] = [0, 0];
   private _liveTunePad: LiveTunePad | undefined;
   private _grassTufts: BillboardInstancer | undefined;
+  private _oceanSurfPool: OceanSurfPoolHandle | undefined;
   private _time: number = 0;
   private readonly _buoyancyBodies: Array<{
     body: Object3D;
@@ -173,6 +184,7 @@ export class Showcase extends AbstractShowcase {
   public override destroy(): void {
     this._goldenCapture?.dispose();
     this._liveTunePad?.detach();
+    this._oceanSurfPool?.dispose();
     this._disposeProceduralTextures(this.scene.root);
     super.destroy();
   }
@@ -214,6 +226,7 @@ export class Showcase extends AbstractShowcase {
     this.defaultFov = startFov;
     this.configureCamera();
     this.camera.setStrategy(CameraStrategyType.FPS);
+    this.camera.setConstraints({ min: new Vector3D(-Infinity, this._minEyeHeight, -Infinity) });
     this.camera.position.set(0, this._startEyeHeight, startZ);
     this.camera.theta = 0; // Look across all pool rows along -Z (the whole gallery in view)
     this.camera.phi = startPitch;
@@ -377,6 +390,24 @@ export class Showcase extends AbstractShowcase {
       const { x, z } = poolWorldPosition(key);
       const yaw = MathUtils.degToRad(POOL_CELLS[key].row === POOL_GRID_ROWS - 1 ? -12 : 12);
       this._createSignboard(sign[0], sign[1], x - 3.9, z + 1.4, yaw);
+    }
+
+    // 2 x 2 coastal Ocean Surf Basin (East wing; skipped in golden mode to preserve 16-pool baselines).
+    if (undefined === this._golden) {
+      this._oceanSurfPool = await buildOceanSurfPool({
+        scene: this.scene,
+        tileMaterial: tiles.salt,
+        reflection: this._reflection,
+        createTiledBoxGeometry: (w, h, d, tileUnitSize) =>
+          this._createTiledBoxGeometry(w, h, d, tileUnitSize),
+      });
+      this._createSignboard(
+        "Ocean Surf",
+        "FFT/Gerstner · Beach · Caustics",
+        OCEAN_POOL_CENTER_X - OCEAN_POOL_SIZE / 2 - 1.55,
+        OCEAN_POOL_CENTER_Z + 2.8,
+        MathUtils.degToRad(18),
+      );
     }
 
     this.scene.update();
@@ -623,27 +654,45 @@ export class Showcase extends AbstractShowcase {
     // The plane is cut along every pool edge; the cells that fall inside a pool footprint are left
     // out, everything else (walkways, plaza, surrounding meadow) becomes one chunk per cell.
     const halfPool = POOL_SIZE / 2;
-    const edgesAround = (centers: number[]): number[] => [
-      -300,
-      ...centers.flatMap((c) => [c - halfPool, c + halfPool]),
-      300,
-    ];
     const poolCenters = (Object.keys(POOL_CELLS) as PoolKey[]).map(poolWorldPosition);
-    const xEdges = edgesAround([...new Set(poolCenters.map((c) => c.x))].sort((a, b) => a - b));
-    const zEdges = edgesAround([...new Set(poolCenters.map((c) => c.z))].sort((a, b) => a - b));
+    const holes = poolCenters.map((c) => ({
+      minX: c.x - halfPool,
+      maxX: c.x + halfPool,
+      minZ: c.z - halfPool,
+      maxZ: c.z + halfPool,
+    }));
+    if (undefined === this._golden) {
+      holes.push(OCEAN_POOL_FOOTPRINT);
+    }
+    const dedupeSorted = (values: number[]): number[] => {
+      const sorted = values.sort((a, b) => a - b);
+      const unique: number[] = [];
+      for (let i = 0; i < sorted.length; i++) {
+        const val = sorted[i]!;
+        if (unique.length === 0 || val - unique[unique.length - 1]! > 1e-4) {
+          unique.push(val);
+        }
+      }
+      return unique;
+    };
+    const xEdges = dedupeSorted([-300, ...holes.flatMap((h) => [h.minX, h.maxX]), 300]);
+    const zEdges = dedupeSorted([-300, ...holes.flatMap((h) => [h.minZ, h.maxZ]), 300]);
     for (let i = 0; i < xEdges.length - 1; i++) {
       for (let j = 0; j < zEdges.length - 1; j++) {
-        // Intervals alternate outside / pool: odd indices are pool footprints.
-        if (i % 2 === 1 && j % 2 === 1) continue;
+        const cx = (xEdges[i]! + xEdges[i + 1]!) / 2;
+        const cz = (zEdges[j]! + zEdges[j + 1]!) / 2;
+        let insideHole = false;
+        for (let k = 0; k < holes.length; k++) {
+          const h = holes[k]!;
+          if (cx > h.minX && cx < h.maxX && cz > h.minZ && cz < h.maxZ) {
+            insideHole = true;
+            break;
+          }
+        }
+        if (insideHole) continue;
         const w = xEdges[i + 1]! - xEdges[i]!;
         const d = zEdges[j + 1]! - zEdges[j]!;
-        addGroundChunk(
-          `Ground_${i}_${j}`,
-          w,
-          d,
-          (xEdges[i]! + xEdges[i + 1]!) / 2,
-          (zEdges[j]! + zEdges[j + 1]!) / 2,
-        );
+        addGroundChunk(`Ground_${i}_${j}`, w, d, cx, cz);
       }
     }
   }
@@ -704,6 +753,57 @@ export class Showcase extends AbstractShowcase {
       }
       if (!insidePool) {
         positions.push(new Vector3D(rx, 0, rz));
+      }
+    }
+
+    if (undefined === this._golden) {
+      const margin = 0.15;
+      const filtered = positions.filter(
+        (p) =>
+          p.x <= OCEAN_POOL_FOOTPRINT.minX - margin ||
+          p.x >= OCEAN_POOL_FOOTPRINT.maxX + margin ||
+          p.z <= OCEAN_POOL_FOOTPRINT.minZ - margin ||
+          p.z >= OCEAN_POOL_FOOTPRINT.maxZ + margin,
+      );
+      positions.length = 0;
+      positions.push(...filtered);
+
+      const oceanTuftsPerSide = 18;
+      const oceanHalf = OCEAN_POOL_SIZE / 2;
+      for (let s = 0; s < oceanTuftsPerSide; s++) {
+        const offsetRatio = (s + 0.5) / oceanTuftsPerSide;
+        const span = (offsetRatio - 0.5) * (OCEAN_POOL_SIZE - 0.5);
+        const jitter = (rng() - 0.5) * 0.18;
+        const curbMargin = 0.08 + rng() * 0.24;
+
+        positions.push(
+          new Vector3D(
+            OCEAN_POOL_CENTER_X + span + jitter,
+            0,
+            OCEAN_POOL_CENTER_Z - oceanHalf - curbMargin,
+          ),
+        );
+        positions.push(
+          new Vector3D(
+            OCEAN_POOL_CENTER_X + span + jitter,
+            0,
+            OCEAN_POOL_CENTER_Z + oceanHalf + curbMargin,
+          ),
+        );
+        positions.push(
+          new Vector3D(
+            OCEAN_POOL_CENTER_X - oceanHalf - curbMargin,
+            0,
+            OCEAN_POOL_CENTER_Z + span + jitter,
+          ),
+        );
+        positions.push(
+          new Vector3D(
+            OCEAN_POOL_CENTER_X + oceanHalf + curbMargin,
+            0,
+            OCEAN_POOL_CENTER_Z + span + jitter,
+          ),
+        );
       }
     }
 
@@ -887,6 +987,8 @@ export class Showcase extends AbstractShowcase {
     for (const liquid of this._liquids) {
       liquid.time = this._time;
     }
+
+    this._oceanSurfPool?.update(this._time);
 
     this._reflection?.updateReflection(this.scene, this.camera, this.renderer);
 

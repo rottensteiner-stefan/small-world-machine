@@ -6,6 +6,7 @@ export const POOL_TILES_OUTER = 35; // 35 tiles along outer edge
 export const POOL_SIZE = POOL_TILES_OUTER * TILE_UNIT_SIZE; // ~4.970m
 export const WALL_HEIGHT = 1.5;
 export const WALL_CENTER_Y = -0.65; // top curb face at +0.10 (subtle 5cm curb above ground)
+export const POOL_RIM_TOP_Y = WALL_CENTER_Y + WALL_HEIGHT / 2; // +0.10m top curb face above y=0 meadow
 export const FLOOR_Y = -1.35;
 export const LIQUID_Y = 0.05; // flush just below the +0.10 curb top
 
