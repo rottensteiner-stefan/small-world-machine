@@ -18,10 +18,15 @@ struct LavaOut {
     // Unity's _Time.z is 2 * t.
     let timeZ = obj.time * 2.0;
 
-    // Wave movement multiplied by the red vertex color (object-space X*Z diagonal).
+    // Organic multi-directional billowing convection swells, damped near walls by red vertex color.
     var localPos = vec4f(pos, 1.0);
-    localPos.y += sin(timeZ * obj.matParam4.x + (pos.x * pos.z * obj.matParam4.y))
-        * obj.matParam4.z * color.r;
+    let wpInit = (obj.model * localPos).xz;
+    let wavePhase = timeZ * obj.matParam4.x;
+    let waveFreq = obj.matParam4.y;
+    let swell1 = sin(wavePhase + dot(wpInit, vec2f(0.84, 0.54)) * waveFreq);
+    let swell2 = sin(wavePhase * 0.73 + dot(wpInit, vec2f(-0.46, 0.89)) * (waveFreq * 1.37) + 1.9);
+    let swell3 = cos(wavePhase * 0.51 + dot(wpInit, vec2f(0.28, -0.96)) * (waveFreq * 0.71) + 4.1);
+    localPos.y += (swell1 * 0.5 + swell2 * 0.32 + swell3 * 0.18) * obj.matParam4.z * color.r;
 
     let worldPos = obj.model * localPos;
     vsOut.wp = worldPos.xyz;

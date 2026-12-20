@@ -2,6 +2,19 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.132.0] - 2026-12-21
+
+### "Water is fluid, soft, and yielding. But water will wear away rock, which is rigid and cannot yield." - Lao Tzu
+
+- **Features:**
+  - _Showcase 10 17-pool liquid overhaul (`apps/showcases/10/`, `BeachProps.ts`, `PoolPresets.ts`, `PoolProps.ts`, `PoolBehaviors.ts`, `showcase.ts`):_ upgraded all 16 gallery pools with viscosity-driven splash physics, charred basalt `volcanic-rock`, `salt-crystal`, `crystal`, monochrome `noir-crate`, PBR buoys/pipes/gears, selective HDR `BloomElement` (`threshold: 1.55`, `intensity: 0.30`), and two weathered `XXX` oak rum barrels half-buried on the Ocean Surf Basin beach.
+  - _Core liquid shader upgrades (`FluidSurface`, `StylizedWater`, `OpenWater`, `StylizedLava`; `wgsl`/`glsl`/`glsl100`):_ added convective magma fissure dilation (`lava_crust.webp`) with 4-stop blackbody gradient, glossy 3D slime bubbles, dual-grid 12 FPS HDR astroid star glints, per-`styleId` foam, `OpenWater` caustics (`0.52`) with capillary normals, and multi-directional lava swells (zero new uniform lanes).
+  - _`@small-world-machine/liquid-extras` `0.2.0` (`OilSlickMaterial.ts`, `NoirWaterMaterial.ts`):_ upgraded crude oil to pitch-black obsidian tar with luminance-capped multi-channel thin-film sheen (`reflectionStrength: 0.16`) and added world-space Ben-Day halftone dots to `NoirWaterMaterial`.
+- **Architecture & Bugfixes:**
+  - _Liquid shader & WebGL1/WebGL2 parity fixes (`NoirWaterMaterial.ts`, `StylizedWater.frag.*`, `OpenWater.vert.*`, `StylizedLava.frag.*`, `showcase.ts`):_ fixed `NoirWater` white `WEB_GL1` render and `WEB_GL2` `depthDiff` redefinition (`#if __VERSION__ < 300` `v_uv` proxy inside `main()`), inverted 12 FPS sparkle gating, S2 world-space splats, S3 pool-local clapotis, `StylizedLava` rim moire, and `toxic-slime` light pulsing orb blowout.
+- **Housekeeping & Docs:**
+  - _Liquid Golden baselines, tests & Showcase 10 log (`.agents/goldens/liquid/baseline/`, `StylizedLavaMaterial.test.ts`, `StylizedLavaTonemapGuard.test.ts`, `OilSlickMaterial.test.ts`, `apps/showcases/10/docs/log.md`):_ re-captured all 32/32 `WEB_GL2` Liquid Golden baselines (`0.0000%` byte-identical compare check), updated shader-contract and default assertions, and logged the full overhaul.
+
 ## [0.131.1] - 2026-12-20
 
 ### "You cannot cross the sea merely by standing and staring at the water." - Rabindranath Tagore

@@ -40,11 +40,11 @@ void main() {
     float d2 = texture2D(u_distortMap, (v_worldPos.xz * (u_matParam0.y * 0.5)) + speedDistort).r;
     float layeredDist = clamp((d + d2) * 0.5, 0.0, 1.0);
 
-    // Main texture over world XZ + distortion, scrolling, plus extra distortion from the red
-    // vertex color (a scalar added to both UV components, as in the original).
+    // Main texture over world XZ + distortion, scrolling. Steep vertex-color rim fade `r` is kept
+    // out of uvMain so pool walls never shear veins into concentric moire stripes.
     vec2 uvMain = v_worldPos.xz * u_matParam0.x;
     uvMain += layeredDist * u_matParam0.z;
-    uvMain += timeX * u_matParam1.xy + vec2(r * u_matParam0.w);
+    uvMain += timeX * u_matParam1.xy;
 
     // Main texture fading with vertex color, plus the layered distortion.
     float col = texture2D(u_diffuseMap, uvMain).r * r;

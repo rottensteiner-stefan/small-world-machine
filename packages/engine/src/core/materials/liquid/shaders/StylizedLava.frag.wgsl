@@ -22,11 +22,11 @@ fn lavaSmoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let d2 = textureSample(u_distortMap, s, (i.wp.xz * (obj.matParam0.y * 0.5)) + speedDistort).r;
     let layeredDist = saturate((d + d2) * 0.5);
 
-    // Main texture over world XZ + distortion, scrolling, plus extra distortion from the red
-    // vertex color (a scalar added to both UV components, as in the original).
+    // Main texture over world XZ + distortion, scrolling. Steep vertex-color rim fade `r` is kept
+    // out of uvMain so pool walls never shear veins into concentric moire stripes.
     var uvMain = i.wp.xz * obj.matParam0.x;
     uvMain += layeredDist * obj.matParam0.z;
-    uvMain += timeX * obj.matParam1.xy + (r * obj.matParam0.w);
+    uvMain += timeX * obj.matParam1.xy;
 
     // Main texture fading with vertex color, plus the layered distortion.
     var col = textureSample(u_diffuseMap, s, uvMain).r * r;

@@ -129,20 +129,21 @@ void main() {
     }
 
     // S3 Clapotis (Analytical Wall Reflection): the dominant wave w1 reflects off the vertical
-    // walls of a square basin centred on the world origin; half extent in matParam2.w, 0 = off.
+    // walls of a square basin centred on the pool's model origin; half extent in matParam2.w, 0 = off.
     float poolHalfExtent = u_matParam2.w;
     bool wallsActive = poolHalfExtent > 0.0;
-    float wallDistX = poolHalfExtent - abs(wp.x);
-    float wallDistZ = poolHalfExtent - abs(wp.z);
+    vec2 localXZ = wp.xz - u_model[3].xz;
+    float wallDistX = poolHalfExtent - abs(localXZ.x);
+    float wallDistZ = poolHalfExtent - abs(localXZ.y);
     if (wallsActive && wallDistX < 1.5 && wallDistX > -0.5) {
-        vec2 wallNorm = vec2(-sign(wp.x), 0.0);
+        vec2 wallNorm = vec2(-sign(localXZ.x), 0.0);
         vec2 dRef = w1.xy - 2.0 * dot(w1.xy, wallNorm) * wallNorm;
         vec4 wRef = vec4(dRef, w1.z * 0.85, w1.w);
         float wallTrap = smoothstep(1.5, 0.0, wallDistX);
         displacement += gerstnerWave(wRef, wp, speed, time, t, b) * wallTrap;
     }
     if (wallsActive && wallDistZ < 1.5 && wallDistZ > -0.5) {
-        vec2 wallNorm = vec2(0.0, -sign(wp.z));
+        vec2 wallNorm = vec2(0.0, -sign(localXZ.y));
         vec2 dRef = w1.xy - 2.0 * dot(w1.xy, wallNorm) * wallNorm;
         vec4 wRef = vec4(dRef, w1.z * 0.85, w1.w);
         float wallTrap = smoothstep(1.5, 0.0, wallDistZ);

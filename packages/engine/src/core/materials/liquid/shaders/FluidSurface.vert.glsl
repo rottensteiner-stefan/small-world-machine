@@ -86,13 +86,22 @@ void main() {
     vec4 worldPos = u_model * vec4(pos, 1.0);
     float displacementSpeed = time * flowSpeed * 0.5;
     
-    // Wave based on world coordinates for seamless tiling
-    float px = worldPos.x * waveFrequency + displacementSpeed;
-    float pz = worldPos.z * waveFrequency + displacementSpeed;
-    float wave = sin(px) * cos(pz) * waveAmplitude;
+    // Multi-directional viscous convection pressure swells (replaces checkerboard sin*cos grid).
+    float wx = worldPos.x;
+    float wz = worldPos.z;
+    float p1 = (wx * 0.84 + wz * 0.54) * waveFrequency + displacementSpeed;
+    float p2 = (wx * -0.46 + wz * 0.89) * (waveFrequency * 1.43) - displacementSpeed * 0.72 + 1.7;
+    float p3 = (wx * 0.28 - wz * 0.96) * (waveFrequency * 0.73) + displacementSpeed * 0.48 + 3.4;
+    float wave = (sin(p1) * 0.52 + sin(p2) * 0.30 + sin(p3) * 0.18) * waveAmplitude;
     pos.y += wave;
-    // Analytic slope of the wave above -- tilts the normal so the fragment stage can light it.
-    vec2 slope = vec2(cos(px) * cos(pz), -sin(px) * sin(pz)) * (waveAmplitude * waveFrequency);
+    // Analytic slope of the combined convection swells -- tilts the normal for fragment lighting.
+    float c1 = cos(p1) * 0.52 * waveFrequency;
+    float c2 = cos(p2) * 0.30 * (waveFrequency * 1.43);
+    float c3 = cos(p3) * 0.18 * (waveFrequency * 0.73);
+    vec2 slope = vec2(
+        c1 * 0.84 + c2 * -0.46 + c3 * 0.28,
+        c1 * 0.54 + c2 * 0.89 + c3 * -0.96
+    ) * waveAmplitude;
 
     // Re-calculate worldPos with displacement
     worldPos = u_model * vec4(pos, 1.0);

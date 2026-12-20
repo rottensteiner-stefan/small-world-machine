@@ -10,12 +10,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 51.1471,
+    "stddev": 53.0002,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "cb2eea50bdbc184598ed44106b0cdd84af23166681c3a0aa901b0ca7cdaa6682",
+    "sha256": "e5902fe10ed3a308836ab6b06313452d3faba693191dec520870948b311bf10f",
     "ok": true
   },
   {
@@ -29,12 +29,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 55.6812,
+    "stddev": 61.737,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "edbb5aa910bf04625f5dc73c5e67fa15feff47dd3e069106c411cf36ce3cf4d6",
+    "sha256": "afe95de602bf7fbbd44f8a2a5bcc98017df306ae63321c5ac9f9090570c2b27f",
     "ok": true
   },
   {
@@ -48,12 +48,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 43.014,
+    "stddev": 39.6579,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "a0ea579250d39c7bd89361e7997ae39df5847fd811585b0f1f0b3ce8e03e4684",
+    "sha256": "b6269ef160c1b92465e26039b786ab7dfc40f9224fcf7a90683eba4d1cf299cf",
     "ok": true
   },
   {
@@ -67,12 +67,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 47.7365,
+    "stddev": 56.8643,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "dc64a60b29f89d3874478ec52a84a39c2b0612276b8cd8bd2d44bf5e2136312e",
+    "sha256": "b672a07f0709f6e67372d2efdf3868d61eb7b7dcb848b7ab435d6857d0fcbc79",
     "ok": true
   },
   {
@@ -86,12 +86,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 47.6351,
+    "stddev": 49.5222,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "5255b88fcd50b7c4493898a78b0faf25ddce2f83b5da376812141501a1b883df",
+    "sha256": "b539b77ffcf52cfe435b24fada5330610fe75c7cc61442a0d11bf63f4a50ca2d",
     "ok": true
   },
   {
@@ -105,12 +105,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 46.9639,
+    "stddev": 54.7165,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "41e155d1828df78d8fe5f24e816349c70b9dcb866246d996f78fe81de5c68f3e",
+    "sha256": "6c125ee59c7d357a66b13bdeda8595e1fc3136257a25d12df4a82875ceff0e10",
     "ok": true
   },
   {
@@ -124,12 +124,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 31.523,
+    "stddev": 35.9268,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "54195ccd2f625efb69a2eb10ce9cbe64dc42be55a3d4e59397ad4afbc5e92227",
+    "sha256": "2861bc3c30ae88026f075c65bb6af6ec1217eaae7d95a9d214b616a2b5efa780",
     "ok": true
   },
   {
@@ -143,12 +143,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 50.8601,
+    "stddev": 70.7842,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "80056af1b4c665691f2c17e50332662672f4dc314c8b60df1b1cbf9db36bbd12",
+    "sha256": "9134c5501557e0728e5e561b59bb86b136ee86a87a0aedc7bf9b1f3efc17195c",
     "ok": true
   },
   {
@@ -162,12 +162,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 33.6408,
+    "stddev": 41.0947,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "1b4dfc8f871e2e4393494271da0a9405f700411d4614fd53b58005e28403c4ef",
+    "sha256": "96be13cb116bd1afa491d413fca64443f16a5a9f7cace6420ab4449b1c248589",
     "ok": true
   },
   {
@@ -181,12 +181,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 55.2316,
+    "stddev": 65.4494,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "350e0d479917eaffdff210ecb07da2ef427e9b90e6955184944f01771ade3eee",
+    "sha256": "2d19a67960c2c1a8d49f79dbab9aade2c0d706d3ea46c618a68c424aa40bb5e6",
     "ok": true
   },
   {
@@ -200,12 +200,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 18.1385,
+    "stddev": 21.0025,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "602cdcee547ab3494a96fae83480bcde8d25b11e25f8c276e112cb4ec3137d13",
+    "sha256": "f3ac9f9b11fc0885e4f3089db3fbe71c4e00febe847cb822b3305f49e04aec7d",
     "ok": true
   },
   {
@@ -219,12 +219,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 24.7206,
+    "stddev": 28.0137,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "62b4c23dbc029d70555a8146df9585bd9579c97046257345136b2de3959fbded",
+    "sha256": "bebe774eeb4a0d45c291e26a2120cc481feaac7765545bc293b16b28e8e3892d",
     "ok": true
   },
   {
@@ -238,12 +238,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 52.3685,
+    "stddev": 61.8637,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "696782bba0946c014615611621bd76ec6e64138daee98a73a08953d1db98bc3e",
+    "sha256": "956da483f700bc9e5503619a92071e0e636660d432b0e4930ed234b69e7b4f3c",
     "ok": true
   },
   {
@@ -257,12 +257,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 60.5182,
+    "stddev": 60.9685,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "2efeb657d623f975fb8a6e88b589964d13a8e20dfac686fb7d5f5663b2c2818f",
+    "sha256": "205d244e1d8e89b1761271b0df4941e79513a8fd89c38d6bf1b6650a95c3507f",
     "ok": true
   },
   {
@@ -276,12 +276,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 31.4153,
+    "stddev": 55.9462,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "6ef61f6670bae41668d39f4118e034b6eff67823d264237999cb17fd1d629f8c",
+    "sha256": "c8fe61f66a0f5b90fff90b26393c8bfd87eefc66e2246441d3d42803d2f05b6a",
     "ok": true
   },
   {
@@ -295,12 +295,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 34.0815,
+    "stddev": 42.5185,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "c01cd0ebafbe879c2ea3a28cb0405689812a8b51293f40389d288d47a44f441f",
+    "sha256": "e6bde42f6049c71963b04b00f93edb49ef870c0236ee3f4173f89955ea8cf377",
     "ok": true
   },
   {
@@ -314,12 +314,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 27.5744,
+    "stddev": 34.9633,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "73eff1f8268621eb7d3a4ff6a66953db91524cfeee308d29bbb5b393ff925bb7",
+    "sha256": "1e7e3827a6c52ee9d8c689a45007ae4f56ca22fca3fbcaeff943bea7a14f0286",
     "ok": true
   },
   {
@@ -333,12 +333,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 29.0791,
+    "stddev": 53.2009,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "b5a0d9afe51c80e8aef0d480401efb1a98d1e69d593267a4ec705a6f6a365ebb",
+    "sha256": "f9caa40ff8ab866f2c8efb757b23a66ad3cd0e08e4142b6c7071aa13e0fca2a5",
     "ok": true
   },
   {
@@ -352,12 +352,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 9.9898,
+    "stddev": 10.9362,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "f596a462834c07da1d399b89b581125cae24960b0d6a6a40c568e4f742ad793e",
+    "sha256": "5e58bd935aa7baf86d1fc895b760fe3fee6edc13fee854bd99b8df1ad024a734",
     "ok": true
   },
   {
@@ -371,12 +371,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 24.7703,
+    "stddev": 33.5017,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "f715ba14f89199e148a32d8bd1d0f6832c26353300067bf7a0a91a98914c5db7",
+    "sha256": "7b5be4a1a5abac9e9b1addd5b17cded3b703bed1e86fac6fd1fee61cce8f312b",
     "ok": true
   },
   {
@@ -390,12 +390,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 52.1903,
+    "stddev": 57.4968,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "e893cf97e4f3f8da500db78521f990f84f41980c5d842fc9d46dcfc02ce3654d",
+    "sha256": "e6a49dfdccca5ea4c0709c213ddc888e13dd7173f6499ad6c418bd09624daf7d",
     "ok": true
   },
   {
@@ -409,12 +409,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 54.076,
+    "stddev": 59.6977,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "a3e45e0aa5b6fa4b59190466dd21285823ef4eb2f7c468a8e91403e1ee5604b2",
+    "sha256": "8a772b5469c12796106a1f7b58704c2c4dfabbb72aec0d36c8f98d5988815e07",
     "ok": true
   },
   {
@@ -428,12 +428,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 49.7668,
+    "stddev": 52.0092,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "a32527b23d138bb955c1e086bf2ebef5bba5265fc0f117b73f923f7acf42ebe4",
+    "sha256": "abfad93362d5b7acf9b25507d524302a5f7fe1eab14c14f0a6f09265ca8fa9de",
     "ok": true
   },
   {
@@ -447,12 +447,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 60.7927,
+    "stddev": 68.71,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "a65c6a7811d271316c0bf6b8beb49751233e06e5a03bee0a060580ab78050400",
+    "sha256": "5dee9d1fdb2f1e79ac41a6f7e75ac5ba74ff685f61f94e0fc709d501a372662e",
     "ok": true
   },
   {
@@ -466,12 +466,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 52.8671,
+    "stddev": 50.4085,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "754d72016f0b276e54cc46222cedf82d3e4dfa16c8921c3850b6ee0616ba8213",
+    "sha256": "289a331b0478fed307aac1f9677802944123410e2c2208a024612b34f01b0fe4",
     "ok": true
   },
   {
@@ -485,12 +485,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 39.0458,
+    "stddev": 40.8962,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "e2c214b15a450c4a80f43e9f10cfb618314c1d67eb83ba82d27890228f48ca34",
+    "sha256": "44018bc1daaba97a25f6fdda952997c1ed34b3d469a7bd3ce2a31c87b05f13c5",
     "ok": true
   },
   {
@@ -504,12 +504,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 55.0038,
+    "stddev": 50.8336,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "14320ec3734f304a3b6e7b6af22270378f29c8fa6a3285fce025010b3b418f13",
+    "sha256": "258bc239734cc9242218e9f86abd24333d3cd93d719f2e481439df01078ca865",
     "ok": true
   },
   {
@@ -523,12 +523,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 39.5349,
+    "stddev": 41.4309,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "f652fb1a35e3850daeea35d4902f416aa6aa4ac4d3be1cfbf04b609afbcb9a7e",
+    "sha256": "6c57efdac97847ec35c83b5f28de04555024f3281270ffe9702e0e6b7072b852",
     "ok": true
   },
   {
@@ -542,12 +542,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 59.7289,
+    "stddev": 59.5436,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "498f7ae13ce962cb5736d4d887062f4c14fb773f3623693a2bbbf6a4416850aa",
+    "sha256": "e6c9b6b58644695b23484a3ca74abd3667a3e57454d200e59a753613b0b17d67",
     "ok": true
   },
   {
@@ -561,12 +561,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 44.0753,
+    "stddev": 58.9939,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "d1752577dace453ac842dc686d2078cef86b6b79a64adb4cb528ea23b6f1ecc7",
+    "sha256": "aca72514b191b7d2081eecdc0a693f29b38c791a1c82db8824951867cee7c1f1",
     "ok": true
   },
   {
@@ -580,12 +580,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 59.9382,
+    "stddev": 59.1379,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "1fce4189569add4f476dd82446ddaa38def06782eff5aa08ade38f3af140b534",
+    "sha256": "3d0fbfb7d322b045155880a3e39f8dbd5fb7dcd8715cfb8f298f4933213813cd",
     "ok": true
   },
   {
@@ -599,12 +599,12 @@
       "frames": 60,
       "rendererType": "WEB_GL2"
     },
-    "stddev": 44.5489,
+    "stddev": 61.3154,
     "blank": false,
     "consoleErrors": [],
     "width": 1024,
     "height": 576,
-    "sha256": "c0bdb75bd2ca57f0aaac7d430c9fb3c6c693a41e78599bd829603073bd4709e9",
+    "sha256": "bfefeb4c5824c27dcc26b3bab93fd12b04195525d04e92710cdadc88ed96e94b",
     "ok": true
   }
 ]

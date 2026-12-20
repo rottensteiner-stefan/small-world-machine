@@ -127,5 +127,26 @@ Upgraded the flat ground plane to full PBR lighting and 3D silhouette foliage:
   * Added 7 displaced coastal granite/basalt boulders in the NW corner, a swaying stylized 3D palm tree (11-segment curved trunk, 3 coconuts, 9 double-sided serrated fronds), and a procedural daylight sky `CubeTexture` so `OceanMaterial` reflects bright sky/sun on WebGPU without scene IBL.
   * Configured `OceanMaterial` (`80x80` tucked water sheet, `fftEnabled: true`, `fftPatchSize: 28`, `windDirection: (0.78, -0.62)`, `waveScale: 0.46`, `waveWavelength: 4.8`, `foamDistance: 2.15`, `causticsStrength: 0.78`, planar reflection reuse).
   * Generalized `_buildGroundWithPoolHoles` to accept arbitrary rectangular footprints and guarded both the extra meadow hole, grass-tuft exclusion/perimeter append, and basin build behind `undefined === this._golden`.
+  * Added `BeachProps.ts`: two coopered vintage wooden rum barrels (`Barrel`, recessed `HollowCylinder` chimes, `Disk` lids, 4 proud rusted-iron hoops, procedural weathered oak/rust PBR maps with distressed chalky `XXX` stencils on opposing bellies and lids) half-buried in the NE beach sand.
+
+## 2026-12-20 · Full 17-Pool Liquid Overhaul & 32-Cell Golden Baseline Refresh
+
+* **Scope:** Upgraded all 16 gallery pools (plus regression-verified Pool 17 `Ocean Surf Basin` and external `OpenWaterMaterial` consumer Showcase 31) across `WEB_GL1`, `WEB_GL2`, and `WEB_GPU` with zero new uniform lanes (`LiquidLaneContracts` 7/7).
+* **Core Shaders (`FluidSurface`, `StylizedWater`, `OpenWater`, `StylizedLava` — `wgsl`/`glsl`/`glsl100` lockstep):**
+  * `FluidSurface`: 2-octave domain-warped viscous convection; smooth trig convection warp + 4-tap morphological crack dilation (`lD = 0.0045`, `mix 0.45`) widening razor-thin 2 px `lava_crust.webp` fissures into continuous molten rivers across dark basalt plates with 4-stop blackbody thermal gradient (`coreCol = (1.95, 1.15, 0.30)`); animated swelling/bursting glossy 3D slime dome bubbles (`nTilt = 1.85`, tight Fresnel rim, darkened base skirt, pop ripples).
+  * `StylizedWater`: fixed inverted 12 FPS sparkle selection across all 3 tiers; bold dual-grid post-shoulder HDR 4-point astroid star glints (`1.25` hero + `2.4` micro) clearly visible from oblique and top views; per-`styleId` shoreline foam differentiation (`toon`, `bold`, `soft`, `sparkle`, `dredge`).
+  * `OpenWater`: pool-local S3 Clapotis XZ coordinates, `CAUSTICS_GAIN` `0.1 -> 0.52`, capillary micro-normals, multi-scale lacy cellular foam.
+  * `StylizedLava`: removed perimeter UV-shear moiré and replaced corner-pinching `x*z` saddle wave with multi-directional convection swells driven by `waveFreq = matParam4.y`.
+* **Extensions (`@small-world-machine/liquid-extras`):**
+  * `OilSlickMaterial`: lowered `reflectionStrength` (`0.72 -> 0.16`, `reflectionDistortion: 0.09`, `reflectionRoughness: 0.14`), darkened crude tar base (`mix(0.10, 0.22)`), tightened greasy specular, and replaced primary-RGB-clipping tint with luminance-capped multi-channel thin-film chroma reconstruction (`min(lum, 0.048) + chroma * 2.4`) for pitch-black obsidian crude oil with refined petrol/bronze/indigo sheen.
+  * `NoirWaterMaterial`: added world-space Ben-Day halftone dots in the mid-shadow posterization band and fixed `WEB_GL1` pure-white sheet regression by moving the fallback inside `main()` under `#if __VERSION__ < 300` using a `v_uv` pool-edge distance proxy (`GL_ES_VERSION_3_0` does not exist in GLSL ES 3.00 and caused a WebGL2 `depthDiff` redefinition).
+* **Showcase 10 Scene, Physics, Props & Selective Bloom (`PoolBehaviors.ts`, `PoolProps.ts`, `PoolPresets.ts`, `showcase.ts`):**
+  * Viscosity-driven `SplashDropBehavior` physics (`SplashPhysicsConfig` / `SplashDropOptions`), fixed S2 splat world-space placement, PBR `StandardMaterial` buoys/pipes/gears, charred matte basalt `volcanic-rock` (`(0.042, 0.038, 0.042)`, `emissiveIntensity: 0.05`), `salt-crystal`, `crystal`, pure monochrome `noir-crate`.
+  * Freeboard caps kept strictly `< +0.10 m` curb; `RampLUT.presets.volcanic()` on `lava-volcanic`; tightened `foamDistance` collars (`clear-water 0.55`, `toon-water 0.70`, `bold-anime 0.72`); selective HDR `BloomElement` enabled (`threshold: 1.55`, `intensity: 0.30`) with `SLIME_LIGHT_INTENSITY_BASE/PULSE = 2.2/1.8` eliminating cyan halo on `soft-watercolor` and white-orb blowout on `toxic-slime`.
+* **Verification & Goldens:**
+  * Visually verified all 16 oblique `WEB_GL2` close-ups, `Ocean Surf Basin` `WEB_GPU` close-up, `Showcase 10` `WEB_GL1`/`WEB_GL2`/`WEB_GPU` overviews (`probe_s10_gpu.mjs` `rAF` x 8: `stddev: 32.99`, 0 errors), and `Showcase 31` across all 3 tiers.
+  * Re-captured all 32/32 Liquid Golden baselines into `.agents/goldens/liquid/baseline/` (`Chrome/159.0.8154.108`, 8 sequential 2-pool shards, canonical `manifest.json` + `summary.json`); `compare.js` shard `1/8` reproducibility check exited `0` (`0.00%` drift).
+  * Updated 2 stale `StylizedLava` shader-source regex assertions (`StylizedLavaMaterial.test.ts`, `StylizedLavaTonemapGuard.test.ts`) to match the moiré-free rim fade and convection wave lane.
+
 
 

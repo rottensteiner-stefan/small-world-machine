@@ -58,9 +58,12 @@ void main() {
     // styleId map: 0 toon, 1 soft, 2 sparkle, 3 extension (Noir/Oil), 4 dredge, 5 bold
     float styleId = u_styleB.w;
     bool painterly = (styleId > 0.5 && styleId < 2.5) || styleId > 3.5;
+    bool isToon = styleId < 0.5;
+    bool isSoft = abs(styleId - 1.0) < 0.5;
     bool isSparkle = abs(styleId - 2.0) < 0.5;
     bool isExtension = abs(styleId - 3.0) < 0.5;
     bool isDredge = abs(styleId - 4.0) < 0.5;
+    bool isBold = abs(styleId - 5.0) < 0.5;
 
     // 1. Depth buffer reading & exact linear depth delta
     vec2 screenUv = gl_FragCoord.xy / vec2(textureSize(u_opaqueDepthMap, 0));
@@ -107,16 +110,23 @@ void main() {
     if (u_styleB.w > 0.5) {
         // Anime / Ghibli F1-SmoothF1 cellular caustics network with bold pure white core + soft cyan halo
         vec2 warpedCaustics = waterDomainWarp(uvCaustics * (u_matParam2.g * 0.9), u_time * causticsSpeed);
-        float lineSignal = waterCausticLine(warpedCaustics, 0.18);
-        float causticHalo = smoothstep(0.30, 0.55, lineSignal);
-        float causticCore = aaStepMask(0.62, lineSignal, 0.06);
+        float lineSignal = waterCausticLine(warpedCaustics, isSoft ? 0.24 : 0.18);
+        float causticHalo = isSoft ? smoothstep(0.18, 0.65, lineSignal) : smoothstep(0.30, 0.55, lineSignal);
+        float causticCore = isSoft ? smoothstep(0.48, 0.78, lineSignal) : aaStepMask(0.62, lineSignal, 0.06);
 
-        vec3 cyanHalo = isExtension ? vec3(0.7) : vec3(0.0, 0.88, 0.95);
-        vec3 pureWhite = vec3(1.0, 1.0, 1.0);
+        vec3 cyanHalo = isExtension ? vec3(0.7) : (isDredge ? vec3(0.08, 0.55, 0.38) : vec3(0.0, 0.88, 0.95));
+        vec3 pureWhite = isSoft ? vec3(0.92, 1.0, 0.98) : vec3(1.0, 1.0, 1.0);
         vec3 causticRgb = cyanHalo * (causticHalo * 0.55) + pureWhite * (causticCore * 1.0);
 
         // Compressed gain: a strong causticStrength brightens the net without clipping to flat cyan
         float causticGain = u_specColor.a / (1.0 + 0.5 * u_specColor.a);
+        if (isSoft) {
+            causticGain *= 3.1;
+        } else if (isSparkle) {
+            causticGain *= 1.45;
+        } else if (isDredge) {
+            causticGain *= 0.45;
+        }
         float underwaterLuma = dot(opaqueUnderwaterColor, vec3(0.299, 0.587, 0.114));
         float shadowMask = smoothstep(0.06, 0.24, underwaterLuma) * groundShadow;
         finalCaustics = causticRgb * causticsFade * causticGain * shadowMask;
@@ -153,12 +163,25 @@ void main() {
         baseWaterColor = mix(baseWaterColor, lutColor, RAMP_LUT_WEIGHT);
     }
 #else
-    if (u_styleA.x > 0.05) {
+    if (isToon && u_styleA.x < 0.1) {
+        // Sharp 3-band Wind-Waker cel depth quantization when rampSoftness < 0.1.
+        float rampT = clamp(effDepth / u_matParam8.w, 0.0, 1.0);
+        vec3 celMid = mix(shallowColor, deepColor, 0.52) * vec3(0.92, 1.06, 1.08);
+        float b1 = aaStepMask(0.28, rampT, 0.02);
+        float b2 = aaStepMask(0.62, rampT, 0.02);
+        vec3 celRamp = mix(mix(shallowColor, celMid, b1), deepColor, b2);
+        baseWaterColor = mix(baseWaterColor, celRamp, 0.72);
+    } else if (u_styleA.x > 0.05) {
         float rampT = clamp(effDepth / u_matParam8.w, 0.0, 1.0); // R5: 4.0m ramp End → owned lane
         vec3 midColor = mix(shallowColor, deepColor, 0.5) * vec3(0.9, 1.1, 1.05);
         vec3 softRamp = mix(shallowColor, midColor, smoothstep(0.0, 0.5, rampT));
         softRamp = mix(softRamp, deepColor, smoothstep(0.4, 1.0, rampT));
         baseWaterColor = mix(baseWaterColor, softRamp, u_styleA.x * 0.6);
+        if (isSoft) {
+            baseWaterColor += finalCaustics * 0.45;
+        } else if (isSparkle) {
+            baseWaterColor += finalCaustics * 0.30;
+        }
     }
 #endif
 
@@ -171,12 +194,17 @@ void main() {
     }
     vec3 surfaceColor = mix(baseWaterColor, edgeColor, smoothstep(0.0, 1.0, edgeBlend) * edgeAmount);
 
-    // 5b. Dredge murk: depth fog (styleId 4 only)
+    // 5b. Dredge murk: heavy abyssal extinction + pulsing jade-emerald subsurface wisps (styleId 4 only)
     float surfaceShadow = sampleDirShadow(v_worldPos, v_normal);
     if (isDredge) {
-        vec3 fogColor = mix(shallowColor, deepColor, 0.6) * 0.9;
-        float fogAmount = (1.0 - exp(-depthDiff * 0.9)) * 0.8;
-        surfaceColor = mix(surfaceColor, fogColor, fogAmount) * mix(0.7, 1.0, surfaceShadow);
+        vec3 fogColor = mix(shallowColor, deepColor, 0.72) * 0.65;
+        float fogAmount = (1.0 - exp(-depthDiff * 2.4)) * 0.92;
+        surfaceColor = mix(surfaceColor, fogColor, fogAmount) * mix(0.65, 1.0, surfaceShadow);
+        float dredgeWisp1 = 1.0 - waterCellNoise(v_worldPos.xz * 0.72 + vec2(sin(u_time * 0.18), cos(u_time * 0.14)) * 0.8);
+        float dredgeWisp2 = 1.0 - waterCellNoise(v_worldPos.xz * 1.35 - vec2(u_time * 0.08, -u_time * 0.06));
+        float dredgePulse = 0.55 + 0.45 * sin(u_time * 0.75 + v_worldPos.x * 0.65 - v_worldPos.z * 0.55 + dredgeWisp1 * 3.0);
+        float dredgeWisp = smoothstep(0.42, 0.82, dredgeWisp1 * dredgeWisp2 * 1.65) * dredgePulse;
+        surfaceColor += vec3(0.06, 0.46, 0.28) * dredgeWisp * (0.25 + 0.75 * fogAmount) * 0.65;
     }
 
     // 6. Fresnel & Specular + Star Glints
@@ -204,8 +232,8 @@ void main() {
     float specular = aaStepMask(0.9993, nDotH, 0.0005) * u_matParam7.x * surfaceShadow;
     surfaceColor += u_dirLightColor * specular;
 
-    if (u_styleB.z > 0.0) {
-        float stepFps = isSparkle ? 8.0 : 12.0;
+    if (u_styleB.z > 0.0 && !isSparkle) {
+        float stepFps = isSparkle ? 12.0 : 8.0;
         float glint = waterGlintStar(v_worldPos.xz * 2.6, u_time * stepFps, nDotH) * u_styleB.z * surfaceShadow;
         surfaceColor += vec3(1.0, 0.92, 0.7) * glint * u_matParam7.x;
     }
@@ -234,6 +262,16 @@ void main() {
         float sparkleLuma = dot(surfaceColor, vec3(0.299, 0.587, 0.114));
         surfaceColor = mix(vec3(sparkleLuma), surfaceColor, 0.92);
         surfaceColor = surfaceColor * 1.1 / (1.0 + 0.3 * surfaceColor);
+        // 12 FPS 4-point astroid star glints applied after the tone shoulder for subtle HDR bloom pop.
+        // Wide angular envelope lets oblique and top views twinkle clearly past waterGlintStar's 0.76 gate.
+        if (u_styleB.z > 0.0) {
+            float stepFps = isSparkle ? 12.0 : 8.0;
+            float glintEnv = 0.48 + 0.52 * pow(nDotH, 2.5);
+            float heroGlint = waterGlintStar(v_worldPos.xz * 1.25, u_time * stepFps, 0.96);
+            float microGlint = waterGlintStar(v_worldPos.xz * 2.4 + vec2(4.1, 7.3), u_time * stepFps + 3.0, 0.94) * 0.65;
+            float glint = (heroGlint + microGlint) * glintEnv * u_styleB.z * surfaceShadow;
+            surfaceColor += vec3(1.35, 1.28, 0.92) * glint * max(u_matParam7.x, 0.5) * 2.4;
+        }
     }
 
     // 7. Advanced Procedural Foam (Intersection/Shoreline Foam)
@@ -243,7 +281,7 @@ void main() {
     float foamSpeed = u_matParam2.b;
     float foamSoftness = (u_styleB.w > 0.5) ? max(u_styleB.x, 0.01) : 0.06;
 
-    // 7a. Intersection / Shoreline Foam (Depth-Driven Dual Noise)
+    // 7a. Intersection / Shoreline Foam (differentiated per styleId; extension styleId 3 unchanged)
     vec2 uvFoam1 = v_worldPos.xz * foamScale + vec2(u_time * foamSpeed, u_time * foamSpeed * 0.4);
     vec2 uvFoam2 = v_worldPos.xz * (foamScale * 1.4) - vec2(u_time * foamSpeed * 0.5, u_time * foamSpeed * 0.8);
     float noise1 = 1.0 - waterCellNoise(uvFoam1);
@@ -252,16 +290,48 @@ void main() {
     float shoreFoamMask = (noise1 * noise2) * shoreFoamDepthMod;
     if (painterly) {
         // Foam band hugging the shore instead of isolated bubbles; noise only roughens its inner edge
-        shoreFoamMask = pow(shoreFoamDepthMod, 5.0) * mix(0.3, 1.7, clamp(noise1 * noise2 * 3.0, 0.0, 1.0));
-    }
-    float finalShoreFoam = aaStepMask(foamCutoff, shoreFoamMask, foamSoftness);
-    if (painterly) {
-        // Gentle rim: broken into tufts by noise and only partly opaque
-        finalShoreFoam *= 0.2 * smoothstep(0.25, 0.65, noise1 + 0.35 * noise2);
+        float bandExp = isBold ? 2.6 : 5.0;
+        shoreFoamMask = pow(shoreFoamDepthMod, bandExp) * mix(0.35, 1.7, clamp(noise1 * noise2 * 3.0, 0.0, 1.0));
     }
 
-    // Dredge: murky foam that picks up the water colour instead of stark white
-    vec3 shoreFoamColor = isDredge ? mix(foamColor, surfaceColor, 0.6) : foamColor;
+    if (isBold) {
+        // Crisp cel wave-crest highlight bands on steep sun-facing slopes.
+        float boldSlope = clamp(1.0 - v_normal.y, 0.0, 1.0);
+        float boldWaveBand = boldSlope * 18.0 + dot(v_normal.xz, lightDir.xz) * 1.6 + (noise1 - 0.5) * 0.55;
+        float boldCrest = aaStepMask(0.58, boldWaveBand, 0.06);
+        surfaceColor = mix(surfaceColor, mix(edgeColor, foamColor, 0.45), boldCrest * 0.55);
+    }
+
+    float finalShoreFoam = aaStepMask(foamCutoff, shoreFoamMask, foamSoftness);
+    if (isToon) {
+        // Crisp double-stepped Wind-Waker graphic shoreline foam.
+        float outerRing = aaStepMask(0.55, shoreFoamDepthMod + (noise1 - 0.5) * 0.25, 0.025);
+        float innerRing = aaStepMask(0.32, shoreFoamDepthMod, 0.025)
+            * (1.0 - aaStepMask(0.50, shoreFoamDepthMod, 0.025))
+            * aaStepMask(0.52, noise1 * 0.7 + noise2 * 0.5, 0.03);
+        finalShoreFoam = clamp(max(outerRing * 0.92, innerRing * 0.75), 0.0, 1.0);
+    } else if (isBold) {
+        // Vivid crisp anime shoreline foam with broken graphic inner edge.
+        float boldEdge = aaStepMask(foamCutoff * 0.7, shoreFoamMask, 0.03);
+        finalShoreFoam = boldEdge * 0.85 * smoothstep(0.22, 0.45, noise1 + 0.3 * noise2);
+    } else if (isSoft) {
+        // Gentle watercolor shoreline rim.
+        finalShoreFoam = finalShoreFoam * 0.48 * smoothstep(0.20, 0.62, noise1 + 0.35 * noise2);
+    } else if (isSparkle) {
+        // Crisp lacy turquoise-white rim.
+        finalShoreFoam = finalShoreFoam * 0.58 * smoothstep(0.24, 0.60, noise1 + 0.35 * noise2);
+    } else if (isDredge) {
+        // Dark algal scum contact meniscus.
+        finalShoreFoam = aaStepMask(foamCutoff * 0.75, shoreFoamMask, 0.04) * 0.78 * smoothstep(0.18, 0.55, noise1 + 0.35 * noise2);
+    }
+
+    // Style-specific shoreline foam tinting
+    vec3 shoreFoamColor = foamColor;
+    if (isDredge) {
+        shoreFoamColor = vec3(0.055, 0.095, 0.04) * mix(0.65, 1.15, noise1);
+    } else if (isSparkle) {
+        shoreFoamColor = mix(foamColor, vec3(0.75, 0.98, 1.0), 0.28);
+    }
     vec3 finalColor = mix(surfaceColor, shoreFoamColor, finalShoreFoam);
 
     [WATER_EXT_SURFACE]

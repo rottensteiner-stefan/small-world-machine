@@ -11,7 +11,7 @@ import {
 import { THIN_FILM_GLSL_DECL, THIN_FILM_WGSL_DECL } from "../../shading/thinFilm/thinFilm.js";
 
 export interface OilSlickMaterialOptions extends StylizedWaterMaterialOptions {
-  /** Strength of the rainbow sheen patches on the oil film, 0 = pure black oil (default 0.6, clamped to 0..1). */
+  /** Strength of the iridescent sheen patches on the oil film, 0 = pure black oil (default 0.85, clamped to 0..1). */
   iridescenceStrength?: number;
 }
 
@@ -33,28 +33,32 @@ export interface OilSlickMaterialOptions extends StylizedWaterMaterialOptions {
 export class OilSlickMaterial extends StylizedWaterMaterial {
   public static readonly TYPE = "OilSlickMaterial";
 
-  private _iridescenceStrength = 0.6;
+  private _iridescenceStrength = 0.85;
 
   constructor(options: OilSlickMaterialOptions = {}) {
     const {
-      shallowWaterColor = new Color(0.38, 0.34, 0.27),
-      deepWaterColor = new Color(0.004, 0.003, 0.003),
-      edgeColor = new Color(0.12, 0.09, 0.05),
-      foamColor = new Color(0.02, 0.018, 0.015),
+      shallowWaterColor = new Color(0.032, 0.02, 0.01),
+      deepWaterColor = new Color(0.002, 0.002, 0.003),
+      edgeColor = new Color(0.07, 0.042, 0.016),
+      foamColor = new Color(0.04, 0.03, 0.018),
       foamCutoff = 0.9,
       causticStrength = 0.0,
-      specularStrength = 0.3,
+      specularStrength = 0.45,
       rampSoftness = 0.2,
       washAmount = 0.4,
       foamSoftness = 0.05,
-      waterAbsorption = [1.8, 1.5, 1.2],
+      skyTint = 0.06,
+      waterAbsorption = [14.0, 18.0, 24.0],
       refractionStrength = 0.01,
-      speed = 0.35,
-      wave1 = [0.6, 0.3, 0.07, 2.5],
-      wave2 = [0.2, 0.7, 0.05, 1.8],
-      wave3 = [-0.3, 0.4, 0.03, 1.2],
+      speed = 0.11,
+      wave1 = [0.6, 0.3, 0.042, 3.2],
+      wave2 = [0.2, 0.7, 0.03, 2.4],
+      wave3 = [-0.3, 0.4, 0.02, 1.6],
+      reflectionStrength = 0.16,
+      reflectionDistortion = 0.09,
+      reflectionRoughness = 0.14,
       styleId = 3.0,
-      iridescenceStrength = 0.6,
+      iridescenceStrength = 0.85,
       ...rest
     } = options;
 
@@ -70,12 +74,16 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
         rampSoftness,
         washAmount,
         foamSoftness,
+        skyTint,
         waterAbsorption,
         refractionStrength,
         speed,
         wave1,
         wave2,
         wave3,
+        reflectionStrength,
+        reflectionDistortion,
+        reflectionRoughness,
         styleId,
         ...rest,
         style: "custom",
@@ -127,19 +135,41 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     `;
 
     const glslSurface = `
-    // Dark oil film: muted physical thin-film sheen tied to fresnel and the sun reflection
+    // Dark crude oil film: viscous gradient-perturbed normal, greasy variable-roughness specular,
+    // and swirling muted physical thin-film sheen ribbons over pitch-black obsidian tar.
     vec3 oilView = normalize(u_viewPos - v_worldPos);
-    float oilCos = clamp(dot(v_normal, oilView), 0.0, 1.0);
-    float oilFlow = oilFlowNoise(v_worldPos.xz * 0.6, u_time);
-    float oilShadow = sampleDirShadow(v_worldPos, v_normal);
-    float oilSun = pow(clamp(dot(reflect(-oilView, v_normal), normalize(u_dirLightDir)), 0.0, 1.0), 6.0) * oilShadow;
-    vec3 oilSheen = oilFilmThinFilm(oilCos, oilFlow, u_styleA.w);
+    vec3 oilLight = normalize(u_dirLightDir);
+    vec2 oilUv = v_worldPos.xz * 0.65;
+    float oilEps = 0.045;
+    float oilFlow = oilFlowNoise(oilUv, u_time);
+    float oilFlowX = oilFlowNoise(oilUv + vec2(oilEps, 0.0), u_time);
+    float oilFlowZ = oilFlowNoise(oilUv + vec2(0.0, oilEps), u_time);
+    vec2 oilGrad = vec2(oilFlowX - oilFlow, oilFlowZ - oilFlow) / oilEps;
+    vec3 oilN = normalize(v_normal - vec3(oilGrad.x, 0.0, oilGrad.y) * 0.13);
+
+    float oilCos = clamp(dot(oilN, oilView), 0.0, 1.0);
+    float oilShadow = sampleDirShadow(v_worldPos, oilN);
+    float oilSlickPatch = smoothstep(0.36, 0.72, oilFlow);
+
+    // Greasy specular highlight: tighter glossy slick patches vs broader sticky tar patches.
+    vec3 oilHalf = normalize(oilLight + oilView);
+    float oilNdH = clamp(dot(oilN, oilHalf), 0.0, 1.0);
+    float oilSpecPow = mix(48.0, 180.0, oilSlickPatch);
+    float oilGreasySpec = pow(oilNdH, oilSpecPow) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
+    float oilSun = pow(clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0), 6.0) * oilShadow;
+
+    // Luminance-capped chroma reconstruction keeps obsidian tar black at grazing angles while preserving petrol/violet/bronze sheen.
+    float oilThickness = clamp(oilFlow * 0.95 + 0.08, 0.0, 1.0);
+    vec3 oilSheen = oilFilmThinFilm(oilCos, oilThickness, u_styleA.w * 0.85);
     float oilSheenLum = dot(oilSheen, vec3(0.299, 0.587, 0.114));
-    // Chroma-leak only: amplify the desaturated physical tint gently so it reads on the
-    // near-black film without flooding it; luma is dropped to keep the tar body dark.
-    vec3 oilTint = max(oilSheen - oilSheenLum, 0.0) * 5.0;
-    float oilMask = smoothstep(0.45, 0.8, oilFlow) * (0.2 + 0.8 * pow(1.0 - oilCos, 2.0) + 0.6 * oilSun);
+    vec3 oilChroma = oilSheen - vec3(oilSheenLum);
+    vec3 oilTint = max(vec3(min(oilSheenLum, 0.048)) + oilChroma * 2.4, vec3(0.0));
+    float oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * pow(1.0 - oilCos, 1.5) + 0.40 * oilSun);
+
+    // Dampen inherited planar sky reflection so base reads as pitch-black obsidian crude oil.
+    finalColor *= mix(0.10, 0.22, oilSlickPatch);
     finalColor = mix(finalColor, finalColor + oilTint, clamp(oilMask, 0.0, 1.0) * u_styleA.w * (1.0 - finalShoreFoam));
+    finalColor += u_dirLightColor * oilGreasySpec * (0.35 + 0.65 * u_styleA.w) * (1.0 - finalShoreFoam);
     finalColor *= mix(0.5, 1.0, oilShadow);
     `;
 
@@ -163,18 +193,41 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     `;
 
     const wgslSurface = `
+    // Dark crude oil film: viscous gradient-perturbed normal, greasy variable-roughness specular,
+    // and swirling muted physical thin-film sheen ribbons over pitch-black obsidian tar.
     let oilView = normalize(global.viewPos.xyz - i.wp);
-    let oilCos = clamp(dot(i.n, oilView), 0.0, 1.0);
-    let oilFlow = oilFlowNoise(i.wp.xz * 0.6, obj.time);
-    let oilShadow = sampleDirShadow(i.wp, i.n);
-    let oilSun = pow(clamp(dot(reflect(-oilView, i.n), normalize(global.dirLightDir.xyz)), 0.0, 1.0), 6.0) * oilShadow;
-    let oilSheen = oilFilmThinFilm(oilCos, oilFlow, obj.styleA.w);
+    let oilLight = normalize(global.dirLightDir.xyz);
+    let oilUv = i.wp.xz * 0.65;
+    let oilEps = 0.045;
+    let oilFlow = oilFlowNoise(oilUv, obj.time);
+    let oilFlowX = oilFlowNoise(oilUv + vec2<f32>(oilEps, 0.0), obj.time);
+    let oilFlowZ = oilFlowNoise(oilUv + vec2<f32>(0.0, oilEps), obj.time);
+    let oilGrad = vec2<f32>(oilFlowX - oilFlow, oilFlowZ - oilFlow) / oilEps;
+    let oilN = normalize(i.n - vec3<f32>(oilGrad.x, 0.0, oilGrad.y) * 0.13);
+
+    let oilCos = clamp(dot(oilN, oilView), 0.0, 1.0);
+    let oilShadow = sampleDirShadow(i.wp, oilN);
+    let oilSlickPatch = smoothstep(0.36, 0.72, oilFlow);
+
+    // Greasy specular highlight: tighter glossy slick patches vs broader sticky tar patches.
+    let oilHalf = normalize(oilLight + oilView);
+    let oilNdH = clamp(dot(oilN, oilHalf), 0.0, 1.0);
+    let oilSpecPow = mix(48.0, 180.0, oilSlickPatch);
+    let oilGreasySpec = pow(oilNdH, oilSpecPow) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
+    let oilSun = pow(clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0), 6.0) * oilShadow;
+
+    // Luminance-capped chroma reconstruction keeps obsidian tar black at grazing angles while preserving petrol/violet/bronze sheen.
+    let oilThickness = clamp(oilFlow * 0.95 + 0.08, 0.0, 1.0);
+    let oilSheen = oilFilmThinFilm(oilCos, oilThickness, obj.styleA.w * 0.85);
     let oilSheenLum = dot(oilSheen, vec3<f32>(0.299, 0.587, 0.114));
-    // Chroma-leak only: amplify the desaturated physical tint gently so it reads on the
-    // near-black film without flooding it; luma is dropped to keep the tar body dark.
-    let oilTint = max(oilSheen - oilSheenLum, vec3<f32>(0.0)) * 5.0;
-    let oilMask = smoothstep(0.45, 0.8, oilFlow) * (0.2 + 0.8 * pow(1.0 - oilCos, 2.0) + 0.6 * oilSun);
+    let oilChroma = oilSheen - vec3<f32>(oilSheenLum);
+    let oilTint = max(vec3<f32>(min(oilSheenLum, 0.048)) + oilChroma * 2.4, vec3<f32>(0.0));
+    let oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * pow(1.0 - oilCos, 1.5) + 0.40 * oilSun);
+
+    // Dampen inherited planar sky reflection so base reads as pitch-black obsidian crude oil.
+    finalColor = finalColor * mix(0.10, 0.22, oilSlickPatch);
     finalColor = mix(finalColor, finalColor + oilTint, clamp(oilMask, 0.0, 1.0) * obj.styleA.w * (1.0 - finalShoreFoam));
+    finalColor = finalColor + global.dirLightColor.rgb * oilGreasySpec * (0.35 + 0.65 * obj.styleA.w) * (1.0 - finalShoreFoam);
     finalColor = finalColor * mix(0.5, 1.0, oilShadow);
     `;
     const baseSources = composeStylizedWaterSources({

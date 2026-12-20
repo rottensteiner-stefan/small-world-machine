@@ -81,10 +81,15 @@ void main() {
     // Unity's _Time.z is 2 * t.
     float timeZ = u_time * 2.0;
 
-    // Wave movement multiplied by the red vertex color (object-space X*Z diagonal).
+    // Organic multi-directional billowing convection swells, damped near walls by red vertex color.
     vec4 localPos = vec4(a_position, 1.0);
-    localPos.y += sin(timeZ * u_matParam4.x + (a_position.x * a_position.z * u_matParam4.y))
-        * u_matParam4.z * a_color.r;
+    vec2 wpInit = (u_model * localPos).xz;
+    float wavePhase = timeZ * u_matParam4.x;
+    float waveFreq = u_matParam4.y;
+    float swell1 = sin(wavePhase + dot(wpInit, vec2(0.84, 0.54)) * waveFreq);
+    float swell2 = sin(wavePhase * 0.73 + dot(wpInit, vec2(-0.46, 0.89)) * (waveFreq * 1.37) + 1.9);
+    float swell3 = cos(wavePhase * 0.51 + dot(wpInit, vec2(0.28, -0.96)) * (waveFreq * 0.71) + 4.1);
+    localPos.y += (swell1 * 0.5 + swell2 * 0.32 + swell3 * 0.18) * u_matParam4.z * a_color.r;
 
     vec4 worldPos = u_model * localPos;
     v_worldPos = worldPos.xyz;

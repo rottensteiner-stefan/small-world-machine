@@ -29,12 +29,26 @@
 
     let depthDiff = max(linBgDepth - linFragDepth, 0.0);
 
+    // Subtle 2-layer procedural capillary micro-normal perturbation (~0.045) for crisp dappled
+    // sunlight specular and planar reflection breakup with zero extra texture fetches.
+    let capT = obj.time * (0.9 + foamNoiseSpeed * 0.6);
+    let cp1 = i.wp.xz;
+    let cw1 = cos(dot(cp1, vec2<f32>(6.8, 4.7)) + capT * 1.4 + sin(cp1.y * 2.1 - capT * 0.7) * 0.8);
+    let cw2 = cos(dot(cp1, vec2<f32>(-4.2, 7.6)) - capT * 1.2 + sin(cp1.x * 2.5 + capT * 0.6) * 0.8);
+    let cw3 = cos(dot(cp1, vec2<f32>(11.3, -10.8)) + capT * 2.1 + sin(cp1.x * 3.7 + cp1.y * 2.9) * 0.6);
+    let cw4 = cos(dot(cp1, vec2<f32>(-9.6, -12.4)) - capT * 1.85);
+    let capGrad = vec2<f32>(
+        cw1 * 0.55 - cw2 * 0.35 + cw3 * 0.42 - cw4 * 0.34,
+        cw1 * 0.38 + cw2 * 0.60 - cw3 * 0.40 - cw4 * 0.44
+    );
+    let surfN = normalize(i.n + vec3<f32>(capGrad.x, 0.0, capGrad.y) * 0.045);
+
     // Screen-space refraction: distort the sample point by the wave normal's horizontal components.
     // If the distorted sample lands in front of the water surface, fall back to the undistorted texel.
     let screenRes = vec2<f32>(textureDimensions(u_opaqueDepthMap));
     let screenUv = i.pos.xy / screenRes;
     let refrDamping = clamp(depthDiff / obj.matParam7.x, 0.0, 1.0); // R5: 0.3m refraction depth → lane
-    let distortedUv = screenUv + (worldDirToScreen(vec3f(i.n.x, 0.0, i.n.z)) * refractionStrength * refrDamping);
+    let distortedUv = screenUv + (worldDirToScreen(vec3f(surfN.x, 0.0, surfN.z)) * refractionStrength * refrDamping);
     let distortedCoords = vec2<i32>(distortedUv * screenRes);
     let distortedBgDepth = textureLoad(u_opaqueDepthMap, distortedCoords, 0);
     let ndcDistortedBg = distortedBgDepth * 2.0 - 1.0;
@@ -58,7 +72,7 @@
     let edgeBlend = pow(1.0 - saturate(depthDiff / edgeSoftness), 2.0) * 0.4;
 
     let viewDir = normalize(global.viewPos.xyz - i.wp);
-    let fresnel = pow(1.0 - saturate(dot(i.n, viewDir)), 5.0);
+    let fresnel = pow(1.0 - saturate(dot(surfN, viewDir)), 5.0);
     if (obj.matParam9.x > 0.0) {
         // Planar reflection (PlanarReflectionNode): the wave slope bends the lookup, Schlick with the
         // water F0 of 0.02 weights it. It replaces the sky tint. The mirror pass is already exposed
@@ -66,7 +80,7 @@
         let mirrorClip = global.vp * vec4<f32>(i.wp, 1.0);
         let mirrorNdc = mirrorClip.xy / mirrorClip.w;
         let mirrorUv = clamp(
-            vec2<f32>(mirrorNdc.x * 0.5 + 0.5, mirrorNdc.y * -0.5 + 0.5) + worldDirToScreen(vec3f(i.n.x, 0.0, i.n.z)) * obj.matParam9.y,
+            vec2<f32>(mirrorNdc.x * 0.5 + 0.5, mirrorNdc.y * -0.5 + 0.5) + worldDirToScreen(vec3f(surfN.x, 0.0, surfN.z)) * obj.matParam9.y,
             vec2<f32>(0.001), vec2<f32>(0.999));
         let mirrorLod = clamp(obj.matParam9.z * 7.0, 0.0, 7.0);
         let mirror = targetToLinear(textureSampleLevel(u_reflectionMap, s, mirrorUv, mirrorLod).rgb) / max(global.exposure, 0.001);
@@ -78,7 +92,7 @@
 
     let lightDir = normalize(global.dirLightDir.xyz);
     let halfVector = normalize(lightDir + viewDir);
-    let nDotH = saturate(dot(i.n, halfVector));
+    let nDotH = saturate(dot(surfN, halfVector));
     let surfaceShadow = sampleDirShadow(i.wp, i.n);
     let specular = pow(nDotH, 1200.0) * 0.8 * surfaceShadow;
     baseColor += global.dirLightColor.rgb * specular;
@@ -86,17 +100,22 @@
     let edgeColLinear = sRGBToLinear(edgeColor);
     var finalColor = mix(baseColor, edgeColLinear, edgeBlend);
 
-    // Procedural foam: an anisotropic lace pattern drifting in world-space XZ, masked to its own
-    // shoreline/intersection band (foamDistance).
+    // Multi-scale lacy cellular shoreline foam with soft inner wisp transition.
     let foamBlend = pow(1.0 - saturate(depthDiff / foamDistance), 2.0);
     let foamUv = i.wp.xz * foamNoiseScale + obj.time * foamNoiseSpeed;
     let foamCell = waterCellNoise(foamUv);
-    let foamPattern = 1.0 - smoothstep(foamCutoff, foamCutoff + 0.15, foamCell);
+    let foamUvFine = i.wp.xz * (foamNoiseScale * 2.4) - vec2<f32>(obj.time * foamNoiseSpeed * 0.55, obj.time * foamNoiseSpeed * 0.35);
+    let fineCell = waterCellNoise(foamUvFine);
+    let laceProduct = foamCell * fineCell;
+    let laceMask = 1.0 - smoothstep(foamCutoff * 0.55, foamCutoff * 0.55 + 0.16, laceProduct);
+    let laceHoles = smoothstep(0.12, 0.48, foamCell * 0.7 + fineCell * 0.5);
+    let innerWisp = smoothstep(0.35, 0.98, foamBlend) * (0.35 + 0.65 * laceHoles);
+    let foamPattern = clamp(mix(laceMask * laceHoles, 1.0, innerWisp * 0.6), 0.0, 1.0);
 
     // Splash pulse: modulates intersection foam intensity over time instead of a static band
     let splashPhase = dot(normalize(vec2<f32>(1.0, 0.4)), i.wp.xz) * 0.8 - obj.time * 1.6;
     let splashPulse = 0.6 + 0.4 * sin(splashPhase);
-    let foamMask = foamPattern * foamBlend * splashPulse * 0.65;
+    let foamMask = foamPattern * smoothstep(0.04, 0.92, foamBlend) * splashPulse * 0.78;
 
     // Wave-crest foam from vertex Jacobian metric
     const CREST_FOAM_THRESHOLD_LOW: f32 = 0.65;
@@ -115,7 +134,7 @@
     // R5/E4-B: the 3.0m max depth is an owned lane value (obj.matParam7.y), ÷ domainScale on the CPU.
     let causticsMaxDepth = obj.matParam7.y;
     const CAUSTICS_SCALE: f32 = 1.4;
-    const CAUSTICS_GAIN: f32 = 0.1;
+    const CAUSTICS_GAIN: f32 = 0.52;
     const CAUSTICS_FADE_EXPONENT: f32 = 0.7;
     const CAUSTICS_LIGHT_TINT: vec3<f32> = vec3<f32>(1.0, 0.98, 0.88);
 
@@ -126,8 +145,8 @@
     let groundPos = vec3<f32>(groundXZ.x, i.wp.y - causticsDepth, groundXZ.y);
     let groundShadow = sampleDirShadow(groundPos, vec3<f32>(0.0, 1.0, 0.0));
 
-    let causticsUv1 = (groundXZ + i.n.xz * 0.25) * CAUSTICS_SCALE + vec2<f32>(obj.time * foamNoiseSpeed * 0.35, obj.time * foamNoiseSpeed * 0.2);
-    let causticsUv2 = (groundXZ - i.n.xz * 0.2) * (CAUSTICS_SCALE * 1.4) - vec2<f32>(obj.time * foamNoiseSpeed * 0.25, obj.time * foamNoiseSpeed * 0.4);
+    let causticsUv1 = (groundXZ + surfN.xz * 0.25) * CAUSTICS_SCALE + vec2<f32>(obj.time * foamNoiseSpeed * 0.35, obj.time * foamNoiseSpeed * 0.2);
+    let causticsUv2 = (groundXZ - surfN.xz * 0.2) * (CAUSTICS_SCALE * 1.4) - vec2<f32>(obj.time * foamNoiseSpeed * 0.25, obj.time * foamNoiseSpeed * 0.4);
     let caustics1 = 1.0 - waterCellNoise(causticsUv1);
     let caustics2 = 1.0 - waterCellNoise(causticsUv2);
     let causticsValue = pow(caustics1 * caustics2, 1.6) * 3.2;

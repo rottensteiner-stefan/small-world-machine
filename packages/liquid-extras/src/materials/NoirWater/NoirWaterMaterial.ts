@@ -154,6 +154,12 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
 
   protected override _getLiquidWaveShaderSources(): ShaderDefinition["sources"] {
     const glslSurface = `
+    // WebGL1 has no depth texture; approximate pool-wall distance inside main() where v_uv is in
+    // scope so shoreEdge does not collapse to 0.98 everywhere. __VERSION__ < 300 skips this on WebGL2.
+#if __VERSION__ < 300
+    float noirEdgeUv = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
+    float depthDiff = noirEdgeUv * 1.4;
+#endif
     // 1. Organic, undulating white Tusche meniscus along pool walls (Ufersaum)
     float shoreWarp = 0.012 * sin(v_worldPos.x * 7.5 + v_worldPos.z * 6.5) + 
                       0.007 * sin(v_worldPos.x * 15.0 - v_worldPos.z * 13.0);
@@ -212,14 +218,14 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
       }
     }
 
-    // 4. Underwater floor contrast & depth gradient (sauberer Graustufen-Tiefenverlauf)
-    // High dynamic range contrast expansion so the wave-refracted tile grid pops crisply:
+    // 4. Underwater floor contrast & depth gradient (all posterizeSteps ink tones stay readable)
+    // Lift mid-tones gently so the floor reads across ink black / dark charcoal / mid-grey / paper white.
     float rawLuma = dot(finalColor, vec3(0.299, 0.587, 0.114));
-    float inkTone = smoothstep(0.04, 0.68, rawLuma);
+    float inkTone = pow(smoothstep(0.02, 0.52, rawLuma), 0.82);
 
-    // Depth progression: deeper water gently attenuates into a deep noir atmosphere
-    float depthAtten = clamp(depthDiff * 0.32, 0.0, 0.65);
-    inkTone = mix(inkTone, inkTone * 0.42, depthAtten);
+    // Depth progression: attenuate gently instead of crushing the pool floor to solid black.
+    float depthAtten = clamp(depthDiff * 0.22, 0.0, 0.55);
+    inkTone = mix(inkTone, inkTone * 0.68 + 0.06, depthAtten);
 
     // Apply deep contact shadow (cuts directly to solid black ink)
     inkTone = inkTone * (1.0 - contactShadow * 0.98);
@@ -233,7 +239,19 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
     // Comic posterization into clean ink steps (rich graphic novel range)
     float inkSteps = max(u_styleA.w - 1.0, 1.0);
     float inkPosterized = floor(inkTone * inkSteps + 0.5) / inkSteps;
-    finalColor = vec3(pow(inkPosterized, 2.2));
+
+    // Subtle world-space comic Ben-Day halftone dots inside the mid-shadow posterization band.
+    vec2 htRot = vec2(
+      v_worldPos.x * 0.7071 - v_worldPos.z * 0.7071,
+      v_worldPos.x * 0.7071 + v_worldPos.z * 0.7071
+    ) * 14.0;
+    float htDot = 1.0 - smoothstep(0.24, 0.30, length(fract(htRot) - 0.5));
+    float htMidBand = (1.0 - smoothstep(0.14, 0.20, abs(inkPosterized - (1.0 / inkSteps))))
+      * step(1.5, inkSteps)
+      * (1.0 - step(0.5, contactShadow))
+      * (1.0 - step(0.5, max(ripStroke, shoreEdge)));
+    float inkOut = mix(inkPosterized, min(inkPosterized + 0.20, 1.0), htDot * htMidBand * 0.55);
+    finalColor = vec3(pow(inkOut, 2.2));
     `;
 
     const wgslSurface = `
@@ -297,14 +315,14 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
       }
     }
 
-    // 4. Underwater floor contrast & depth gradient (sauberer Graustufen-Tiefenverlauf)
-    // High dynamic range contrast expansion so the wave-refracted tile grid pops crisply:
+    // 4. Underwater floor contrast & depth gradient (all posterizeSteps ink tones stay readable)
+    // Lift mid-tones gently so the floor reads across ink black / dark charcoal / mid-grey / paper white.
     let rawLuma = dot(finalColor, vec3<f32>(0.299, 0.587, 0.114));
-    var inkTone = smoothstep(0.04, 0.68, rawLuma);
+    var inkTone = pow(smoothstep(0.02, 0.52, rawLuma), 0.82);
 
-    // Depth progression: deeper water gently attenuates into a deep noir atmosphere
-    let depthAtten = clamp(depthDiff * 0.32, 0.0, 0.65);
-    inkTone = mix(inkTone, inkTone * 0.42, depthAtten);
+    // Depth progression: attenuate gently instead of crushing the pool floor to solid black.
+    let depthAtten = clamp(depthDiff * 0.22, 0.0, 0.55);
+    inkTone = mix(inkTone, inkTone * 0.68 + 0.06, depthAtten);
 
     // Apply deep contact shadow (cuts directly to solid black ink)
     inkTone = inkTone * (1.0 - contactShadow * 0.98);
@@ -318,20 +336,22 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
     // Comic posterization into clean ink steps (rich graphic novel range)
     let inkSteps = max(obj.styleA.w - 1.0, 1.0);
     let inkPosterized = floor(inkTone * inkSteps + 0.5) / inkSteps;
-    finalColor = vec3<f32>(pow(inkPosterized, 2.2));
+
+    // Subtle world-space comic Ben-Day halftone dots inside the mid-shadow posterization band.
+    let htRot = vec2<f32>(
+      i.wp.x * 0.7071 - i.wp.z * 0.7071,
+      i.wp.x * 0.7071 + i.wp.z * 0.7071
+    ) * 14.0;
+    let htDot = 1.0 - smoothstep(0.24, 0.30, length(fract(htRot) - 0.5));
+    let htMidBand = (1.0 - smoothstep(0.14, 0.20, abs(inkPosterized - (1.0 / inkSteps))))
+      * step(1.5, inkSteps)
+      * (1.0 - step(0.5, contactShadow))
+      * (1.0 - step(0.5, max(ripStroke, shoreEdge)));
+    let inkOut = mix(inkPosterized, min(inkPosterized + 0.20, 1.0), htDot * htMidBand * 0.55);
+    finalColor = vec3<f32>(pow(inkOut, 2.2));
     `;
 
     const baseSources = composeStylizedWaterSources({
-      // WebGL1 has no depth texture, so the base stylized-water fragment never declares
-      // `depthDiff` (it relies on fresnel/UV proxies for the shoreline). The full glsl300/`wgsl`
-      // variants declare the real value from the opaque depth capture; only the glsl100 shader
-      // needs a fallback so the extension surface compiles at all. `GL_ES_VERSION_3_0` is only
-      // defined by GLSL ES 3.00, so this injection is a no-op on WebGL2 while fixing WebGL1.
-      decl: `
-#ifndef GL_ES_VERSION_3_0
-        float depthDiff = 0.0;
-#endif
-`,
       surface: glslSurface,
     });
     const wgslSources = composeStylizedWaterSources({

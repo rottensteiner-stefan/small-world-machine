@@ -47,14 +47,28 @@ void main() {
     float foamNoiseScale = u_matParam2.g;
     float foamNoiseSpeed = u_matParam2.b;
 
+    // Subtle 2-layer procedural capillary micro-normal perturbation (~0.045) for crisp dappled
+    // sunlight specular and planar reflection breakup with zero extra texture fetches.
+    float capT = u_time * (0.9 + foamNoiseSpeed * 0.6);
+    vec2 cp1 = v_worldPos.xz;
+    float cw1 = cos(dot(cp1, vec2(6.8, 4.7)) + capT * 1.4 + sin(cp1.y * 2.1 - capT * 0.7) * 0.8);
+    float cw2 = cos(dot(cp1, vec2(-4.2, 7.6)) - capT * 1.2 + sin(cp1.x * 2.5 + capT * 0.6) * 0.8);
+    float cw3 = cos(dot(cp1, vec2(11.3, -10.8)) + capT * 2.1 + sin(cp1.x * 3.7 + cp1.y * 2.9) * 0.6);
+    float cw4 = cos(dot(cp1, vec2(-9.6, -12.4)) - capT * 1.85);
+    vec2 capGrad = vec2(
+        cw1 * 0.55 - cw2 * 0.35 + cw3 * 0.42 - cw4 * 0.34,
+        cw1 * 0.38 + cw2 * 0.60 - cw3 * 0.40 - cw4 * 0.44
+    );
+    vec3 surfN = normalize(v_normal + vec3(capGrad.x, 0.0, capGrad.y) * 0.045);
+
     // Real screen UV from the clip-space varying (the mesh UV sampled the capture as a sub-rectangle)
     vec2 screenUv = v_clipPos.xy / v_clipPos.w * 0.5 + 0.5;
-    vec2 refractionUv = clamp(screenUv + worldDirToScreen(vec3(v_normal.x, 0.0, v_normal.z)) * refractionStrength, vec2(0.001), vec2(0.999));
+    vec2 refractionUv = clamp(screenUv + worldDirToScreen(vec3(surfN.x, 0.0, surfN.z)) * refractionStrength, vec2(0.001), vec2(0.999));
     vec3 refractedColor = texture2D(u_opaqueMap, refractionUv).rgb;
     refractedColor = pow(refractedColor, vec3(2.2));
 
     vec3 viewDir = normalize(u_viewPos - v_worldPos);
-    float fresnel = pow(1.0 - clamp(dot(v_normal, viewDir), 0.0, 1.0), 5.0);
+    float fresnel = pow(1.0 - clamp(dot(surfN, viewDir), 0.0, 1.0), 5.0);
 
     // No real depth buffer on WebGL1 (see comment above), so `fresnel` doubles as the "how deep
     // does this pixel look" proxy that OpenWater.frag.glsl/.wgsl get from the real depth capture.
@@ -68,7 +82,7 @@ void main() {
     if (u_matParam9.x > 0.0) {
         // Planar reflection (PlanarReflectionNode): the wave slope bends the lookup, Schlick with the
         // water F0 of 0.02 weights it. It replaces the sky tint.
-        vec2 mirrorUv = clamp(screenUv + worldDirToScreen(vec3(v_normal.x, 0.0, v_normal.z)) * u_matParam9.y, vec2(0.001), vec2(0.999));
+        vec2 mirrorUv = clamp(screenUv + worldDirToScreen(vec3(surfN.x, 0.0, surfN.z)) * u_matParam9.y, vec2(0.001), vec2(0.999));
         vec3 mirror = pow(texture2D(u_reflectionMap, mirrorUv).rgb, vec3(2.2));
         baseColor = mix(baseColor, mirror, (0.02 + 0.98 * fresnel) * u_matParam9.x);
     } else {
@@ -78,7 +92,7 @@ void main() {
 
     vec3 lightDir = normalize(u_dirLightDir);
     vec3 halfVector = normalize(lightDir + viewDir);
-    float nDotH = clamp(dot(v_normal, halfVector), 0.0, 1.0);
+    float nDotH = clamp(dot(surfN, halfVector), 0.0, 1.0);
     float specular = smoothstep(0.9993, 0.9999, nDotH) * 0.25;
     baseColor += u_dirLightColor * specular;
 
@@ -87,12 +101,17 @@ void main() {
     vec3 edgeColLinear = pow(edgeColor, vec3(2.2));
     vec3 finalColor = mix(baseColor, edgeColLinear, edgeBlend * 0.3);
 
-    // Procedural foam: an anisotropic lace pattern drifting in world-space XZ, masked to its own
-    // shoreline/intersection band (foamDistance) instead of edgeBlend.
+    // Multi-scale lacy cellular shoreline foam with soft inner wisp transition.
     float foamBlend = smoothstep(0.04, 0.04 + 0.5 * foamDistance, fresnel) * 0.6;
     vec2 foamUv = v_worldPos.xz * foamNoiseScale + u_time * foamNoiseSpeed;
     float foamCell = waterCellNoise(foamUv);
-    float foamPattern = 1.0 - smoothstep(foamCutoff, foamCutoff + 0.15, foamCell);
+    vec2 foamUvFine = v_worldPos.xz * (foamNoiseScale * 2.4) - vec2(u_time * foamNoiseSpeed * 0.55, u_time * foamNoiseSpeed * 0.35);
+    float fineCell = waterCellNoise(foamUvFine);
+    float laceProduct = foamCell * fineCell;
+    float laceMask = 1.0 - smoothstep(foamCutoff * 0.55, foamCutoff * 0.55 + 0.16, laceProduct);
+    float laceHoles = smoothstep(0.12, 0.48, foamCell * 0.7 + fineCell * 0.5);
+    float innerWisp = smoothstep(0.35, 0.98, foamBlend) * (0.35 + 0.65 * laceHoles);
+    float foamPattern = clamp(mix(laceMask * laceHoles, 1.0, innerWisp * 0.6), 0.0, 1.0);
 
     // Splash pulse: modulates intersection foam intensity over time instead of a static band, so
     // it reads as water repeatedly slapping the object rather than a painted-on ring. Traveling
@@ -100,7 +119,7 @@ void main() {
     // exact vertex-shader phase would mean duplicating its wave uniforms into the fragment stage).
     float splashPhase = dot(normalize(vec2(1.0, 0.4)), v_worldPos.xz) * 0.8 - u_time * 1.6;
     float splashPulse = 0.6 + 0.4 * sin(splashPhase);
-    float foamMask = foamPattern * foamBlend * splashPulse;
+    float foamMask = foamPattern * smoothstep(0.04, 0.92, foamBlend) * splashPulse;
 
     // Wave-crest foam: v_crest is the vertex-shader Jacobian (wave-folding) metric, 0 on flat
     // water -> 1 where the Gerstner crests pinch together (replaces the parked normal.y
@@ -127,10 +146,10 @@ void main() {
     // approximation instead of the pow-exponent model (see "No real depth buffer on WebGL1" and
     // "Fresnel proxy" notes above); they exist only where the algorithm actually uses them.
     const float CAUSTICS_SCALE = 1.4;
-    const float CAUSTICS_GAIN = 0.1;
+    const float CAUSTICS_GAIN = 0.52;
     const vec3 CAUSTICS_LIGHT_TINT = vec3(1.0, 0.98, 0.88);
-    vec2 causticsUv1 = (v_worldPos.xz + v_normal.xz * 0.25) * CAUSTICS_SCALE + vec2(u_time * foamNoiseSpeed * 0.35, u_time * foamNoiseSpeed * 0.2);
-    vec2 causticsUv2 = (v_worldPos.xz - v_normal.xz * 0.2) * 1.96 - vec2(u_time * foamNoiseSpeed * 0.25, u_time * foamNoiseSpeed * 0.4);
+    vec2 causticsUv1 = (v_worldPos.xz + surfN.xz * 0.25) * CAUSTICS_SCALE + vec2(u_time * foamNoiseSpeed * 0.35, u_time * foamNoiseSpeed * 0.2);
+    vec2 causticsUv2 = (v_worldPos.xz - surfN.xz * 0.2) * 1.96 - vec2(u_time * foamNoiseSpeed * 0.25, u_time * foamNoiseSpeed * 0.4);
     float caustics1 = 1.0 - waterCellNoise(causticsUv1);
     float caustics2 = 1.0 - waterCellNoise(causticsUv2);
     float causticsValue = pow(caustics1 * caustics2, 1.6) * 3.2;

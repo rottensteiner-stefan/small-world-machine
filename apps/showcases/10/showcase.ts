@@ -1,4 +1,9 @@
-import type { Behavior, EngineOptions, GeometryDataInterface } from "@small-world-machine/engine";
+import type {
+  Behavior,
+  BloomElement,
+  EngineOptions,
+  GeometryDataInterface,
+} from "@small-world-machine/engine";
 import {
   AbstractShowcase,
   AmbientLight,
@@ -25,6 +30,7 @@ import {
   PlanarReflectionNode,
   Plane,
   PointLight,
+  PostProcessingEffectType,
   RendererType,
   RigidBody,
   RotatorBehavior,
@@ -92,12 +98,24 @@ const BUOYANCY_BODY_DROP_HEIGHT = 0.8;
 /** Distance below the water line (m) down to which the mirror image still shows geometry. */
 const REFLECTION_CLIP_DEPTH = 0.15;
 const LAVA_LIGHT_INTENSITY_BASE = 4.5;
-const LAVA_LIGHT_INTENSITY_PULSE = 5.0;
+const LAVA_LIGHT_INTENSITY_PULSE = 4.5;
 const LAVA_LIGHT_GREEN_BASE = 0.4;
 const LAVA_LIGHT_GREEN_PULSE = 0.3;
 const SLIME_LIGHT_PULSE_SPEED = 1.8;
-const SLIME_LIGHT_INTENSITY_BASE = 2.5;
-const SLIME_LIGHT_INTENSITY_PULSE = 2.5;
+const SLIME_LIGHT_INTENSITY_BASE = 2.2;
+const SLIME_LIGHT_INTENSITY_PULSE = 1.8;
+const BLOOM_THRESHOLD = 1.55;
+const BLOOM_INTENSITY = 0.3;
+
+interface PulsingPoolLight {
+  light: PointLight;
+  baseIntensity: number;
+  pulseAmplitude: number;
+  speed: number;
+  phase: number;
+  baseGreen: number;
+  greenAmplitude: number;
+}
 
 type PoolTiles = Record<TilePaletteName | "noir", LambertMaterial>;
 
@@ -120,8 +138,7 @@ export class Showcase extends AbstractShowcase {
   private readonly _lightPulseSpeed: number = 2.1;
 
   private _liquids: PoolLiquid[] = [];
-  private _lavaLight: PointLight | undefined;
-  private _slimeLight: PointLight | undefined;
+  private readonly _pulsingLights: PulsingPoolLight[] = [];
   private _noirWater: NoirWaterMaterial | undefined;
   private _noirPosition: { x: number; z: number } = { x: 0, z: 0 };
   /** The three objects whose pool position drives the noir ripple centers. */
@@ -207,6 +224,14 @@ export class Showcase extends AbstractShowcase {
     // Pinned curve (engine default is PBR_NEUTRAL): per-channel Reinhard gives the hot emissive
     // lava/slime pools their red -> yellow -> white path; Neutral desaturates them toward pink.
     this.renderer.quality.toneMapping = ToneMappingMode.REINHARD;
+    // Selective HDR bloom stays active in golden mode so baselines reflect real visual output.
+    this.renderer.postProcessing.enabled = true;
+    const bloom = this.renderer.postProcessing.get<BloomElement>(PostProcessingEffectType.BLOOM);
+    if (bloom) {
+      bloom.enabled = true;
+      bloom.threshold = BLOOM_THRESHOLD;
+      bloom.intensity = BLOOM_INTENSITY;
+    }
 
     const aspect = this.canvas.clientWidth / this.canvas.clientHeight;
     // Start framing: as close as possible while the near pool row (outer pools + signs, +-21 m
@@ -373,11 +398,49 @@ export class Showcase extends AbstractShowcase {
         this._noirTracked = [built.floaters[0], built.floaters[1], built.dropper];
       }
       if (undefined !== preset.buoyancyDensity && liquid instanceof OpenWaterMaterial) {
-        this._installBuoyancyPool(preset.key, liquid, preset.buoyancyDensity, props);
+        this._installBuoyancyPool(
+          preset.key,
+          liquid,
+          preset.buoyancyDensity,
+          props,
+          preset.surfaceYOffset ?? 0,
+        );
       }
       const light = this._createPoolLight(preset);
-      if ("molten-lava" === preset.key) this._lavaLight = light;
-      if ("toxic-slime" === preset.key) this._slimeLight = light;
+      if (light && preset.light) {
+        if ("molten-lava" === preset.key) {
+          this._pulsingLights.push({
+            light,
+            baseIntensity: LAVA_LIGHT_INTENSITY_BASE,
+            pulseAmplitude: LAVA_LIGHT_INTENSITY_PULSE,
+            speed: this._lightPulseSpeed,
+            phase: 0,
+            baseGreen: LAVA_LIGHT_GREEN_BASE,
+            greenAmplitude: LAVA_LIGHT_GREEN_PULSE,
+          });
+        } else if ("toxic-slime" === preset.key) {
+          this._pulsingLights.push({
+            light,
+            baseIntensity: SLIME_LIGHT_INTENSITY_BASE,
+            pulseAmplitude: SLIME_LIGHT_INTENSITY_PULSE,
+            speed: SLIME_LIGHT_PULSE_SPEED,
+            phase: MathUtils.HALF_PI,
+            baseGreen: preset.light.color[1],
+            greenAmplitude: 0,
+          });
+        } else {
+          const idx = this._pulsingLights.length;
+          this._pulsingLights.push({
+            light,
+            baseIntensity: preset.light.intensity * 0.72,
+            pulseAmplitude: preset.light.intensity * 0.45,
+            speed: 1.45 + idx * 0.16,
+            phase: idx * 1.15,
+            baseGreen: preset.light.color[1],
+            greenAmplitude: 0,
+          });
+        }
+      }
       if ("toon-water" === preset.key && liquid instanceof StylizedWaterMaterial) {
         this._attachTunePad(liquid);
       }
@@ -887,8 +950,9 @@ export class Showcase extends AbstractShowcase {
       liquidObj.geometry = plane.getGeometryData();
       liquidObj.rotation.x = -MathUtils.HALF_PI;
     }
+    const surfaceY = LIQUID_Y + (preset.surfaceYOffset ?? 0);
     liquidObj.material = liquid;
-    liquidObj.position.set(0, LIQUID_Y, 0);
+    liquidObj.position.set(0, surfaceY, 0);
     pool.add(liquidObj);
     // Every surface sits in the mirror plane, so none may show up in the mirror image.
     this._reflection?.excludedObjects.push(liquidObj);
@@ -906,7 +970,7 @@ export class Showcase extends AbstractShowcase {
     const floaters: Object3D[] = [];
     for (const [spec, ox, oz, amplitude, frequency] of preset.floating ?? []) {
       const obj = props.create(spec);
-      obj.position.set(ox, LIQUID_Y, oz);
+      obj.position.set(ox, surfaceY, oz);
       obj.castShadow = true;
       this._attachPoolBehavior(obj, new BobbingBehavior(amplitude, frequency));
       this._attachPoolBehavior(obj, new RotatorBehavior());
@@ -919,14 +983,17 @@ export class Showcase extends AbstractShowcase {
 
     // The periodic "splash" dropper
     const dropper = props.create(preset.dropper ?? { kind: "crate" });
-    dropper.position.set(0.3, LIQUID_Y, 0.2);
+    dropper.position.set(0.3, surfaceY, 0.2);
     dropper.castShadow = true;
     this._attachPoolBehavior(
       dropper,
-      new SplashDropBehavior(LIQUID_Y, WALL_HEIGHT + 3.0, spawnDelay, (hitX, hitZ, speed) => {
-        if (liquid instanceof LiquidWaveMaterial) {
-          liquid.emitSplat(hitX, hitZ, this._time, speed);
-        }
+      new SplashDropBehavior(surfaceY, WALL_HEIGHT + 3.0, spawnDelay, {
+        onImpact: (hitX, hitZ, speed): void => {
+          if (liquid instanceof LiquidWaveMaterial) {
+            liquid.emitSplat(x + hitX, z + hitZ, this._time, speed);
+          }
+        },
+        physics: preset.splashPhysics,
       }),
     );
     pool.add(dropper);
@@ -943,14 +1010,16 @@ export class Showcase extends AbstractShowcase {
     liquid: OpenWaterMaterial,
     density: number,
     props: PoolProps,
+    surfaceYOffset: number,
   ): void {
     const { x, z } = poolWorldPosition(key);
     const half = (POOL_SIZE - 2 * WALL_THICKNESS) / 2;
-    const probe = OpenWaterSurfaceProbe.fromMaterial(liquid, { restHeight: LIQUID_Y });
+    const surfaceY = LIQUID_Y + surfaceYOffset;
+    const probe = OpenWaterSurfaceProbe.fromMaterial(liquid, { restHeight: surfaceY });
     const water = new FluidVolume(
       new BoundingBox(
         new Vector3D(x - half, FLOOR_Y, z - half),
-        new Vector3D(x + half, LIQUID_Y + 1.5, z + half),
+        new Vector3D(x + half, surfaceY + 1.5, z + half),
       ),
       density,
       BUOYANCY_POOL_DRAG,
@@ -963,7 +1032,7 @@ export class Showcase extends AbstractShowcase {
       const body = props.create(spec);
       const homeX = x + offsetX;
       const homeZ = z + offsetZ;
-      body.position.set(homeX, LIQUID_Y + BUOYANCY_BODY_DROP_HEIGHT, homeZ);
+      body.position.set(homeX, surfaceY + BUOYANCY_BODY_DROP_HEIGHT, homeZ);
       body.rigidBody = new RigidBody(1.0);
       body.castShadow = true;
       this._buoyancyBodies.push({
@@ -992,15 +1061,13 @@ export class Showcase extends AbstractShowcase {
 
     this._reflection?.updateReflection(this.scene, this.camera, this.renderer);
 
-    if (this._lavaLight) {
-      const pulse = Math.sin(this._time * this._lightPulseSpeed) * 0.5 + 0.5;
-      this._lavaLight.intensity = LAVA_LIGHT_INTENSITY_BASE + pulse * LAVA_LIGHT_INTENSITY_PULSE;
-      this._lavaLight.color.g = LAVA_LIGHT_GREEN_BASE + pulse * LAVA_LIGHT_GREEN_PULSE;
-    }
-
-    if (this._slimeLight) {
-      const pulse = Math.cos(this._time * SLIME_LIGHT_PULSE_SPEED) * 0.5 + 0.5;
-      this._slimeLight.intensity = SLIME_LIGHT_INTENSITY_BASE + pulse * SLIME_LIGHT_INTENSITY_PULSE;
+    for (let i = 0; i < this._pulsingLights.length; i++) {
+      const entry = this._pulsingLights[i]!;
+      const wave = Math.sin(this._time * entry.speed + entry.phase) * 0.5 + 0.5;
+      entry.light.intensity = entry.baseIntensity + wave * entry.pulseAmplitude;
+      if (entry.greenAmplitude !== 0) {
+        entry.light.color.g = entry.baseGreen + wave * entry.greenAmplitude;
+      }
     }
 
     if (this._noirWater) {

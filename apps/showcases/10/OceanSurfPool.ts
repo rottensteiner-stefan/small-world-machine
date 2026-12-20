@@ -17,6 +17,7 @@ import {
   TextureWrap,
   Vector2D,
 } from "@small-world-machine/engine";
+import { buildWashedUpRumBarrels } from "./BeachProps.js";
 import { POOL_RIM_TOP_Y, TILE_UNIT_SIZE } from "./PoolLayout.js";
 
 /** Coastal travertine basin sized to roughly a 2 x 2 block of standard gallery pools. */
@@ -1035,6 +1036,9 @@ export async function buildOceanSurfPool(
 
   // Stylized 3D palm tree planted on the dry sand berm in the NE beach corner.
   const palmCrown = buildStylizedPalmTree(pool, halfInner);
+
+  // Two weathered oak rum barrels with distressed XXX stencils half-buried in the sand.
+  buildWashedUpRumBarrels(pool, halfInner, sampleOceanBasinFloorY);
 
   // Daylight sky reflection cubemap (Showcase 10 omits scene IBL prefilter maps).
   const skyEnvMap = await createDaylightSkyCubeTexture();

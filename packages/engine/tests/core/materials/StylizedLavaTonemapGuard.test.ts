@@ -77,19 +77,19 @@ describe("R3: world-space UV / edge / vertex-frequency couplings stay lane-drive
     }
   });
 
-  it("vertex tiers keep the object-space quadratic wave frequency in matParam4.y", () => {
+  it("vertex tiers keep the convection wave frequency lane in matParam4.y", () => {
     const verts = [
       {
         file: join(LAVA_DIR, "StylizedLava.vert.wgsl"),
-        laneRe: /pos\.x \* pos\.z \* obj\.matParam4\.y/,
+        laneRe: /waveFreq\s*=\s*obj\.matParam4\.y/,
       },
       {
         file: join(LAVA_DIR, "StylizedLava.vert.glsl"),
-        laneRe: /a_position\.x \* a_position\.z \* u_matParam4\.y/,
+        laneRe: /waveFreq\s*=\s*u_matParam4\.y/,
       },
       {
         file: join(LAVA_DIR, "StylizedLava.vert.glsl100"),
-        laneRe: /a_position\.x \* a_position\.z \* u_matParam4\.y/,
+        laneRe: /waveFreq\s*=\s*u_matParam4\.y/,
       },
     ];
     for (const vert of verts) {

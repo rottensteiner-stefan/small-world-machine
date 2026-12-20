@@ -33,7 +33,7 @@ describe("OilSlickMaterial Hook-Based Extension", () => {
   });
 
   it("transports iridescenceStrength through the u_styleA.w lane", () => {
-    expect(new OilSlickMaterial().iridescenceStrength).toBe(0.6);
+    expect(new OilSlickMaterial().iridescenceStrength).toBe(0.85);
     const mat = new OilSlickMaterial({ iridescenceStrength: 0.3 });
     expect((mat.getRenderManifest().properties["u_styleA"] as number[])[3]).toBeCloseTo(0.3);
     mat.iridescenceStrength = 0;

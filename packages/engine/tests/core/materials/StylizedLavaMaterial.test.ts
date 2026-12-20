@@ -124,7 +124,8 @@ describe("StylizedLava shader sources", () => {
       const source = read(file);
       expect(source, file).toMatch(/\* r;/); // color fade
       expect(source, file).toMatch(/\.r \* r;/); // main texture fade
-      expect(source, file).toMatch(/r \* u_matParam0\.w|r \* obj\.matParam0\.w/); // vertex distortion
+      expect(source, file).toMatch(/\)\s*\*\s*r;/); // top layer fade
+      expect(source, file).not.toMatch(/uvMain\s*\+=\s*r\s*\*/); // rim fade kept out of uvMain (no perimeter moire)
     }
   });
 });
