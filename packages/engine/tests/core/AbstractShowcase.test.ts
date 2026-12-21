@@ -234,14 +234,19 @@ describe("AbstractShowcase Camera Configuration (aspect from canvas size)", () =
   });
 
   it("derives the aspect from the canvas, not the window", () => {
+    const origWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 640 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 480 });
-    showcase.configure();
+    try {
+      showcase.configure();
 
-    const proj = showcase.camera.projection as PerspectiveProjection;
-    expect(proj.aspect).toBeCloseTo(1600 / 900, 10);
-    delete (window as { innerWidth?: unknown }).innerWidth;
-    delete (window as { innerHeight?: unknown }).innerHeight;
+      const proj = showcase.camera.projection as PerspectiveProjection;
+      expect(proj.aspect).toBeCloseTo(1600 / 900, 10);
+    } finally {
+      if (origWidth) Object.defineProperty(window, "innerWidth", origWidth);
+      if (origHeight) Object.defineProperty(window, "innerHeight", origHeight);
+    }
   });
 
   it("leaves a non-perspective projection untouched", () => {

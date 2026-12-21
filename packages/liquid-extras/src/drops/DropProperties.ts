@@ -35,7 +35,10 @@ export function terminalVelocity(diameter: number): number {
 
 /** Drips rarely fall far enough to reach terminal speed; drag-free fall is capped by it. */
 export function dripImpactVelocity(diameter: number, fallHeight: number): number {
-  return Math.min(Math.sqrt(2 * STANDARD_GRAVITY * fallHeight), terminalVelocity(diameter));
+  return Math.min(
+    Math.sqrt(2 * STANDARD_GRAVITY * Math.max(0, fallHeight)),
+    terminalVelocity(diameter),
+  );
 }
 
 function rainLayer(diameterMin: number, diameterMax: number): Readonly<DropLayer> {

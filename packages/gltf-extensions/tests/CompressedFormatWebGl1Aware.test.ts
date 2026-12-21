@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "fs";
-import { fileURLToPath } from "url";
 import { detectBestBlockFormat, resetCachedBlockFormat } from "../src/basisu/compressedFormats.js";
 import { BasisTranscoderFormat } from "../src/basisu/basisTypes.js";
 
@@ -11,21 +9,105 @@ import { BasisTranscoderFormat } from "../src/basisu/basisTypes.js";
 // candidate, `null` is returned so callers decode to RGBA8 -- correct on every tier -- instead of
 // handing WebGL1 a block format its upload path renders as a white placeholder (K01).
 
-const SOURCE = fileURLToPath(new URL("../src/basisu/compressedFormats.ts", import.meta.url));
+interface ProbeResult {
+  format: number | null;
+  lostGl2: boolean;
+  lostGl1: boolean;
+}
+
+function runUncachedProbe(
+  gl2Exts: readonly string[] | null,
+  gl1Exts: readonly string[] | null,
+): ProbeResult {
+  let lostGl2 = false;
+  let lostGl1 = false;
+  const makeContext = (
+    exts: readonly string[],
+    markLost: () => void,
+  ): { getExtension: (name: string) => object | null } => ({
+    getExtension: (name: string): object | null => {
+      if (name === "WEBGL_lose_context") {
+        return { loseContext: markLost };
+      }
+      return exts.includes(name) ? {} : null;
+    },
+  });
+  const fakeDoc = {
+    createElement: (): { getContext: (kind: string) => object | null } => ({
+      getContext: (kind: string): object | null => {
+        if (kind === "webgl2") {
+          return gl2Exts === null
+            ? null
+            : makeContext(gl2Exts, () => {
+                lostGl2 = true;
+              });
+        }
+        if (kind === "webgl") {
+          return gl1Exts === null
+            ? null
+            : makeContext(gl1Exts, () => {
+                lostGl1 = true;
+              });
+        }
+        return null;
+      },
+    }),
+  };
+
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    value: fakeDoc,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    resetCachedBlockFormat();
+    const format = detectBestBlockFormat();
+    return { format, lostGl2, lostGl1 };
+  } finally {
+    resetCachedBlockFormat();
+    if (prev) {
+      Object.defineProperty(globalThis, "document", prev);
+    } else {
+      delete (globalThis as { document?: unknown }).document;
+    }
+  }
+}
 
 describe("WebGL1-aware block-format detection (K01 a)", () => {
-  it("consults a hidden WebGL1 probe and demotes unconsumable candidates to null", () => {
-    const src = readFileSync(SOURCE, "utf-8");
-    // The WebGL1 probe exists and is wired into the candidate decision.
-    expect(src).toContain("tryHiddenWebGl1()");
-    expect(src).toContain("webGl1Consumes(webgl1, candidate)");
-    expect(src).toContain("if (!webGl1Consumes(webgl1, candidate)) candidate = null;");
-    // The WebGL1 consume gates use the per-format extensions.
-    expect(src).toContain('gl.getExtension("EXT_texture_compression_bptc")');
-    expect(src).toContain('gl.getExtension("WEBGL_compressed_texture_astc")');
-    expect(src).toContain('gl.getExtension("WEBGL_compressed_texture_etc")');
-    // The probe context is released like the WebGL2 probe (context-cap doctrine).
-    expect(src).toContain('webgl1.getExtension("WEBGL_lose_context")?.loseContext();');
+  it("demotes WebGL2 candidates that WebGL1 cannot consume and releases both probe contexts", () => {
+    expect(runUncachedProbe(["EXT_texture_compression_bptc"], [])).toEqual({
+      format: null,
+      lostGl2: true,
+      lostGl1: true,
+    });
+    expect(
+      runUncachedProbe(["EXT_texture_compression_bptc"], ["WEBGL_compressed_texture_bptc"]),
+    ).toEqual({
+      format: BasisTranscoderFormat.BC7,
+      lostGl2: true,
+      lostGl1: true,
+    });
+    expect(runUncachedProbe(["WEBGL_compressed_texture_astc"], [])).toEqual({
+      format: null,
+      lostGl2: true,
+      lostGl1: true,
+    });
+    expect(runUncachedProbe([], [])).toEqual({
+      format: null,
+      lostGl2: true,
+      lostGl1: true,
+    });
+    expect(runUncachedProbe([], ["WEBGL_compressed_texture_etc"])).toEqual({
+      format: BasisTranscoderFormat.ETC2,
+      lostGl2: true,
+      lostGl1: true,
+    });
+    expect(runUncachedProbe(null, [])).toEqual({
+      format: null,
+      lostGl2: false,
+      lostGl1: false,
+    });
   });
 
   it("returns null (RGBA8 fallback) in a canvas-less environment", () => {
@@ -69,5 +151,22 @@ describe("WebGL1-aware block-format detection (K01 a)", () => {
       getExtension: (name: string) => (name === "WEBGL_compressed_texture_s3tc" ? {} : null),
     } as unknown as WebGLRenderingContext;
     expect(detectBestBlockFormat({ tier: "webgl1", gl: fakeGl1 })).toBe(BasisTranscoderFormat.BC3);
+
+    // Passing `{ gl }` without `tier` must still inspect the supplied context.
+    const gl2NoTier = {
+      texImage3D: (): void => {},
+      getExtension: (): null => null,
+    } as unknown as WebGL2RenderingContext;
+    expect(detectBestBlockFormat({ gl: gl2NoTier })).toBe(BasisTranscoderFormat.ETC2);
+
+    const gl2BptcNoTier = {
+      texImage3D: (): void => {},
+      getExtension: (name: string) => (name === "EXT_texture_compression_bptc" ? {} : null),
+    } as unknown as WebGL2RenderingContext;
+    expect(detectBestBlockFormat({ gl: gl2BptcNoTier })).toBe(BasisTranscoderFormat.BC7);
+
+    const gl1NoExtNoTier = { getExtension: (): null => null } as unknown as WebGLRenderingContext;
+    expect(detectBestBlockFormat({ gl: fakeGl1 })).toBe(BasisTranscoderFormat.BC3);
+    expect(detectBestBlockFormat({ gl: gl1NoExtNoTier })).toBeNull();
   });
 });

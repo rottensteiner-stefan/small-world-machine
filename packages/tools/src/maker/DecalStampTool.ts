@@ -117,6 +117,7 @@ export class DecalStampTool {
     this._size = [...decal.size];
     this._offsetX = 0;
     this._offsetZ = 0;
+    this._fitNote = "";
     this._disposeGhost();
     this._active = true;
     this._syncButton();
@@ -134,6 +135,7 @@ export class DecalStampTool {
     this._generation++;
     this._hit = undefined;
     this._fit = undefined;
+    this._fitNote = "";
     this._disposeGhost();
     this._syncButton();
   }
@@ -246,16 +248,23 @@ export class DecalStampTool {
   private async _createGhost(generation: number): Promise<void> {
     const armed = this._armed;
     if (!armed) return;
-    const ghost = createDecalShell({
-      id: GHOST_NAME,
-      kitDecal: armed.kitDecal,
-      size: [...this._size],
-      opacity: GHOST_OPACITY,
-    });
-    await this._ctx.hydrate(ghost);
-    if (generation !== this._generation || !this._active) return;
-    this._ghost = ghost;
-    this._updateGhost();
+    try {
+      const ghost = createDecalShell({
+        id: GHOST_NAME,
+        kitDecal: armed.kitDecal,
+        size: [...this._size],
+        opacity: GHOST_OPACITY,
+      });
+      await this._ctx.hydrate(ghost);
+      if (generation !== this._generation || !this._active) return;
+      this._ghost = ghost;
+      this._updateGhost();
+    } catch (err) {
+      if (generation !== this._generation || !this._active) return;
+      this._ctx.setStatus(
+        err instanceof Error ? err.message : "DecalStampTool: failed to create preview ghost.",
+      );
+    }
   }
 
   /** Size to stamp: the fitted footprint may need a deeper box than the armed decal's own depth. */
@@ -359,6 +368,7 @@ export class DecalStampTool {
   /** Uniform scale (keeps the aspect ratio): the width moves by one scale step, the rest follows. */
   private _scale(direction: 1 | -1): void {
     const width = this._size[0];
+    if (!Number.isFinite(width) || width <= 0) return;
     const next = Math.max(MIN_WIDTH, width + direction * this._ctx.getScaleStep());
     const ratio = next / width;
     this._size = [next, this._size[1] * ratio, this._size[2] * ratio];

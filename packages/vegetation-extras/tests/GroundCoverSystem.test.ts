@@ -62,10 +62,12 @@ describe("GroundCoverSystem", () => {
       seed: 5,
     });
     expect(cover.varietyCount).toBe(2);
+    expect(cover.update(Number.NaN, 0)).toBe(false);
     expect(cover.update(0, 0)).toBe(true);
     expect(cover.instanceCount).toBeGreaterThan(0);
     expect(cover.update(0.2, 0.1)).toBe(false);
     expect(cover.update(1, 0)).toBe(true);
+    cover.dispose();
     cover.dispose();
     expect(cover.varietyCount).toBe(0);
   });
@@ -78,14 +80,20 @@ describe("GroundCoverSystem", () => {
       seed: 2,
     });
     let calls = 0;
+    let unregistered = 0;
     const ok = cover.register({
       registerInstanceField: () => {
         calls++;
         if (calls === 1) throw new Error("device limit");
       },
-      unregisterInstanceField: () => {},
+      unregisterInstanceField: () => {
+        unregistered++;
+      },
     });
     expect(ok).toBe(1);
     expect(cover.varietyCount).toBe(1);
+    expect(unregistered).toBe(0);
+    expect(cover.update(0, 0)).toBe(true);
+    expect(cover.instanceCount).toBeGreaterThan(0);
   });
 });

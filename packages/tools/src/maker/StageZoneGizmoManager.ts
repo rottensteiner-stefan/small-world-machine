@@ -129,6 +129,7 @@ export class StageZoneGizmoManager {
       if (!this._liveMarkers.has(marker) || !marker.parent) {
         this._removeEntry(entry);
         this._entries.delete(marker);
+        this._liveMarkers.delete(marker);
       }
     }
 

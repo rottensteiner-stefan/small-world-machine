@@ -104,7 +104,8 @@ export class ParticleTrailRenderer {
   private readonly _upAxis: Vector3D;
 
   constructor(options: ParticleTrailRendererOptions = {}) {
-    this.maxHistory = Math.max(2, Math.floor(options.maxHistory ?? 512));
+    const rawMaxHistory = options.maxHistory ?? 512;
+    this.maxHistory = Number.isFinite(rawMaxHistory) ? Math.max(2, Math.floor(rawMaxHistory)) : 512;
     this.width = Math.max(0, options.width ?? 0.2);
     this.minStep = Math.max(1e-4, options.minStep ?? 0.05);
     this.fadeTime = Math.max(1e-3, options.fadeTime ?? 0.8);

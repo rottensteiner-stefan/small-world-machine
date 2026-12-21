@@ -1,10 +1,7 @@
 import { Object3D } from "../../core/Object3D.js";
 import { Vector3D, Quaternion, MathPool } from "../../math/index.js";
 import type { Collidable, BoundingVolume } from "../../interfaces/index.js";
-import { BoundingType } from "../../enums/index.js";
 import { BoundingBox } from "../BoundingBox.js";
-import type { BoundingSphere } from "../BoundingSphere.js";
-import type { OBB } from "../OBB.js";
 import { Collision } from "../Collision.js";
 import { PhysicsBroadphase } from "../broadphase/PhysicsBroadphase.js";
 
@@ -43,16 +40,7 @@ export class SweptVolumeCCD {
    * Translates a bounding volume in place without allocations.
    */
   private static _shiftBounds(bounds: BoundingVolume, offset: Vector3D): void {
-    if (bounds.type === BoundingType.SPHERE) {
-      (bounds as BoundingSphere).center.add(offset);
-    } else if (bounds.type === BoundingType.BOX) {
-      const box = bounds as BoundingBox;
-      box.min.add(offset);
-      box.max.add(offset);
-      box.center.add(offset);
-    } else if (bounds.type === BoundingType.OBB) {
-      (bounds as OBB).center.add(offset);
-    }
+    bounds.translate(offset);
   }
 
   /**
@@ -261,6 +249,16 @@ export class SweptVolumeCCD {
             }
             toi = tLow;
           }
+
+          // Restore target pose so subsequent broadphase candidates test against the true t=1 pose.
+          obj.position.copyFrom(delta).add(prevPos);
+          if (hasQuat && obj.quaternion) {
+            obj.quaternion.copyFrom(this._scratchTargetQuat);
+          } else {
+            obj.rotation.copyFrom(this._scratchTargetRot);
+          }
+          obj.updateMatrixWorld();
+          obj.computeBounds();
         }
 
         // Restore other.bounds if it was shifted

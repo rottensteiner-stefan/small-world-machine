@@ -316,30 +316,33 @@ interface CompactedPrimitive {
  */
 function compactByUsage(src: LodPrimitiveSource): CompactedPrimitive {
   const vcount = src.positions.length / 3;
-  const newForOld = new Uint32Array(vcount);
-  const oldForNew = new Uint32Array(vcount).fill(MISSING);
+  const newForOld = new Uint32Array(vcount).fill(MISSING);
+  const oldForNew = new Uint32Array(vcount);
   let unique = 0;
   const indices = new Uint32Array(src.indices.length);
   for (let i = 0; i < src.indices.length; i++) {
     const old = src.indices[i]!;
-    let nw = oldForNew[old]!;
+    if (old >= vcount) {
+      throw new Error(`[lod] index ${old} out of range (${vcount} verts)`);
+    }
+    let nw = newForOld[old]!;
     if (nw === MISSING) {
       nw = unique;
-      oldForNew[old] = nw;
-      newForOld[nw] = old;
+      newForOld[old] = nw;
+      oldForNew[nw] = old;
       unique++;
     }
     indices[i] = nw;
   }
   const positions = new Float32Array(unique * 3);
   for (let v = 0; v < unique; v++) {
-    const old = newForOld[v]! * 3;
+    const old = oldForNew[v]! * 3;
     positions[v * 3] = src.positions[old]!;
     positions[v * 3 + 1] = src.positions[old + 1]!;
     positions[v * 3 + 2] = src.positions[old + 2]!;
   }
   // `used` is EXACTLY `unique` long (sampling allocates by `.length`).
-  const used = newForOld.subarray(0, unique);
+  const used = oldForNew.subarray(0, unique);
   return {
     positions,
     normals: sampleByRemap(src.normals, used, 3),
@@ -535,6 +538,9 @@ export function buildLodGlb(
         binLength += packed.bytes.length;
         attrs[name] = ai;
       };
+      if (p.positions.length === 0) {
+        throw new Error("[lod] primitive has empty POSITION buffer");
+      }
       push(p.positions, "POSITION", "VEC3");
       const posAttr = accessors[attrs["POSITION"]!]!;
       // glTF spec: POSITION accessor MUST declare min/max (float domain here).
@@ -581,11 +587,15 @@ export function buildLodGlb(
     offset += bytes.length;
   }
   const buffers: LodJsonBuffer[] = [{ byteLength: binLength }];
+  const nodes = levelMeshes.map((_, i) => ({
+    name: i === 0 ? stem : `${stem}_${i}`,
+    mesh: i,
+  }));
   const outJson: GltfJson = {
     asset: { version: "2.0", generator: "small-world-machine swm lod" },
     scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ name: stem, mesh: 0 }],
+    scenes: [{ nodes: levelMeshes.map((_, i) => i) }],
+    nodes,
     meshes: meshesJson,
     materials: (json.materials ?? []).map((m) => stripTextureRefs(m as Record<string, unknown>)),
     accessors,

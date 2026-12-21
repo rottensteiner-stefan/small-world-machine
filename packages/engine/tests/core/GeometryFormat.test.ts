@@ -40,6 +40,7 @@ describe("Geometry Buffer Types", () => {
       }),
     ];
 
+    let checked = 0;
     for (const geo of geometries) {
       const data = geo.getGeometryData();
 
@@ -50,7 +51,9 @@ describe("Geometry Buffer Types", () => {
       if (idx && wireIdx) {
         expect(idx.constructor.name).toBe(wireIdx.constructor.name);
         expect(idx.BYTES_PER_ELEMENT).toBe(wireIdx.BYTES_PER_ELEMENT);
+        checked++;
       }
     }
+    expect(checked).toBeGreaterThan(0);
   });
 });

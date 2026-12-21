@@ -145,18 +145,58 @@ describe("ForgeWindow", () => {
       const el = win.getElement();
 
       const touchStartCall = addSpy.mock.calls.find(
-        (call) => call[0] === "touchstart" && addSpy.mock.instances.includes(el),
+        (call, index) => call[0] === "touchstart" && addSpy.mock.instances[index] === el,
       );
       expect(touchStartCall).toBeDefined();
       expect(touchStartCall?.[2]).toEqual({ passive: true });
 
       const wheelCall = addSpy.mock.calls.find(
-        (call) => call[0] === "wheel" && addSpy.mock.instances.includes(el),
+        (call, index) => call[0] === "wheel" && addSpy.mock.instances[index] === el,
       );
       expect(wheelCall).toBeDefined();
       expect(wheelCall?.[2]).toEqual({ passive: true });
 
       addSpy.mockRestore();
+    });
+
+    it("clamps non-finite inline positions to 0 instead of writing NaNpx", () => {
+      const win = new ForgeWindow("My Tool", parent, 10, 10);
+      const el = win.getElement();
+      // jsdom rejects invalid CSS lengths on assignment, so mimic non-numeric inline strings directly.
+      let leftVal = "NaNpx";
+      let topVal = "invalid";
+      Object.defineProperty(el.style, "left", {
+        get: (): string => leftVal,
+        set: (v: string): void => {
+          leftVal = v;
+        },
+        configurable: true,
+      });
+      Object.defineProperty(el.style, "top", {
+        get: (): string => topVal,
+        set: (v: string): void => {
+          topVal = v;
+        },
+        configurable: true,
+      });
+      win.toggleVisibility(true);
+      expect(leftVal).toBe("0px");
+      expect(topVal).toBe("0px");
+    });
+
+    it("makes destroy() idempotent so unmount and onClose run only once", () => {
+      const win = new ForgeWindow("My Tool", parent);
+      const tool = new TestForgeTool();
+      const unmountSpy = vi.spyOn(tool, "unmount");
+      const onClose = vi.fn();
+      win.mountTool(tool);
+      win.setOnClose(onClose);
+
+      win.destroy();
+      win.destroy();
+
+      expect(unmountSpy).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 });

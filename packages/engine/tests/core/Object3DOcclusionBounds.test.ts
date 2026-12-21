@@ -42,15 +42,29 @@ describe("Object3D.computeBounds preserves a manually assigned BoundingSphere", 
     expect(obj.bounds!.type).toBe(BoundingType.SPHERE);
   });
 
-  it("keeps the sphere across repeated computeBounds calls (no reallocation)", () => {
+  it("keeps the sphere across repeated computeBounds calls (no reallocation or transform drift)", () => {
     const obj = new Object3D("sphere-bound");
     obj.geometry = new Cube({ size: 1 }).getGeometryData();
+    obj.position.set(1, 2, 3);
+    obj.scale.set(2, 2, 2);
     obj.updateMatrixWorld();
-    obj.bounds = new BoundingSphere(new Vector3D(1, 2, 3), 5);
+    const sphere = new BoundingSphere(new Vector3D(1, 2, 3), 5);
+    obj.bounds = sphere;
+
+    const expectedRadius = Math.hypot(0.5, 0.5, 0.5) * 2;
+    obj.computeBounds();
+    expect(obj.bounds).toBe(sphere);
+    expect(sphere.center.x).toBeCloseTo(1, 5);
+    expect(sphere.center.y).toBeCloseTo(2, 5);
+    expect(sphere.center.z).toBeCloseTo(3, 5);
+    expect(sphere.radius).toBeCloseTo(expectedRadius, 5);
 
     obj.computeBounds();
-    obj.computeBounds();
-
+    expect(obj.bounds).toBe(sphere);
     expect(obj.bounds!.type).toBe(BoundingType.SPHERE);
+    expect(sphere.center.x).toBeCloseTo(1, 5);
+    expect(sphere.center.y).toBeCloseTo(2, 5);
+    expect(sphere.center.z).toBeCloseTo(3, 5);
+    expect(sphere.radius).toBeCloseTo(expectedRadius, 5);
   });
 });

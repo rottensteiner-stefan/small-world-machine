@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { PhysicsSystem } from "../../src/physix/PhysicsSystem.js";
 import { Scene } from "../../src/core/Scene.js";
 import { Object3D } from "../../src/core/Object3D.js";
@@ -184,9 +184,31 @@ describe("PhysicsSystem", () => {
     expect(rb.forces.lengthSq()).toBe(30000); // not cleared
     expect(rb.velocity.x).toBe(10);
     expect(obj.position.x).toBe(5);
+    expect(system.interpolationAlpha).toBe(0);
 
+    system.step(scene, 1 / 60);
+    expect(rb.forces.lengthSq()).toBe(30000);
+
+    system.fixedTimeStep = -1 / 60;
+    system.step(scene, 1 / 60);
+    expect(rb.forces.lengthSq()).toBe(30000);
+    expect(system.interpolationAlpha).toBe(0);
+
+    system.fixedTimeStep = Number.NaN;
+    system.step(scene, 1 / 60);
+    expect(rb.forces.lengthSq()).toBe(30000);
+    expect(system.interpolationAlpha).toBe(0);
+
+    system.fixedTimeStep = 1 / 60;
+    system.step(scene, Number.NaN);
+    system.step(scene, Number.POSITIVE_INFINITY);
     system.step(scene, -1.0);
     expect(rb.forces.lengthSq()).toBe(30000);
+    expect(system.interpolationAlpha).toBe(0);
+
+    system.maxDeltaTime = -1;
+    system.step(scene, 1 / 60);
+    expect(system.interpolationAlpha).toBeGreaterThanOrEqual(0);
   });
 
   it("should not crash if objects have no RigidBody", () => {
@@ -382,8 +404,15 @@ describe("PhysicsSystem", () => {
 
     dynObj.rigidBody.velocity.set(1, 0, 0);
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (system as any)._resolveCollisions([dynObj], [dynObj, wall]);
+    const resolver = system as unknown as {
+      _resolveCollisions(
+        bodies: Object3D[],
+        colliders: Array<Object3D | StaticCollider>,
+        joints?: unknown[],
+        dt?: number,
+      ): void;
+    };
+    resolver._resolveCollisions([dynObj], [dynObj, wall]);
 
     // Sphere (r=1 at x=0) overlaps the wall (box x=0.5..2.5) by 0.5. The wall has no RigidBody
     // (infinite mass), so all positional correction lands on dynObj, pushing it left of x=0.
@@ -411,11 +440,18 @@ describe("PhysicsSystem", () => {
     }
 
     // Step physics
-    system.gravity.set(0, -10, 0);
-    expect(() => {
-      system.fixedTimeStep = 0.1;
-      system.step(scene, 0.1);
-    }).not.toThrow();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      system.gravity.set(0, -10, 0);
+      expect(() => {
+        system.fixedTimeStep = 0.1;
+        system.step(scene, 0.1);
+      }).not.toThrow();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("lacks a RigidBody"));
+    } finally {
+      warn.mockRestore();
+    }
 
     // The dynamic object should not have NaN velocity
     expect(Number.isNaN(dynObj.rigidBody.velocity.y)).toBe(false);

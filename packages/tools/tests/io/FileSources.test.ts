@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { zipSync } from "fflate";
 import { SecurityValidator } from "../../src/common/io/Security.js";
 import { FileAssetSource, stripSharedRoot } from "../../src/common/io/sources/FileAssetSource.js";
@@ -21,18 +21,25 @@ describe("FileAssetSource", () => {
     expect(await source.readJson<{ x: number }>("props/a.json")).toEqual({ x: 1 });
 
     const fetcher = source.toFetch();
-    const ok = await fetcher("sw-asset://t/props/a.json");
+    const ok = await fetcher("sw-asset://t/props/a.json?v=1#frag");
     expect(ok.status).toBe(200);
     expect(ok.headers.get("Content-Type")).toBe("application/json");
     expect((await fetcher("sw-asset://t/nope.json")).status).toBe(404);
   });
 
   it("skips traversal paths", async () => {
-    const source = new FileAssetSource([
-      { path: "../evil.json", file: file("evil.json", "{}") },
-      { path: "ok.json", file: file("ok.json", "{}") },
-    ]);
-    expect(await source.list()).toEqual(["ok.json"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const source = new FileAssetSource([
+        { path: "../evil.json", file: file("evil.json", "{}") },
+        { path: "ok.json", file: file("ok.json", "{}") },
+      ]);
+      expect(await source.list()).toEqual(["ok.json"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("unsafe path");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("accepts oversized files at open time and only refuses to read them", async () => {
@@ -91,17 +98,22 @@ function fakeFile(name: string, content: string | Uint8Array): FakeEntry {
   return { name, isFile: true, isDirectory: false, file: (ok) => ok(f) };
 }
 
-function fakeDir(name: string, children: FakeEntry[]): FakeEntry {
+function fakeDir(name: string, children: FakeEntry[], batchSize = children.length): FakeEntry {
   return {
     name,
     isFile: false,
     isDirectory: true,
     createReader: (): { readEntries: (ok: (e: FakeEntry[]) => void) => void } => {
-      let done = false;
+      let offset = 0;
       return {
         readEntries: (ok: (e: FakeEntry[]) => void): void => {
-          ok(done ? [] : children);
-          done = true;
+          if (offset >= children.length) {
+            ok([]);
+            return;
+          }
+          const batch = children.slice(offset, offset + Math.max(1, batchSize));
+          offset += batch.length;
+          ok(batch);
         },
       };
     },
@@ -122,7 +134,11 @@ function dataTransfer(entries: FakeEntry[]): DataTransfer {
 describe("DropAssetSource", () => {
   it("walks dropped folders recursively, including batched readEntries", async () => {
     const dt = dataTransfer([
-      fakeDir("bunker", [fakeFile("kit.json", "{}"), fakeDir("props", [fakeFile("a.glb", "x")])]),
+      fakeDir(
+        "bunker",
+        [fakeFile("kit.json", "{}"), fakeDir("props", [fakeFile("a.glb", "x")])],
+        1,
+      ),
     ]);
     const source = await DropAssetSource.fromDataTransfer(dt);
     expect((await source?.list())?.sort()).toEqual(["kit.json", "props/a.glb"]);

@@ -86,6 +86,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 function logSmoothstep(edge0: number, edge1: number, x: number): number {
+  if (x <= 0) return 0;
   return smoothstep(Math.log(edge0), Math.log(edge1), Math.log(x));
 }
 
@@ -150,10 +151,12 @@ export function deriveLayerParams(
 }
 
 export function bubbleLifetime(fluid: Readonly<FluidProperties>): number {
+  const surfactant = Math.min(1, Math.max(0, fluid.surfactant));
+  const viscosity = Math.max(0, fluid.dynamicViscosity);
   const lifetime =
     CLEAN_BUBBLE_LIFETIME *
-    (1 + SURFACTANT_BUBBLE_GAIN * fluid.surfactant) *
-    Math.sqrt(fluid.dynamicViscosity / REFERENCE_VISCOSITY);
+    (1 + SURFACTANT_BUBBLE_GAIN * surfactant) *
+    Math.sqrt(viscosity / REFERENCE_VISCOSITY);
   return Math.min(MAX_BUBBLE_LIFETIME, lifetime);
 }
 
@@ -166,9 +169,10 @@ export function deriveSurfaceParams(
   drops: Readonly<DropProperties>,
   out: DropSurfaceParams = createDropSurfaceParams(),
 ): DropSurfaceParams {
+  const surfactant = Math.min(1, Math.max(0, fluid.surfactant));
   out.sigmaOverRho = fluid.surfaceTension / fluid.density;
   out.kinematicViscosity =
-    (fluid.dynamicViscosity / fluid.density) * (1 + SURFACTANT_DAMPING_GAIN * fluid.surfactant);
+    (fluid.dynamicViscosity / fluid.density) * (1 + SURFACTANT_DAMPING_GAIN * surfactant);
   out.ior = fluid.ior;
   for (let i = 0; i < 3; i++) {
     out.absorptionPerMm[i] = fluid.absorptionPerMm[i]!;

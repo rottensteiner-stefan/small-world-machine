@@ -76,7 +76,10 @@ export class ParticleLightPool {
   private readonly _scratchPos: Vector3D;
 
   constructor(system: ParticleSystem, root: Object3D, options: ParticleLightPoolOptions = {}) {
-    this.maxActive = Math.max(1, Math.min(MAX_POOL_LIGHTS, Math.floor(options.maxActive ?? 8)));
+    const rawMaxActive = options.maxActive ?? 8;
+    this.maxActive = Number.isFinite(rawMaxActive)
+      ? Math.max(1, Math.min(MAX_POOL_LIGHTS, Math.floor(rawMaxActive)))
+      : 8;
     this.fadeTime = options.fadeTime ?? 0.5;
     this.lightDistance = options.lightDistance ?? 4;
     this.lightDecay = options.lightDecay ?? 2;
@@ -122,7 +125,9 @@ export class ParticleLightPool {
   public update(deltaTime: number): void {
     const arrays = this._system.arrays;
     const total = this._system.activeCount;
-    const budget = Math.min(this.maxActive, MAX_POOL_LIGHTS);
+    const budget = Number.isFinite(this.maxActive)
+      ? Math.max(0, Math.min(this.maxActive, MAX_POOL_LIGHTS))
+      : 0;
 
     this._ranked.fill(0);
     this._placed.fill(0);
@@ -167,7 +172,12 @@ export class ParticleLightPool {
       }
     }
 
-    const step = this.fadeTime > 0 ? Math.min(1, deltaTime / this.fadeTime) : 1;
+    const step =
+      !Number.isFinite(deltaTime) || deltaTime <= 0
+        ? 0
+        : this.fadeTime > 0
+          ? Math.min(1, deltaTime / this.fadeTime)
+          : 1;
     const pos = this._scratchPos;
     for (let s = 0; s < MAX_POOL_LIGHTS; s++) {
       const light = this._lights[s]!;

@@ -41,7 +41,7 @@ export function resolveAnisotropicLevel(
   deviceMax: number,
 ): number {
   let requested = tex.anisotropy;
-  if (requested <= 0) return 1;
+  if (!Number.isFinite(requested) || requested <= 0) return 1;
   const engineLevel = quality?.maxAnisotropy;
   if (requested === 1 && engineLevel !== undefined) requested = engineLevel;
   return Math.max(1, Math.min(requested, engineLevel ?? requested, deviceMax));

@@ -125,8 +125,12 @@ export class SubEmitter {
     this.source = options.source;
     this.target = options.target;
     this.trigger = options.trigger ?? "both";
-    this.maxEventsPerFrame = Math.max(1, Math.min(65536, options.maxEventsPerFrame ?? 256));
-    this.burstCount = Math.max(1, Math.floor(options.burstCount ?? 3));
+    const rawMaxEvents = options.maxEventsPerFrame ?? 256;
+    this.maxEventsPerFrame = Number.isFinite(rawMaxEvents)
+      ? Math.max(1, Math.min(65536, Math.floor(rawMaxEvents)))
+      : 256;
+    const rawBurst = options.burstCount ?? 3;
+    this.burstCount = Number.isFinite(rawBurst) ? Math.max(1, Math.floor(rawBurst)) : 3;
     this.coneHalfAngle = options.coneHalfAngle ?? Math.PI / 3;
     this.speedRange = options.speedRange ?? [1.0, 2.5];
     this.lifeRange = options.lifeRange ?? [0.25, 0.6];
@@ -204,6 +208,7 @@ export class SubEmitter {
     if (this._queuedEvents >= this.maxEventsPerFrame) return;
     const arrays = this.source.arrays;
     const o3 = slotIndex * 3;
+    if (slotIndex < 0 || !Number.isInteger(slotIndex) || o3 + 2 >= arrays.positions.length) return;
     const px = arrays.positions[o3]!;
     const py = arrays.positions[o3 + 1]!;
     const pz = arrays.positions[o3 + 2]!;
@@ -242,7 +247,7 @@ export class SubEmitter {
     nz: number,
     impactSpeed: number,
   ): void {
-    if (impactSpeed < this.minImpactSpeed) return;
+    if (!(impactSpeed >= this.minImpactSpeed)) return;
     if (this._queuedEvents >= this.maxEventsPerFrame) return;
 
     const base = this._queuedEvents * EVENT_STRIDE;

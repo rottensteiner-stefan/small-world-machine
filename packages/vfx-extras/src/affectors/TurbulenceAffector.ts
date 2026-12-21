@@ -27,6 +27,12 @@ export class TurbulenceAffector extends BatchedAffector {
     this.evolutionSpeed = options.evolutionSpeed ?? 1.0;
   }
 
+  public beginFrame(dt: number): void {
+    if (dt > 0 && Number.isFinite(dt)) {
+      this._time += dt * this.evolutionSpeed;
+    }
+  }
+
   public apply(arrays: ParticleArrays, index: number, _dt: number): void {
     const f = this.frequency;
     const t = this._time;

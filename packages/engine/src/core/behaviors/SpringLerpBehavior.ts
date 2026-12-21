@@ -22,7 +22,9 @@ export class SpringLerpBehavior extends Behavior {
   public override update(deltaTime: number): void {
     if (this.target && this.target instanceof Object3D) {
       // Adjust lerpFactor by deltaTime to be frame-rate independent
-      const t = 1.0 - Math.pow(1.0 - this.lerpFactor, deltaTime * 60);
+      const clampedFactor = Math.max(0, Math.min(1.0, this.lerpFactor));
+      const dt = Math.max(0, deltaTime);
+      const t = 1.0 - Math.pow(1.0 - clampedFactor, dt * 60);
 
       this.target.position.x += (this.targetPosition.x - this.target.position.x) * t;
       this.target.position.y += (this.targetPosition.y - this.target.position.y) * t;

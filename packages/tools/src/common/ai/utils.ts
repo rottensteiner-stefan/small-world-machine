@@ -1,6 +1,6 @@
 export function parseImageData(imageStr: string): { mimeType: string; data: string } {
   if (imageStr.startsWith("data:")) {
-    const matches = imageStr.match(/^data:([^;]+);base64,(.+)$/);
+    const matches = imageStr.match(/^data:([^;,]+)(?:;[^,]+)*;base64,(.+)$/s);
     if (matches && matches.length === 3) {
       const mimeType = matches[1];
       const data = matches[2];

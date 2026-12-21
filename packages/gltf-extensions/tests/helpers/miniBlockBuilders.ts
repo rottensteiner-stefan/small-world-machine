@@ -244,8 +244,10 @@ export function buildBc7(mode: number, partition: number, rng: () => number): Ui
     // indexMode only swaps which index plane is 2-bit vs 3-bit.
     for (let c = 0; c < 3; c++) for (let e = 0; e < 2; e++) w(5, (rng() * 32) | 0);
     for (let e = 0; e < 2; e++) w(6, (rng() * 64) | 0);
-    for (let i = 0; i < 16; i++) w((indexMode ? 3 : 2) - (i === 0 ? 1 : 0), 0);
-    for (let i = 0; i < 16; i++) w((indexMode ? 2 : 3) - (i === 0 ? 1 : 0), 0);
+    // Mode 4 always encodes the primary index plane (color when indexMode=0, alpha when
+    // indexMode=1) at 2 bits (1 for anchor 0) and the secondary plane at 3 bits (2 for anchor 0).
+    for (let i = 0; i < 16; i++) w(i === 0 ? 1 : 2, (rng() * (i === 0 ? 2 : 4)) | 0);
+    for (let i = 0; i < 16; i++) w(i === 0 ? 2 : 3, (rng() * (i === 0 ? 4 : 8)) | 0);
   } else if (mode === 5) {
     w(2, (rng() * 4) | 0); // rotation
     for (let c = 0; c < 3; c++) for (let e = 0; e < 2; e++) w(7, (rng() * 128) | 0);

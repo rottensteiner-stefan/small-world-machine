@@ -2,6 +2,18 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.132.1] - 2026-12-22
+
+### "Program testing can be used to show the presence of bugs, but never to show their absence." - Edsger W. Dijkstra
+
+- **Architecture & Bugfixes:**
+  - _Core engine hardening (`DeviceCaps`, `CustomShaderMaterial`, `WaterQuadtree`, `CubeLutParser`, `ContactSolver`, `SweptSphereCCD`, `Object3D`, `Scene`, `WeatherEmitter`):_ guarded `navigator`/`window.screen`/WebGL extension probes, deep-cloned `CustomShaderMaterial` value/typed-array properties, and hardened quadtree subdivision, `.cube` LUT validation, physics NaN/hull checks, and finite guards across math, behaviors, glTF parsers, and decals.
+  - _Rendering, liquid & geometry fixes (`liquid-extras` `0.2.1`, `geometry-extras` `0.1.1`, `artistic-extras` `0.2.1`, `physics-extras` `0.1.1`, Showcase 6):_ fixed `OilPuddle` double-`2pi` rainbow phase, `NoirWater` `pow(0)` guards, `FilledPolygon` hole-bridge visibility and Showcase 6 CCW winding, `Lathe` winding, `VoronoiFracture` parent-space shard placement, and non-finite guards across color, ASCII/halo, and procedural geometry math.
+  - _Loaders, tools, vegetation & VFX fixes (`gltf-extensions` `0.1.2`, `tools` `0.1.2`, `vegetation-extras` `0.1.1`, `vfx-extras` `0.3.1`):_ rejected ETC1-to-ETC2 coercion and malformed KTX2 mip chains, fixed tier-less `detectBestBlockFormat({ gl })`, fixed `detectSpriteBoundsRgba` padding clipping and `MapGenerator` export label timers, and hardened `CanopyCoverage`, `OctahedralImpostor`, `GPUParticleSystem`, and `Fire`/`Smoke` shader math.
+  - _Zero-warning toolchain & shader-lint coverage (`lint-wgsl.ts`, `_wgsl_register_loader.mjs`, `check-showcases.js`, `vite.config.ts`, `audit_characters.py`, `tests/setup.ts`):_ migrated WGSL loader to `module.registerHooks` (no `DEP0205`), awaited Puppeteer `executablePath()` with macOS Chrome fallback (no `DEP0187`), expanded `lint:wgsl` to 156 modules, added Vite `manualChunks`, fixed Blender 6.0 `use_nodes`, and silenced jsdom noise.
+- **Housekeeping & Docs:**
+  - _9-package test-suite audit & contract hardening (541 test files, 4,701 tests):_ reviewed all 515 package test suites, tightened assertions and shader-parity parsers (`ShaderAssembly` `glsl100` precision qualifiers, `ShaderPlaceholderComments` block comments, renamed `WebGPUSkyboxVertexTransform.test.ts`), and verified zero errors/warnings across lint, typecheck, doctrine, shader lint, unit tests, and 21/21 multi-tier canary checks.
+
 ## [0.132.0] - 2026-12-21
 
 ### "Water is fluid, soft, and yielding. But water will wear away rock, which is rigid and cannot yield." - Lao Tzu

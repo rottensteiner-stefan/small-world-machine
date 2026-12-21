@@ -121,6 +121,14 @@ describe("MAKER_KEYMAP — key auto-repeat", () => {
     expect(stamp.isActive).toBe(true);
   });
 
+  it("Alt+D repeat while stamp is active is not swallowed by decalRoute", () => {
+    const stamp = makeStamp();
+    stamp.toggle();
+    const { ctx } = makeCtx({ stamp });
+    expect(dispatchMakerKey(ev("d", { altKey: true, repeat: true }), ctx)).toBe(false);
+    expect(stamp.isActive).toBe(true);
+  });
+
   it("held Delete / Ctrl+D fire once", () => {
     const { ctx, fn } = makeCtx({ selection: 2 });
     dispatchMakerKey(ev("Delete"), ctx);

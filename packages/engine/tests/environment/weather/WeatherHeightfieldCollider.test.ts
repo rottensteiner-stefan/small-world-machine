@@ -40,12 +40,12 @@ function flatRoof(height: number): WeatherRoofSource {
 function independentBilinear(collider: WeatherHeightfieldCollider, wx: number, wz: number): number {
   const res = collider.resolution;
   const cell = collider.extent / res;
-  const fx = Math.min(Math.max((wx - collider.originX) / cell - 0.5, 0), res - 2);
-  const fz = Math.min(Math.max((wz - collider.originZ) / cell - 0.5, 0), res - 2);
-  const x0 = Math.floor(fx);
-  const z0 = Math.floor(fz);
-  const tx = Math.min(fx - x0, 1);
-  const tz = Math.min(fz - z0, 1);
+  const fx = Math.min(Math.max((wx - collider.originX) / cell - 0.5, 0), res - 1);
+  const fz = Math.min(Math.max((wz - collider.originZ) / cell - 0.5, 0), res - 1);
+  const x0 = Math.min(Math.floor(fx), res - 2);
+  const z0 = Math.min(Math.floor(fz), res - 2);
+  const tx = Math.min(Math.max(fx - x0, 0), 1);
+  const tz = Math.min(Math.max(fz - z0, 0), 1);
   const h = collider.heights;
   const a = h[z0 * res + x0]!;
   const b = h[z0 * res + x0 + 1]!;
@@ -136,6 +136,14 @@ describe("WeatherHeightfieldCollider (HEIGHTFIELD-ROOF-CULL)", () => {
     // One axis outside, one inside: only the outside axis is clamped.
     expect(collider.roofY(-1e9, 10.5)).toBeCloseTo(20, 4);
     expect(collider.roofY(10.5, -1e9)).toBeCloseTo(100, 4);
+
+    // Distinct corners on a 2x2 grid guarantee the positive edge clamps to index res-1, not res-2.
+    const small = new WeatherHeightfieldCollider({ resolution: 2, cellSize: 1 });
+    small.bake((x, z) => (x > 0 ? 10 : 0) + (z > 0 ? 100 : 0), 0, 0);
+    expect(small.roofY(-1e9, -1e9)).toBeCloseTo(0, 4);
+    expect(small.roofY(1e9, -1e9)).toBeCloseTo(10, 4);
+    expect(small.roofY(-1e9, 1e9)).toBeCloseTo(100, 4);
+    expect(small.roofY(1e9, 1e9)).toBeCloseTo(110, 4);
   });
 
   it("a NaN query never culls and does not throw", () => {

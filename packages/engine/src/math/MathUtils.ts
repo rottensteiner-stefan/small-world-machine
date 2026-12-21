@@ -133,7 +133,14 @@ export class MathUtils {
    * @returns True if value is a power of two, false otherwise.
    */
   public static isPowerOfTwo(value: number): boolean {
-    return Number.isInteger(value) && value > 0 && (value & (value - 1)) === 0;
+    if (!Number.isInteger(value) || value <= 0) {
+      return false;
+    }
+    // Bitwise masking truncates to 32-bit signed integers; compare exact 2^k above 2^30.
+    if (value <= 0x40000000) {
+      return (value & (value - 1)) === 0;
+    }
+    return Math.pow(2, Math.round(Math.log2(value))) === value;
   }
 
   /**

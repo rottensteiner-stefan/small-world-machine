@@ -60,4 +60,12 @@ describe("OilSlickMaterial Hook-Based Extension", () => {
     expect((manifest.properties["u_styleA"] as number[])[2]).toBe(0);
     expect((manifest.properties["u_styleB"] as number[])[2]).toBe(0);
   });
+
+  it("ignores non-finite iridescenceStrength and clamps invalid specularStrength", () => {
+    const mat = new OilSlickMaterial({ iridescenceStrength: 0.4, specularStrength: Number.NaN });
+    mat.iridescenceStrength = Number.NaN;
+    expect(mat.iridescenceStrength).toBe(0.4);
+    expect(mat.specularStrength).toBe(0.45);
+    expect(new OilSlickMaterial({ specularStrength: -1 }).specularStrength).toBe(0);
+  });
 });

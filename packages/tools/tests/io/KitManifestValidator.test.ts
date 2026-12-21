@@ -56,6 +56,19 @@ describe("KitManifestValidator", () => {
     expect(report.issues.some((i) => i.message.includes("kit.json"))).toBe(true);
   });
 
+  it("should return an invalid report when kit.json contains malformed JSON", async () => {
+    const sink = new ZipAssetSink();
+    await sink.write("kit.json", new TextEncoder().encode("{broken json"));
+
+    const source = await ZipAssetSource.fromBytes(await sink.build());
+    const { report, manifest } = await validateKitManifest(source);
+    expect(report.valid).toBe(false);
+    expect(manifest).toBeNull();
+    expect(report.issues.some((i) => i.severity === "error" && i.message.includes("parse"))).toBe(
+      true,
+    );
+  });
+
   it("should warn if referenced asset file is missing in the archive", async () => {
     const sink = new ZipAssetSink();
 

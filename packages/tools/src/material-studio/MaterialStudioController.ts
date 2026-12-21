@@ -59,6 +59,7 @@ export class MaterialStudioController {
   /** Reads the closure-held session (texture, file name, tab); set by `bind()`, cleared by `dispose()`. */
   private _readSession:
     (() => Pick<MaterialStudioState, "textureSrc" | "fileName" | "tab">) | null = null;
+  private _cancelPendingWork: (() => void) | null = null;
 
   /** Snapshot for `getState()`; the parked state while not yet bound, null when there is none. */
   public getState(): MaterialStudioState | null {
@@ -90,8 +91,10 @@ export class MaterialStudioController {
     }
   }
 
-  /** Releases the window-level drop/paste listeners the dropzone registered in `bind()`. */
+  /** Releases the window-level drop/paste listeners and any queued render/object-URL work. */
   public dispose(): void {
+    this._cancelPendingWork?.();
+    this._cancelPendingWork = null;
     this._dropzone?.dispose();
     this._dropzone = null;
     this._onBase64Image = null;
@@ -110,6 +113,30 @@ export class MaterialStudioController {
       let pendingTab = restored && restored.tab !== "grid" ? restored.tab : null;
       let isProcessing = false;
       let needsUpdate = false;
+      let disposed = false;
+      let pendingRafId: number | null = null;
+      let pendingTimerId: ReturnType<typeof setTimeout> | null = null;
+      let activeObjectUrl: string | null = null;
+      const setSourceObjectUrl = (blob: Blob): void => {
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = URL.createObjectURL(blob);
+        originalImage.src = activeObjectUrl;
+      };
+      this._cancelPendingWork = (): void => {
+        disposed = true;
+        if (pendingRafId !== null) {
+          cancelAnimationFrame(pendingRafId);
+          pendingRafId = null;
+        }
+        if (pendingTimerId !== null) {
+          clearTimeout(pendingTimerId);
+          pendingTimerId = null;
+        }
+        if (activeObjectUrl) {
+          URL.revokeObjectURL(activeObjectUrl);
+          activeObjectUrl = null;
+        }
+      };
 
       const canvases: Record<MaterialStudioMapKey, HTMLCanvasElement> = {
         original: document.createElement("canvas"),
@@ -158,25 +185,33 @@ export class MaterialStudioController {
             if (loadingOverlay) loadingOverlay.classList.add("active");
 
             if (result.kind === "image") {
+              if (activeObjectUrl) {
+                URL.revokeObjectURL(activeObjectUrl);
+                activeObjectUrl = null;
+              }
               originalFileName = result.name.split(".")[0] || "custom";
               originalImage.src = result.dataUrl;
             } else if (result.kind === "pbr-set") {
               const primary = primaryPbrTexture(result.pbrSet);
               if (primary) {
                 originalFileName = textureName(primary, result.name).split(".")[0] || "pbr_texture";
-                originalImage.src = URL.createObjectURL(primary);
+                setSourceObjectUrl(primary);
               }
             } else if (result.kind === "archive" || result.kind === "files") {
               const img = firstImageItem(result);
               if (img) {
                 originalFileName = img.name.split(".")[0] || "custom";
-                originalImage.src = URL.createObjectURL(img.blob);
+                setSourceObjectUrl(img.blob);
               }
             } else if (result.kind === "svg") {
               originalFileName = "vector_texture";
-              originalImage.src = URL.createObjectURL(result.blob);
+              setSourceObjectUrl(result.blob);
             } else if (result.kind === "text") {
               if (result.text.startsWith("data:image/")) {
+                if (activeObjectUrl) {
+                  URL.revokeObjectURL(activeObjectUrl);
+                  activeObjectUrl = null;
+                }
                 originalFileName = "pasted_image";
                 originalImage.src = result.text;
               }
@@ -211,7 +246,7 @@ export class MaterialStudioController {
       this._readSession = (): Pick<MaterialStudioState, "textureSrc" | "fileName" | "tab"> => ({
         textureSrc: originalImage.src,
         fileName: originalFileName,
-        tab: activeTab,
+        tab: pendingTab ?? activeTab,
       });
 
       function createProceduralFallback(): void {
@@ -315,7 +350,7 @@ export class MaterialStudioController {
       // Profile select changes preset values
       document.getElementById("profile-select")?.addEventListener("change", (e) => {
         const profile = (e.target as HTMLSelectElement)?.value;
-        if (PRESETS[profile as keyof typeof PRESETS]) {
+        if (profile && Object.hasOwn(PRESETS, profile)) {
           applyPreset(PRESETS[profile as keyof typeof PRESETS], profile);
         }
       });
@@ -403,11 +438,16 @@ export class MaterialStudioController {
             preview3dContainer?.classList.add("tab-content-hidden");
 
             // Draw active map onto preview canvas
-            const mainPreview = displays.preview as HTMLCanvasElement;
-            mainPreview.width = canvases[activeTab as MaterialStudioMapKey].width;
-            mainPreview.height = canvases[activeTab as MaterialStudioMapKey].height;
-            const ctx = mainPreview.getContext("2d");
-            if (ctx) ctx.drawImage(canvases[activeTab as MaterialStudioMapKey], 0, 0);
+            const mainPreview = displays.preview as HTMLCanvasElement | null;
+            const srcCanvas = Object.hasOwn(canvases, activeTab)
+              ? canvases[activeTab as MaterialStudioMapKey]
+              : undefined;
+            if (mainPreview && srcCanvas) {
+              mainPreview.width = srcCanvas.width;
+              mainPreview.height = srcCanvas.height;
+              const ctx = mainPreview.getContext("2d");
+              if (ctx) ctx.drawImage(srcCanvas, 0, 0);
+            }
           }
 
           // Show/hide relevant settings in the sidebar
@@ -537,13 +577,16 @@ export class MaterialStudioController {
       }
 
       function triggerPBRUpdate(): void {
+        if (disposed) return;
         needsUpdate = true;
-        if (!isProcessing) {
-          requestAnimationFrame(updateLoop);
+        if (!isProcessing && pendingRafId === null) {
+          pendingRafId = requestAnimationFrame(updateLoop);
         }
       }
 
       function updateLoop(): void {
+        pendingRafId = null;
+        if (disposed) return;
         if (needsUpdate && loadedData) {
           needsUpdate = false;
           isProcessing = true;
@@ -553,7 +596,12 @@ export class MaterialStudioController {
           if (el) el.innerText = "Recalculating maps...";
 
           // Use timeout to let browser render loading overlay before blocking thread
-          setTimeout(() => {
+          pendingTimerId = setTimeout(() => {
+            pendingTimerId = null;
+            if (disposed) {
+              isProcessing = false;
+              return;
+            }
             generatePBRMaps();
             pushTexturesTo3D();
             isProcessing = false;
@@ -715,9 +763,9 @@ export class MaterialStudioController {
             mainPreview.height = h;
             const ctx = mainPreview.getContext("2d");
             if (ctx) {
-              const targetCanvas = (canvases as unknown as Record<string, HTMLCanvasElement>)[
-                activeTab
-              ];
+              const targetCanvas = Object.hasOwn(canvases, activeTab)
+                ? canvases[activeTab as MaterialStudioMapKey]
+                : undefined;
               if (targetCanvas) ctx.drawImage(targetCanvas, 0, 0);
             }
           }

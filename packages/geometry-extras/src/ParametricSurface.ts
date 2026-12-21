@@ -69,8 +69,10 @@ export class ParametricSurface extends AbstractGeometry {
     this.uMax = options.uMax ?? 1;
     this.vMin = options.vMin ?? -1;
     this.vMax = options.vMax ?? 1;
-    this.uSegments = Math.max(1, Math.floor(options.uSegments ?? 64));
-    this.vSegments = Math.max(1, Math.floor(options.vSegments ?? 64));
+    const rawUSeg = options.uSegments ?? 64;
+    const rawVSeg = options.vSegments ?? 64;
+    this.uSegments = Math.max(1, Math.floor(Number.isFinite(rawUSeg) ? rawUSeg : 64));
+    this.vSegments = Math.max(1, Math.floor(Number.isFinite(rawVSeg) ? rawVSeg : 64));
     this.closedU = options.closedU ?? false;
     this.closedV = options.closedV ?? false;
     this.generateGeometryData();

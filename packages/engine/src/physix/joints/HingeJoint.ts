@@ -234,6 +234,7 @@ export class HingeJoint extends Joint {
   public solveVelocity(dt: number): void {
     if (!this.enabled || this.isBroken) return;
     if (this.isFullyAsleep) return;
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
 
     const rbA = this.bodyA.rigidBody;
     const rbB = this.bodyB ? this.bodyB.rigidBody : undefined;
@@ -278,7 +279,9 @@ export class HingeJoint extends Joint {
       const cz = axisA.x * axisB.y - axisA.y * axisB.x;
       const cU = u.x * cx + u.y * cy + u.z * cz;
 
-      const j = -(relVel + (BAUMGARTE / dt) * cU) / k;
+      // dcU/dt = -(omegaA - omegaB) . u = -relVel; Baumgarte target dcU/dt = -(BAUMGARTE / dt) * cU
+      // => target relVel = +(BAUMGARTE / dt) * cU.
+      const j = -(relVel - (BAUMGARTE / dt) * cU) / k;
       if (Math.abs(j) < ANGULAR_EPSILON) continue;
       this._applyAngularImpulse(u, j);
     }
@@ -322,7 +325,7 @@ export class HingeJoint extends Joint {
           // Impulse drives motorRel toward motorSpeed: j = (motorSpeed - motorRel) / k
           // increases motorRel by j*k (see _applyAngularImpulse convention).
           const dImpulse = (this.motorSpeed - motorRel) / k;
-          const maxImpulse = this.maxMotorTorque * dt;
+          const maxImpulse = Math.max(0, this.maxMotorTorque) * dt;
           let newMotorImpulse = this._motorImpulse + dImpulse;
           if (Number.isFinite(maxImpulse)) {
             newMotorImpulse = Math.max(-maxImpulse, Math.min(maxImpulse, newMotorImpulse));

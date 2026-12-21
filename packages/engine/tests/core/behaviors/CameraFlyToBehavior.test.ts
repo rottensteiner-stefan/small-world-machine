@@ -236,4 +236,34 @@ describe("CameraFlyToBehavior", () => {
     expect(camera.position.y).toBeCloseTo(4.0, 5);
     expect(camera.position.z).toBeCloseTo(0.0, 5);
   });
+
+  it("clone() clears active flight state and callbacks so cloning mid-flight cannot settle or cancel the original", async () => {
+    const camera = createCamera();
+    camera.position.set(0, 0, 0);
+    const behavior = new CameraFlyToBehavior();
+    camera.addBehavior(behavior);
+
+    const onComplete = vi.fn();
+    const onCancel = vi.fn();
+    const flight = behavior.flyTo({
+      position: new Vector3D(10, 0, 0),
+      target: new Vector3D(10, 0, -10),
+      duration: 1.0,
+      easing: Easing.linear,
+      onComplete,
+      onCancel,
+    });
+
+    const copy = behavior.clone();
+    expect(copy.isFlying).toBe(false);
+    copy.cancel();
+    copy.update(2.0);
+    expect(behavior.isFlying).toBe(true);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    behavior.update(1.0);
+    expect(await flight).toBe(true);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
 });

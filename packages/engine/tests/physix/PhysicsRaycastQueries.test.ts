@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Object3D } from "../../src/core/Object3D.js";
+import { RigidBody } from "../../src/physix/RigidBody.js";
 import { StaticCollider } from "../../src/physix/StaticCollider.js";
 import { BoundingBox } from "../../src/physix/BoundingBox.js";
 import { BoundingSphere } from "../../src/physix/BoundingSphere.js";
@@ -118,11 +119,13 @@ describe("Physics Raycast & Query API", () => {
       enemy.position.set(0, 0, 5);
       enemy.bounds = new BoundingSphere(enemy.position, 1.0);
       enemy.collisionLayer = 0b0100; // Layer 3 (Enemy)
+      enemy.rigidBody = new RigidBody(0);
 
       const terrain = new Object3D("Terrain");
       terrain.position.set(0, 0, 10);
       terrain.bounds = new BoundingBox(new Vector3D(-5, -5, 9), new Vector3D(5, 5, 11));
       terrain.collisionLayer = 0b0010; // Layer 2 (Terrain)
+      terrain.rigidBody = new RigidBody(0);
 
       scene.add(enemy, terrain);
       physics.step(scene, 1 / 60);

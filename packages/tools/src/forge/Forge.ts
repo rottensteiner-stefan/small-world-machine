@@ -112,9 +112,11 @@ export class Forge {
     return win;
   }
 
-  private _taskbarEl?: HTMLDivElement;
+  private _taskbarEl?: HTMLDivElement | undefined;
+  private _destroying: boolean = false;
 
   private _updateTaskbar(): void {
+    if (this._destroying) return;
     if (!this._taskbarEl) {
       this._taskbarEl = document.createElement("div");
       this._taskbarEl.className = "swf-taskbar";
@@ -150,10 +152,16 @@ export class Forge {
    * them holds -- see `ForgeWindow.destroy()`), this hub's own `keydown`/`paste` listeners, and
    * removes the overlay from the DOM. Call this when the owning engine instance is destroyed. */
   public destroy(): void {
+    this._destroying = true;
     for (const win of [...this._windows]) {
       win.destroy();
     }
     this._windows.length = 0;
+
+    if (this._taskbarEl) {
+      this._taskbarEl.remove();
+      this._taskbarEl = undefined;
+    }
 
     if (this._onKeyDown) {
       window.removeEventListener("keydown", this._onKeyDown);

@@ -4,11 +4,16 @@ import { TorusKnot } from "../src/TorusKnot.js";
 function assertNoNaN(geom: TorusKnot, name: string): void {
   const data = geom.getGeometryData();
   for (let i = 0; i < data.vertices.length; i++) {
-    expect(Number.isNaN(data.vertices[i]), `${name} vertex[${i}] is NaN`).toBe(false);
+    expect(Number.isFinite(data.vertices[i]), `${name} vertex[${i}] is not finite`).toBe(true);
   }
   if (data.normals) {
     for (let i = 0; i < data.normals.length; i++) {
-      expect(Number.isNaN(data.normals[i]), `${name} normal[${i}] is NaN`).toBe(false);
+      expect(Number.isFinite(data.normals[i]), `${name} normal[${i}] is not finite`).toBe(true);
+    }
+  }
+  if (data.indices) {
+    for (let i = 0; i < data.indices.length; i++) {
+      expect(Number.isInteger(data.indices[i]), `${name} index[${i}] is not an integer`).toBe(true);
     }
   }
 }
@@ -38,8 +43,46 @@ describe("TorusKnot", () => {
     assertNoNaN(knot, "TorusKnot(degenerate)");
   });
 
-  it("closes an unknotted loop when p=1, q=1", () => {
-    const knot = new TorusKnot({ p: 1, q: 1, tubularSegments: 32, radialSegments: 8 });
+  it("closes an unknotted loop when p=1, q=1 with outward-facing winding", () => {
+    const tubularSegments = 32;
+    const radialSegments = 8;
+    const cols = radialSegments + 1;
+    const knot = new TorusKnot({
+      p: 1,
+      q: 1,
+      radius: 1,
+      tube: 0.25,
+      tubularSegments,
+      radialSegments,
+    });
+    const data = knot.getGeometryData();
     assertNoNaN(knot, "TorusKnot(1,1)");
+
+    // Seam closure: final ring coincides with initial ring.
+    const lastOffset = tubularSegments * cols;
+    for (let j = 0; j < cols; j++) {
+      expect(data.vertices[(lastOffset + j) * 3]).toBeCloseTo(data.vertices[j * 3]!, 4);
+      expect(data.vertices[(lastOffset + j) * 3 + 1]).toBeCloseTo(data.vertices[j * 3 + 1]!, 4);
+      expect(data.vertices[(lastOffset + j) * 3 + 2]).toBeCloseTo(data.vertices[j * 3 + 2]!, 4);
+    }
+
+    // Outward winding: every vertex normal points away from the ring centerline.
+    expect(data.normals).toBeDefined();
+    if (!data.normals) return;
+    const normals = data.normals;
+    for (let i = 0; i <= tubularSegments; i++) {
+      const u = (i / tubularSegments) * Math.PI * 2;
+      const cx = (2 + Math.cos(u)) * 0.5 * Math.cos(u);
+      const cy = Math.sin(u) * 0.5;
+      const cz = (2 + Math.cos(u)) * 0.5 * Math.sin(u);
+      for (let j = 0; j <= radialSegments; j++) {
+        const idx = (i * cols + j) * 3;
+        const dx = data.vertices[idx]! - cx;
+        const dy = data.vertices[idx + 1]! - cy;
+        const dz = data.vertices[idx + 2]! - cz;
+        const dot = dx * normals[idx]! + dy * normals[idx + 1]! + dz * normals[idx + 2]!;
+        expect(dot).toBeGreaterThan(0);
+      }
+    }
   });
 });

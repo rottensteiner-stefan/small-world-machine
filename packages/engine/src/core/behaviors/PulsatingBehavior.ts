@@ -58,7 +58,8 @@ export class PulsatingBehavior extends Behavior {
     this._time += deltaTime;
 
     // Calculate phase based on the current duration, including the random offset
-    const phase = (this._time / this._currentDuration) * Math.PI * 2 + this._randomOffset;
+    const duration = Math.max(1e-4, this._currentDuration);
+    const phase = (this._time / duration) * Math.PI * 2 + this._randomOffset;
 
     // Sine wave from -1 to 1
     const sineVal = Math.sin(phase);

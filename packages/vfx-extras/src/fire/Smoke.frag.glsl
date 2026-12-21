@@ -118,7 +118,7 @@ void main() {
         vec3 den = smokeFbmGrad(v_uv * u_matParam3.x + vec2(offset));
         float rho = clamp(den.x * 1.2, 0.0, 1.0);
         vec3 normal3 = normalize(vec3(-den.y * u_matParam3.y, -den.z * u_matParam3.y, 1.0));
-        vec3 lightDir = normalize(u_matParam1.xyz);
+        vec3 lightDir = u_matParam1.xyz / max(length(u_matParam1.xyz), 1e-4);
         float ndl = max(dot(normal3, lightDir), 0.0);
         float shadow = 1.0 - smoothstep(0.25, 0.9, rho) * u_matParam2.y;
         float mu = dot(normal3, lightDir);

@@ -38,7 +38,10 @@ export class PointAttractorAffector extends BatchedAffector {
     const dy = this.center.y - arrays.positions[o + 1]!;
     const dz = this.center.z - arrays.positions[o + 2]!;
     const distSq = dx * dx + dy * dy + dz * dz;
-    const dist = Math.sqrt(distSq) || 0.001;
+    if (distSq === 0) {
+      return;
+    }
+    const dist = Math.sqrt(distSq);
 
     let forceMag: number;
     if (this.plummer) {

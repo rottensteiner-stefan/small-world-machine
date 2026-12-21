@@ -71,4 +71,17 @@ LUT_1D_SIZE 1024
 `;
     expect(() => CubeLutParser.parse(oneD)).toThrow("1D LUTs (LUT_1D_SIZE) are not supported");
   });
+
+  it("rejects oversized LUT_3D_SIZE, non-finite DOMAIN_MIN/MAX, and invalid RGB triplets", () => {
+    expect(() => CubeLutParser.parse("LUT_3D_SIZE 9999\n")).toThrow(/invalid LUT_3D_SIZE/);
+    expect(() =>
+      CubeLutParser.parse("LUT_3D_SIZE 2\nDOMAIN_MIN 0 NaN 0\n" + "0 0 0\n".repeat(8)),
+    ).toThrow(/non-finite DOMAIN_MIN/);
+    expect(() =>
+      CubeLutParser.parse("LUT_3D_SIZE 2\nDOMAIN_MAX 1 Inf 1\n" + "0 0 0\n".repeat(8)),
+    ).toThrow(/non-finite DOMAIN_MAX/);
+    expect(() => CubeLutParser.parse("LUT_3D_SIZE 2\n0 0 NaN\n" + "0 0 0\n".repeat(7))).toThrow(
+      /invalid RGB entry/,
+    );
+  });
 });

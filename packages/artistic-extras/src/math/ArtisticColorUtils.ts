@@ -48,7 +48,7 @@ export class ArtisticColorUtils {
       return [v, v, v];
     }
 
-    const hScaled = (h % 1) * 6;
+    const hScaled = ArtisticColorUtils._wrapHue(h) * 6;
     const i = Math.floor(hScaled);
     const f = hScaled - i;
     const p = v * (1 - s);
@@ -76,7 +76,7 @@ export class ArtisticColorUtils {
    * The result is in [0, 0.5].
    */
   public static hueDistance(h1: number, h2: number): number {
-    const diff = Math.abs((h1 % 1) - (h2 % 1));
+    const diff = Math.abs(ArtisticColorUtils._wrapHue(h1) - ArtisticColorUtils._wrapHue(h2));
     return Math.min(diff, 1.0 - diff);
   }
 
@@ -99,6 +99,10 @@ export class ArtisticColorUtils {
     const g = Array.isArray(color) ? color[1] : color.g;
     const b = Array.isArray(color) ? color[2] : color.b;
 
+    if (!Number.isFinite(tolerance) || tolerance <= 0) {
+      return 0;
+    }
+
     const hsv = this.rgbToHsv(r, g, b);
     const dist = this.hueDistance(hsv.h, targetHue);
     return (
@@ -119,7 +123,8 @@ export class ArtisticColorUtils {
     luma: number,
     rustStrength: number = 0.75,
   ): [number, number, number] {
-    const l = Math.max(0, Math.min(1, luma));
+    const l = Number.isFinite(luma) ? Math.max(0, Math.min(1, luma)) : 0;
+    const rustAmt = Number.isFinite(rustStrength) ? Math.max(0, Math.min(1, rustStrength)) : 0;
     const rust: [number, number, number] = [0.38, 0.22, 0.12];
     const steel: [number, number, number] = [0.52, 0.56, 0.6];
     const zinc: [number, number, number] = [0.88, 0.9, 0.94];
@@ -128,15 +133,26 @@ export class ArtisticColorUtils {
 
     const out: [number, number, number] = [0, 0, 0];
     for (let c = 0; c < 3; c++) {
-      const rustShadow = rust[c]! * rustStrength + l * 0.6 * (1 - rustStrength);
+      const rustShadow = rust[c]! * rustAmt + l * 0.6 * (1 - rustAmt);
       const mid = rustShadow + (steel[c]! * l - rustShadow) * tMid;
       out[c] = mid + (zinc[c]! * l - mid) * tHigh;
     }
     return out;
   }
 
+  /** Normalizes any finite hue onto `[0, 1)`, including negative angles. */
+  private static _wrapHue(h: number): number {
+    return Number.isFinite(h) ? ((h % 1) + 1) % 1 : 0;
+  }
+
   /** GLSL/WGSL `smoothstep` incl. the reversed-edge case used by the hue mask. */
   private static _smoothstep(e0: number, e1: number, x: number): number {
+    if (!Number.isFinite(e0) || !Number.isFinite(e1) || !Number.isFinite(x)) {
+      return 0;
+    }
+    if (e0 === e1) {
+      return x >= e1 ? 1 : 0;
+    }
     const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
     return t * t * (3 - 2 * t);
   }

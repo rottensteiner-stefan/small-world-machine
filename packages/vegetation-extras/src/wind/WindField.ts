@@ -106,7 +106,7 @@ export class WindField {
   /** Sets the downwind direction. A zero vector keeps the previous direction. */
   public setDirection(x: number, z: number): void {
     const len = Math.hypot(x, z);
-    if (len < WindField._EPS) {
+    if (!Number.isFinite(len) || len < WindField._EPS) {
       return;
     }
     this._dirX = x / len;
@@ -115,6 +115,9 @@ export class WindField {
 
   /** Advances gusts and flutter by `deltaTime` seconds and rewrites `uniforms`. Allocation-free. */
   public update(deltaTime: number): void {
+    if (!Number.isFinite(deltaTime)) {
+      return;
+    }
     const length = Math.max(this.gustLength, WindField._MIN_LENGTH);
     this._scroll = WindField._wrap(
       this._scroll + (this.speed * deltaTime) / length,
@@ -163,7 +166,7 @@ export class WindField {
     const flutter = u[9]! * (WindField._FLUTTER_FLOOR + g);
     const alongLean = u[4]! + u[5]! * g + flutter * Math.sin(phase);
     const crossLean = WindField._CROSS_FLUTTER * flutter * Math.cos(phase);
-    const scale = profile * (1 - shelter);
+    const scale = profile * (1 - WindField._saturate(shelter));
     const lx = (dirX * alongLean - dirZ * crossLean) * scale;
     const lz = (dirZ * alongLean + dirX * crossLean) * scale;
     const clamp = Math.min(1, u[12]! / Math.max(Math.hypot(lx, lz), WindField._EPS));
@@ -175,7 +178,9 @@ export class WindField {
   private _writeUniforms(): void {
     const u = this.uniforms;
     const length = Math.max(this.gustLength, WindField._MIN_LENGTH);
-    const calm = Math.min(Math.max(this.calm, 0), WindField._MAX_CALM);
+    const calm = Number.isFinite(this.calm)
+      ? Math.min(Math.max(this.calm, 0), WindField._MAX_CALM)
+      : 0.35;
     u[0] = this._dirX;
     u[1] = this._dirZ;
     u[2] = this._scroll;
@@ -188,7 +193,7 @@ export class WindField {
     u[9] = this.flutterStrength;
     u[10] = 1 / Math.max(this.boundaryHeight, WindField._MIN_LENGTH);
     u[11] = this.groundFactor;
-    u[12] = this.maxLean;
+    u[12] = Number.isFinite(this.maxLean) ? Math.max(0, this.maxLean) : 0;
     u[13] = 1 / (1 - calm);
     u[14] = 0;
     u[15] = 0;

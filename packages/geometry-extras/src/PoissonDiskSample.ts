@@ -33,7 +33,16 @@ export function poissonDiskSample(options: PoissonDiskSampleOptions = {}): Vec3L
     maxAttempts = 30,
   } = options;
 
-  const r: number = Math.max(0.000001, minDistance);
+  if (bounds.max.x < bounds.min.x || bounds.max.y < bounds.min.y || bounds.max.z < bounds.min.z) {
+    throw new Error("[poissonDiskSample] Invalid bounds: min must be <= max on every axis");
+  }
+
+  const safeMinDist: number = Number.isFinite(minDistance) ? minDistance : 0.3;
+  const r: number = Math.max(0.000001, safeMinDist);
+  const safeMaxAttempts: number = Math.max(
+    0,
+    Math.floor(Number.isFinite(maxAttempts) ? maxAttempts : 30),
+  );
   const rng: () => number = mulberry32(seed);
   const cellSize: number = r / Math.sqrt(3);
 
@@ -98,7 +107,7 @@ export function poissonDiskSample(options: PoissonDiskSampleOptions = {}): Vec3L
     const origin: Vec3Like = samples[activeIndex]!;
 
     let placed: boolean = false;
-    for (let attempt: number = 0; attempt < maxAttempts; attempt++) {
+    for (let attempt: number = 0; attempt < safeMaxAttempts; attempt++) {
       const theta: number = Math.acos(2 * rng() - 1);
       const phi: number = rng() * Math.PI * 2;
       const radius: number = r * (1 + rng());

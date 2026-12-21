@@ -204,7 +204,7 @@ export class PhysicsBroadphase {
     // 2. Clean up removed proxies (skip Map iterator allocation when no collider was removed)
     if (this._proxies.size > activeWithBounds) {
       for (const [collider, proxy] of this._proxies.entries()) {
-        if (!this._activeColliders.has(collider)) {
+        if (!this._activeColliders.has(collider) || !collider.bounds) {
           if (proxy.inTree && this._tree) {
             this._tree.remove(collider);
           }
@@ -236,6 +236,7 @@ export class PhysicsBroadphase {
         if (!this._tree) {
           this._scratchRootBox.min.copyFrom(this._worldMin);
           this._scratchRootBox.max.copyFrom(this._worldMax);
+          this._scratchRootBox.center.copyFrom(this._worldMin).add(this._worldMax).scale(0.5);
           this._tree = new Octree(this._scratchRootBox);
         } else if (this.skippedCount === 0) {
           this._tree.root.bounds.min.copyFrom(this._worldMin);
@@ -280,7 +281,7 @@ export class PhysicsBroadphase {
     for (let i = 0; i < allColliders.length; i++) {
       const collider = allColliders[i]!;
       const proxy = this._proxies.get(collider);
-      if (!collider.bounds || (proxy && !proxy.inTree)) {
+      if (collider.bounds && proxy && !proxy.inTree) {
         fallback[fallbackCount++] = collider;
       }
     }

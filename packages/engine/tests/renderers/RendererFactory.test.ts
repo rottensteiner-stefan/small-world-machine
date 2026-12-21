@@ -1,5 +1,5 @@
 import "../../src/index.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RendererFactory } from "../../src/renderers/RendererFactory.js";
 import { RendererType } from "../../src/enums/index.js";
 import { DeviceFeature, DeviceCaps } from "../../src/core/DeviceCaps.js";
@@ -31,6 +31,15 @@ function makeMockContext(features: {
 
 describe("RendererFactory Fallback Cascade (BLK-R5)", () => {
   const dummyCanvas = {} as HTMLCanvasElement;
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("cascades WebGPU -> WebGL2 -> WebGL1 when WebGPU is unsupported and WebGL2 init throws", async () => {
     const context = makeMockContext({ webgpu: false, webgl2: true, webgl1: true });

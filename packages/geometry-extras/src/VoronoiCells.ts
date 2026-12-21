@@ -49,9 +49,9 @@ const EPS: number = 0.0000001;
  * @returns A function producing floats in [0, 1).
  */
 export function mulberry32(seed: number): () => number {
-  let a: number = seed;
+  let a: number = seed | 0;
   return (): number => {
-    a += 0x6d2b79f5;
+    a = (a + 0x6d2b79f5) | 0;
     let t: number = a;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
@@ -169,7 +169,9 @@ function clipPolyhedron(
       const dNext: number = dists[(i + 1) % n]!;
       const currInside: boolean = dCurr <= EPS;
 
-      if (currInside) newFace.push(curr);
+      if (currInside && (0 === newFace.length || !isClose(newFace[newFace.length - 1]!, curr))) {
+        newFace.push(curr);
+      }
 
       if (currInside !== dNext <= EPS) {
         const denom: number = dCurr - dNext;
@@ -179,13 +181,18 @@ function clipPolyhedron(
           y: curr.y + t * (next.y - curr.y),
           z: curr.z + t * (next.z - curr.z),
         };
-        newFace.push(p);
+        if (0 === newFace.length || !isClose(newFace[newFace.length - 1]!, p)) {
+          newFace.push(p);
+        }
         crossings.push(p);
       }
     }
 
+    if (newFace.length > 2 && isClose(newFace[0]!, newFace[newFace.length - 1]!)) newFace.pop();
     if (newFace.length >= 3) newFaces.push(newFace);
-    if (2 === crossings.length) capSegments.push([crossings[0]!, crossings[1]!]);
+    if (2 === crossings.length && !isClose(crossings[0]!, crossings[1]!)) {
+      capSegments.push([crossings[0]!, crossings[1]!]);
+    }
   }
 
   if (0 === newFaces.length) return null;
@@ -306,8 +313,9 @@ export function computeCellFaces(
       z: (seedPoint.z + other.z) / 2 + shift * planeNormal.z,
     };
 
-    const planeDistFromSeed: number = Math.abs(dot(subtract(planePoint, seedPoint), planeNormal));
-    if (planeDistFromSeed >= currentRadius - EPS) continue;
+    const signedPlaneDist: number = dot(subtract(planePoint, seedPoint), planeNormal);
+    if (signedPlaneDist >= currentRadius - EPS) continue;
+    if (signedPlaneDist < -currentRadius - EPS) return null;
 
     faces = clipPolyhedron(faces, planePoint, planeNormal);
     if (null !== faces) currentRadius = maxDistanceFromPoint(faces, seedPoint);
@@ -380,17 +388,25 @@ export class VoronoiCells extends AbstractGeometry {
 
     this.bounds = bounds;
     this.weights = weights;
-    this.cellPadding = Math.min(1, Math.max(0.01, cellPadding));
+    this.cellPadding = Math.min(
+      1,
+      Math.max(0.01, Number.isFinite(cellPadding) ? cellPadding : 0.9),
+    );
 
+    const safePointCount: number = Math.max(
+      2,
+      Math.floor(Number.isFinite(pointCount) ? pointCount : 12),
+    );
     const initialPoints: Vec3Like[] =
       undefined !== points
         ? points.map((p) => ({ x: p.x, y: p.y, z: p.z }))
-        : this._generatePoints(Math.max(2, Math.floor(pointCount)), bounds, seed);
+        : this._generatePoints(safePointCount, bounds, seed);
 
+    const safeRelax: number = Number.isFinite(relaxationIterations)
+      ? Math.floor(relaxationIterations)
+      : 0;
     this.points =
-      relaxationIterations > 0
-        ? relaxPoints(initialPoints, bounds, Math.floor(relaxationIterations), weights)
-        : initialPoints;
+      safeRelax > 0 ? relaxPoints(initialPoints, bounds, safeRelax, weights) : initialPoints;
 
     this.generateGeometryData();
   }

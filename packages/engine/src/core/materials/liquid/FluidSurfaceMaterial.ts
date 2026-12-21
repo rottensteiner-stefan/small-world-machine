@@ -288,9 +288,10 @@ export class FluidSurfaceMaterial extends AbstractMaterial {
     // E4-B: world-anchored quantities are pre-scaled by domainScale -- per-meter wave frequency
     // MULTIPLIES, world-meter wave amplitude DIVIDES. domainScale 1.0 is a numeric identity, so
     // every default lane here is byte-identical to the pre-E4-B values.
+    const ds = Number.isFinite(this.domainScale) && this.domainScale > 0 ? this.domainScale : 1.0;
     const p4 = this._matParam4;
-    p4[0] = (3.0 / (1.0 + this.viscosity * 0.1)) * this.domainScale;
-    p4[1] = (this.waveAmplitude ?? 0.03 + this.viscosity * 0.006) / this.domainScale;
+    p4[0] = (3.0 / Math.max(1e-4, 1.0 + this.viscosity * 0.1)) * ds;
+    p4[1] = (this.waveAmplitude ?? 0.03 + this.viscosity * 0.006) / ds;
     p4[2] = 0;
     p4[3] = 0;
 
@@ -299,8 +300,8 @@ export class FluidSurfaceMaterial extends AbstractMaterial {
     // (world-XZ noise texel frequency) MULTIPLY by domainScale. The two raw dimensionless look
     // scalars (alpha floor, rim exponent) are scale-fixed.
     const p5 = this._matParam5;
-    p5[0] = 0.5 * this.domainScale;
-    p5[1] = 1.0 / this.domainScale;
+    p5[0] = 0.5 * ds;
+    p5[1] = 1.0 / ds;
     p5[2] = 0.25;
     p5[3] = 3.0;
 
@@ -313,7 +314,7 @@ export class FluidSurfaceMaterial extends AbstractMaterial {
 
     texs["u_diffuseMap"] = this.noiseMap;
     texs["u_reflectionMap"] = this.reflectionMap;
-    if (this.normalMap) texs["u_normalMap"] = this.normalMap;
+    texs["u_normalMap"] = this.normalMap;
 
     // An opaque, vertex-displaced surface must not enter the WebGPU depth pre-pass: that pass
     // draws it with the flat shared DepthMaterial (no wave displacement), so the displaced

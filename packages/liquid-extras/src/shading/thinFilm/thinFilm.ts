@@ -35,12 +35,17 @@ vec3 oilFilmThinFilm(float cosTheta1, float thicknessNorm, float strength) {
     const float thicknessMinNm = 100.0;
     const float thicknessMaxNm = 400.0;
 
-    float sinTheta1Sq = 1.0 - cosTheta1 * cosTheta1;
+    float c1 = clamp(cosTheta1, 0.0, 1.0);
+    float sinTheta1Sq = 1.0 - c1 * c1;
     float sinTheta2Sq = sinTheta1Sq / (iridescenceIor * iridescenceIor); // Snell's law
     float cosTheta2 = sqrt(max(1.0 - sinTheta2Sq, 0.0));
 
-    float r1 = filmF0 + (1.0 - filmF0) * pow(1.0 - cosTheta1, 5.0);
-    float r2 = baseF0 + (1.0 - baseF0) * pow(1.0 - cosTheta2, 5.0);
+    float om1 = 1.0 - c1;
+    float om1Sq = om1 * om1;
+    float om2 = 1.0 - cosTheta2;
+    float om2Sq = om2 * om2;
+    float r1 = filmF0 + (1.0 - filmF0) * (om1Sq * om1Sq * om1);
+    float r2 = baseF0 + (1.0 - baseF0) * (om2Sq * om2Sq * om2);
     float crossTerm = 2.0 * sqrt(max(r1 * r2, 0.0));
 
     float thicknessNm = mix(thicknessMinNm, thicknessMaxNm, clamp(thicknessNorm, 0.0, 1.0));
@@ -74,12 +79,17 @@ fn oilFilmThinFilm(cosTheta1: f32, thicknessNorm: f32, strength: f32) -> vec3<f3
     let thicknessMinNm = 100.0;
     let thicknessMaxNm = 400.0;
 
-    let sinTheta1Sq = 1.0 - cosTheta1 * cosTheta1;
+    let c1 = clamp(cosTheta1, 0.0, 1.0);
+    let sinTheta1Sq = 1.0 - c1 * c1;
     let sinTheta2Sq = sinTheta1Sq / (iridescenceIor * iridescenceIor); // Snell's law
     let cosTheta2 = sqrt(max(1.0 - sinTheta2Sq, 0.0));
 
-    let r1 = filmF0 + (1.0 - filmF0) * pow(1.0 - cosTheta1, 5.0);
-    let r2 = baseF0 + (1.0 - baseF0) * pow(1.0 - cosTheta2, 5.0);
+    let om1 = 1.0 - c1;
+    let om1Sq = om1 * om1;
+    let om2 = 1.0 - cosTheta2;
+    let om2Sq = om2 * om2;
+    let r1 = filmF0 + (1.0 - filmF0) * (om1Sq * om1Sq * om1);
+    let r2 = baseF0 + (1.0 - baseF0) * (om2Sq * om2Sq * om2);
     let crossTerm = 2.0 * sqrt(max(r1 * r2, 0.0));
 
     let thicknessNm = mix(thicknessMinNm, thicknessMaxNm, clamp(thicknessNorm, 0.0, 1.0));

@@ -28,10 +28,10 @@ export class HttpAssetSource implements IAssetSource {
       base += "/";
     }
     this._baseUrl = base;
-    this._knownFiles = new Set(
-      (options.knownFiles ?? []).map((f) => options.security?.sanitizePath(f) ?? f),
-    );
     this._security = options.security ?? new SecurityValidator();
+    this._knownFiles = new Set(
+      (options.knownFiles ?? []).map((f) => this._security.sanitizePath(f)),
+    );
   }
 
   public get baseUrl(): string {

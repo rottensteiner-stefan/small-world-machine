@@ -67,4 +67,27 @@ describe("SubEmitter lifecycle", () => {
     expect(sub.flush()).toBe(12);
     expect(seen.size).toBe(1);
   });
+
+  it("floors fractional maxEventsPerFrame, defaults NaN, and rejects NaN collision speeds and out-of-bounds death slots", () => {
+    const source = new ParticleSystem({ capacity: 4 });
+    const target = new ParticleSystem({ capacity: 16 });
+    const frac = new SubEmitter({ source, target, maxEventsPerFrame: 2.9, burstCount: 1.7 });
+    expect(frac.maxEventsPerFrame).toBe(2);
+    expect(frac.burstCount).toBe(1);
+    frac.recordDeath(-1);
+    frac.recordDeath(99);
+    frac.recordCollision(0, 0, 0, 0, 1, 0, Number.NaN);
+    expect(frac.queuedEventCount).toBe(0);
+    frac.dispose();
+
+    const nan = new SubEmitter({
+      source,
+      target,
+      maxEventsPerFrame: Number.NaN,
+      burstCount: Number.NaN,
+    });
+    expect(nan.maxEventsPerFrame).toBe(256);
+    expect(nan.burstCount).toBe(3);
+    nan.dispose();
+  });
 });

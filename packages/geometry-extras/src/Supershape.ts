@@ -52,17 +52,21 @@ const MIN_EXPONENT: number = 0.000001;
  * @param params The user-supplied profile parameters.
  * @returns Fully resolved parameters, clamped to avoid division-by-zero.
  */
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
 function resolveSuperformulaParams(
   params: SuperformulaParams | undefined,
 ): ResolvedSuperformulaParams {
   const { m = 6, n1 = 1, n2 = 1, n3 = 1, a = 1, b = 1 } = params ?? {};
   return {
-    m,
-    n1: Math.max(MIN_EXPONENT, Math.abs(n1)),
-    n2,
-    n3,
-    a: Math.max(MIN_EXPONENT, Math.abs(a)),
-    b: Math.max(MIN_EXPONENT, Math.abs(b)),
+    m: finiteOr(m, 6),
+    n1: Math.max(MIN_EXPONENT, Math.abs(finiteOr(n1, 1))),
+    n2: finiteOr(n2, 1),
+    n3: finiteOr(n3, 1),
+    a: Math.max(MIN_EXPONENT, Math.abs(finiteOr(a, 1))),
+    b: Math.max(MIN_EXPONENT, Math.abs(finiteOr(b, 1))),
   };
 }
 
@@ -76,8 +80,9 @@ function superformulaRadius(angle: number, p: ResolvedSuperformulaParams): numbe
   const t1: number = Math.abs(Math.cos((p.m * angle) / 4) / p.a);
   const t2: number = Math.abs(Math.sin((p.m * angle) / 4) / p.b);
   const sum: number = Math.pow(t1, p.n2) + Math.pow(t2, p.n3);
-  if (0 === sum) return 0;
-  return Math.pow(sum, -1 / p.n1);
+  if (0 === sum || !Number.isFinite(sum)) return 0;
+  const r: number = Math.pow(sum, -1 / p.n1);
+  return Number.isFinite(r) ? r : 0;
 }
 
 /**
@@ -113,9 +118,9 @@ export class Supershape extends AbstractGeometry {
       longitude,
       latitude,
     } = options;
-    this.radius = Math.max(0, radius);
-    this.longitudeSegments = Math.max(3, Math.floor(longitudeSegments));
-    this.latitudeSegments = Math.max(2, Math.floor(latitudeSegments));
+    this.radius = Math.max(0, finiteOr(radius, 1));
+    this.longitudeSegments = Math.max(3, Math.floor(finiteOr(longitudeSegments, 64)));
+    this.latitudeSegments = Math.max(2, Math.floor(finiteOr(latitudeSegments, 32)));
     this.longitude = longitude ?? {};
     this.latitude = latitude ?? { m: 3 };
     this._resolvedLongitude = resolveSuperformulaParams(this.longitude);

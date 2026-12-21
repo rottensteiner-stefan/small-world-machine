@@ -36,8 +36,7 @@ describe("C2 ParticleLightPool (LIGHTPOOL-BUDGET-BOUND)", () => {
     try {
       // Enough frames to fully fade in every claimed slot.
       for (let f = 0; f < 40; f++) pool.update(0.016);
-      expect(pool.activeCount).toBeGreaterThan(0);
-      expect(pool.activeCount).toBeLessThanOrEqual(MAX_POOL_LIGHTS);
+      expect(pool.activeCount).toBe(MAX_POOL_LIGHTS);
       // The scene graph must never grow beyond the preallocated pool either.
       expect(poolLights(root).length).toBe(MAX_POOL_LIGHTS);
     } finally {
@@ -51,8 +50,7 @@ describe("C2 ParticleLightPool (LIGHTPOOL-BUDGET-BOUND)", () => {
     const pool = new ParticleLightPool(system, root, { maxActive: 3, fadeTime: 0.05 });
     try {
       for (let f = 0; f < 40; f++) pool.update(0.016);
-      expect(pool.activeCount).toBeGreaterThan(0);
-      expect(pool.activeCount).toBeLessThanOrEqual(3);
+      expect(pool.activeCount).toBe(3);
       expect(poolLights(root).length).toBe(MAX_POOL_LIGHTS); // pool stays 8, only 3 lit
     } finally {
       pool.dispose();
@@ -155,5 +153,25 @@ describe("C2 ParticleLightPool (LIGHTPOOL-FADE-ENVELOPE)", () => {
       pool.dispose();
     }
     expect(allocs!.total).toBe(0);
+  });
+
+  it("guards NaN maxActive and ignores negative or non-finite deltaTime", () => {
+    const root = new Object3D("root");
+    const system = hotSystem(8, 2);
+    const pool = new ParticleLightPool(system, root, { maxActive: Number.NaN, fadeTime: 0.1 });
+    try {
+      expect(pool.maxActive).toBe(MAX_POOL_LIGHTS);
+      pool.update(0.05);
+      const light = poolLights(root)[0]!;
+      const intensity = light.intensity;
+      const posX = light.position.x;
+      pool.update(-1);
+      pool.update(Number.NaN);
+      expect(light.intensity).toBe(intensity);
+      expect(light.position.x).toBe(posX);
+      expect(Number.isFinite(light.intensity)).toBe(true);
+    } finally {
+      pool.dispose();
+    }
   });
 });

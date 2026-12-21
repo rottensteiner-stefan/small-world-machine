@@ -255,6 +255,9 @@ export class CameraFlyToBehavior extends Behavior<CameraInterfaceData> {
     const copy = super.clone() as CameraFlyToBehavior;
     copy._isFlying = false;
     copy._elapsed = 0;
+    copy._activeResolve = undefined;
+    copy._onComplete = undefined;
+    copy._onCancel = undefined;
     return copy;
   }
 }

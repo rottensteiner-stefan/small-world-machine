@@ -53,12 +53,18 @@ export class TorusKnot extends AbstractGeometry {
       tubularSegments = 128,
       radialSegments = 12,
     } = options;
-    this.radius = Math.max(0, radius);
-    this.tube = Math.max(0, tube);
-    this.p = Math.max(1, Math.floor(Math.abs(p)));
-    this.q = Math.max(1, Math.floor(Math.abs(q)));
-    this.tubularSegments = Math.max(3, Math.floor(tubularSegments));
-    this.radialSegments = Math.max(3, Math.floor(radialSegments));
+    this.radius = Math.max(0, Number.isFinite(radius) ? radius : 1);
+    this.tube = Math.max(0, Number.isFinite(tube) ? tube : 0.3);
+    this.p = Math.max(1, Math.floor(Math.abs(Number.isFinite(p) ? p : 2)));
+    this.q = Math.max(1, Math.floor(Math.abs(Number.isFinite(q) ? q : 3)));
+    this.tubularSegments = Math.max(
+      3,
+      Math.floor(Number.isFinite(tubularSegments) ? tubularSegments : 128),
+    );
+    this.radialSegments = Math.max(
+      3,
+      Math.floor(Number.isFinite(radialSegments) ? radialSegments : 12),
+    );
     this.generateGeometryData();
   }
 
@@ -151,8 +157,8 @@ export class TorusKnot extends AbstractGeometry {
         const b: number = (i + 1) * cols + j;
         const c: number = (i + 1) * cols + j + 1;
         const d: number = i * cols + j + 1;
-        idx.push(a, b, d);
-        idx.push(b, c, d);
+        idx.push(a, d, b);
+        idx.push(b, d, c);
       }
     }
 

@@ -9,9 +9,10 @@ const RAW_SUFFIX_RE = /\.(wgsl|glsl|vert\.glsl|frag\.glsl|glsl100|vs\.glsl|fs\.g
 export function resolve(specifier, context, nextResolve) {
   const m = RAW_SUFFIX_RE.exec(specifier);
   if (m) {
-    const url = pathToFileURL(
-      path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier.replace(/\?raw$/, "")),
-    ).href;
+    const url =
+      pathToFileURL(
+        path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier.replace(/\?raw$/, "")),
+      ).href + "?raw";
     return { url, shortCircuit: true, format: "module" };
   }
   return nextResolve(specifier, context);

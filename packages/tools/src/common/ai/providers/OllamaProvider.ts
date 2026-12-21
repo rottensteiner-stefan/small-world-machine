@@ -67,6 +67,7 @@ export class OllamaProvider extends HttpVisionProvider {
   }
 
   protected _parseResponse(data: unknown): string {
+    if (!data || typeof data !== "object") return "";
     return (data as OllamaResponse).message?.content || "";
   }
 
@@ -75,6 +76,7 @@ export class OllamaProvider extends HttpVisionProvider {
   }
 
   protected override _parseModels(data: unknown): string[] {
+    if (!data || typeof data !== "object") return [];
     return ((data as OllamaTagsResponse).models ?? []).map((m) => m.name);
   }
 

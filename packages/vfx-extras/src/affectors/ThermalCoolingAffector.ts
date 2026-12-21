@@ -57,7 +57,8 @@ export class ThermalCoolingAffector extends BatchedAffector {
     arrays.heats[index] = Math.max(0, Math.min(this.maxHeat, arrays.heats[index]!));
 
     if (this.updateColor) {
-      const t = Math.min(1.0, arrays.heats[index]! / (this.maxHeat * 0.8));
+      const denom = this.maxHeat * 0.8;
+      const t = denom > 0 ? Math.min(1.0, arrays.heats[index]! / denom) : 0;
       const c = this._heatColor;
       Color.blackbody(t, c);
       const o4 = index * 4;

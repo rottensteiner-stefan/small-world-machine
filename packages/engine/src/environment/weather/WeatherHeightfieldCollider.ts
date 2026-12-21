@@ -121,12 +121,12 @@ export class WeatherHeightfieldCollider {
     const fx = (worldX - this._originX) / cell - 0.5;
     const fz = (worldZ - this._originZ) / cell - 0.5;
     const last = res - 1;
-    const cx0 = clampTo(fx, 0, last - 1);
-    const cz0 = clampTo(fz, 0, last - 1);
-    const x0 = Math.floor(cx0);
-    const z0 = Math.floor(cz0);
-    const tx = Math.min(Math.max(cx0 - x0, 0), 1);
-    const tz = Math.min(Math.max(cz0 - z0, 0), 1);
+    const cx = clampTo(fx, 0, last);
+    const cz = clampTo(fz, 0, last);
+    const x0 = Math.min(Math.floor(cx), last - 1);
+    const z0 = Math.min(Math.floor(cz), last - 1);
+    const tx = Math.min(Math.max(cx - x0, 0), 1);
+    const tz = Math.min(Math.max(cz - z0, 0), 1);
 
     const h = this._heights;
     const a = h[z0 * res + x0]!;

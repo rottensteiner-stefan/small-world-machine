@@ -45,6 +45,14 @@ describe("Color", () => {
     const hex8 = Color.fromHex("#0000FF80");
     expect(hex8.b).toBe(1);
     expect(hex8.a).toBeCloseTo(0.502, 2);
+
+    const zeroAlpha8 = Color.fromHex("#0000FF00");
+    expect(zeroAlpha8.b).toBe(1);
+    expect(zeroAlpha8.a).toBe(0);
+
+    const zeroAlpha4 = Color.fromHex("#0F00");
+    expect(zeroAlpha4.g).toBe(1);
+    expect(zeroAlpha4.a).toBe(0);
   });
 
   it("parses named colors from ColorNames", () => {
@@ -89,6 +97,7 @@ describe("Color", () => {
     const c = new Color(1, 0.5, 0, 1);
     expect(c.toHex()).toBe("#FF8000");
     expect(c.toHex(true)).toBe("#FF8000FF");
+    expect(new Color(2.5, -0.2, NaN, 1.5).toHex(true)).toBe("#FF0000FF");
 
     expect(c.toArray()).toEqual([1, 0.5, 0, 1]);
 

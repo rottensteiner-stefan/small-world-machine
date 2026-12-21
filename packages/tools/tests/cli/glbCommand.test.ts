@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Object3D, StandardMaterial, Cube, WorldWriter } from "@small-world-machine/engine";
@@ -52,5 +52,30 @@ describe("swm glb CLI", () => {
     const code = await runSwm(["glb"], cap.io);
     expect(code).toBe(1);
     expect(cap.err.some((l) => l.includes("missing"))).toBe(true);
+  });
+
+  it("refuses external buffer URIs escaping the input directory (including sibling prefix)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "swm-glb-sec-"));
+    try {
+      const inDir = join(root, "asset");
+      const siblingDir = join(root, "asset-secret");
+      mkdirSync(inDir, { recursive: true });
+      mkdirSync(siblingDir, { recursive: true });
+      writeFileSync(join(siblingDir, "leak.bin"), new Uint8Array([1, 2, 3, 4]));
+
+      const inPath = join(inDir, "evil.gltf");
+      const evilDoc = {
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: 4, uri: "../asset-secret/leak.bin" }],
+      };
+      writeFileSync(inPath, JSON.stringify(evilDoc), "utf8");
+
+      const cap = captureIo();
+      const code = await runSwm(["glb", inPath, join(inDir, "out.glb")], cap.io);
+      expect(code).toBe(1);
+      expect(cap.err.join("\n")).toContain("Refusing external URI outside input directory");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -237,4 +237,44 @@ describe("ParticleMeshRenderer after ParticleSystem.clear()", () => {
     // Typical trig-free p50 is ~0.25-0.6ms; keep generous 10ms ceiling for heavily loaded CI workers
     expect(p50).toBeLessThan(10);
   });
+
+  it("culls NaN alpha, handles enableColorBuffer: false, and keeps colinear velocityStretched basis orthonormal", () => {
+    const system = new ParticleSystem({ capacity: 3 });
+    const renderer = new ParticleMeshRenderer({
+      system,
+      material: new BasicMaterial(),
+      billboard: "velocityStretched",
+      enableColorBuffer: false,
+    });
+    expect(renderer.mesh.instanceData).toBeUndefined();
+
+    // Slot 0: NaN alpha must be skipped rather than poisoning instanceMatrices.
+    system.emit({ position: new Vector3D(1, 2, 3), alpha: Number.NaN, size: 1 });
+    // Slot 1: velocity strictly parallel to camera line-of-sight (+Z) exercises fallback basis.
+    system.emit({
+      position: new Vector3D(0, 0, 0),
+      velocity: new Vector3D(0, 0, 5),
+      alpha: 1,
+      size: 1,
+    });
+    // Slot 2: vertical velocity strictly parallel to camera line-of-sight (+Y) exercises secondary fallback.
+    system.emit({
+      position: new Vector3D(0, -10, 10),
+      velocity: new Vector3D(0, 5, 0),
+      alpha: 1,
+      size: 1,
+    });
+
+    renderer.sync(new Vector3D(0, 0, 10));
+    expect(renderer.mesh.instanceCount).toBe(2);
+    const m = renderer.mesh.instanceMatrices;
+    for (let i = 0; i < 32; i++) {
+      expect(Number.isFinite(m[i]!)).toBe(true);
+    }
+    expect(Math.hypot(m[0]!, m[1]!, m[2]!)).toBeCloseTo(1, 5);
+    expect(Math.hypot(m[8]!, m[9]!, m[10]!)).toBeCloseTo(1, 5);
+    // Slot 2 (offset 16): secondary fallback basis (+Y parallel to toCam) must also be orthonormal.
+    expect(Math.hypot(m[16]!, m[17]!, m[18]!)).toBeCloseTo(1, 5);
+    expect(Math.hypot(m[24]!, m[25]!, m[26]!)).toBeCloseTo(1, 5);
+  });
 });

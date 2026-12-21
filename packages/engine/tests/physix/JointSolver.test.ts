@@ -144,4 +144,58 @@ describe("Joint solvers", () => {
     hinge.solveVelocity(1 / 60);
     expect(relativeSpeed(a, b) * dir).toBeLessThanOrEqual(1e-6);
   });
+
+  it("Hinge alignment Baumgarte term reduces axis misalignment instead of amplifying it", () => {
+    const a = makeBody(1, new Vector3D(0, 0, 0));
+    const b = makeBody(1, new Vector3D(0, 0, 0), new Vector3D(0, 0, 0.3));
+    const hinge = new HingeJoint({
+      bodyA: a,
+      bodyB: b,
+      axisA: new Vector3D(0, 1, 0),
+      axisB: new Vector3D(0, 1, 0),
+    });
+
+    const axisA = hinge.getWorldAxisA(new Vector3D());
+    const axisB = hinge.getWorldAxisB(new Vector3D());
+    const misalign = new Vector3D().copyFrom(axisA).cross(axisB);
+    expect(misalign.z).toBeGreaterThan(0);
+
+    hinge.solveVelocity(1 / 60);
+
+    // Axis A must rotate toward axis B (+omega.z) and B toward A (-omega.z).
+    expect(a.rigidBody!.angularVelocity.z).toBeGreaterThan(0);
+    expect(b.rigidBody!.angularVelocity.z).toBeLessThan(0);
+  });
+
+  it("HingeJoint.solveVelocity safely ignores non-positive or non-finite dt and negative maxMotorTorque", () => {
+    const a = makeBody(1, new Vector3D(0, 0, 0));
+    const b = makeBody(1, new Vector3D(0, 0, 0), new Vector3D(0, 0, 0.2));
+    const hinge = new HingeJoint({
+      bodyA: a,
+      bodyB: b,
+      axisA: new Vector3D(0, 1, 0),
+      axisB: new Vector3D(0, 1, 0),
+      enableMotor: true,
+      motorSpeed: 10,
+      maxMotorTorque: -5,
+    });
+
+    for (const badDt of [0, -1 / 60, Number.NaN, Number.POSITIVE_INFINITY]) {
+      hinge.solveVelocity(badDt);
+    }
+    expect(a.rigidBody!.angularVelocity.lengthSq()).toBe(0);
+    expect(b.rigidBody!.angularVelocity.lengthSq()).toBe(0);
+
+    // With valid dt and negative maxMotorTorque, motor impulse must clamp to 0 (no torque spike).
+    const motorA = makeBody(1, new Vector3D(0, 0, 0));
+    const motorHinge = new HingeJoint({
+      bodyA: motorA,
+      axisA: new Vector3D(0, 1, 0),
+      enableMotor: true,
+      motorSpeed: 10,
+      maxMotorTorque: -5,
+    });
+    motorHinge.solveVelocity(1 / 60);
+    expect(motorA.rigidBody!.angularVelocity.y).toBe(0);
+  });
 });

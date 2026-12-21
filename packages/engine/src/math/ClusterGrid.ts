@@ -156,17 +156,18 @@ export function zSliceFromViewDepth(
   numSlices: number,
   isOrtho: boolean = false,
 ): number {
+  const safeSlices = Math.max(1, Math.floor(numSlices));
   if (isOrtho) {
     const t = Math.min(Math.max((viewZ - near) / Math.max(far - near, 1e-6), 0), 1);
-    const slice = Math.floor(t * numSlices);
-    return Math.min(Math.max(slice, 0), numSlices - 1);
+    const slice = Math.floor(t * safeSlices);
+    return Math.min(Math.max(slice, 0), safeSlices - 1);
   }
   const safeNear = Math.max(near, 1e-4);
   const safeFar = Math.max(far, safeNear + 1e-3);
   const logRatio = Math.max(Math.log(safeFar / safeNear), 1e-6);
   const clampedZ = Math.min(Math.max(viewZ, safeNear), safeFar);
-  const slice = Math.floor((Math.log(clampedZ / safeNear) * numSlices) / logRatio);
-  return Math.min(Math.max(slice, 0), numSlices - 1);
+  const slice = Math.floor((Math.log(clampedZ / safeNear) * safeSlices) / logRatio);
+  return Math.min(Math.max(slice, 0), safeSlices - 1);
 }
 
 /** Minimal bounding sphere of a spotlight cone, written in-place to avoid per-light allocations. */

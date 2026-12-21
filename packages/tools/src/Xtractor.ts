@@ -39,6 +39,7 @@ export class Xtractor extends ForgeTool {
   /** Set by `_bindLogic`: the working canvas as a PNG data URL, `null` while no image is loaded. */
   private _snapshotImage: () => string | null = (): string | null => null;
   private _abortController = new AbortController();
+  private _dropzone?: UniversalIngestDropzone | undefined;
 
   public override onPasteImage(base64: string): void {
     if (this.loadFromBase64) {
@@ -50,6 +51,8 @@ export class Xtractor extends ForgeTool {
     super.unmount();
     this._abortController.abort();
     this._abortController = new AbortController();
+    this._dropzone?.dispose();
+    this._dropzone = undefined;
   }
 
   /** Present when hosted by the Forge; the standalone page has nobody to send crops to. */
@@ -367,7 +370,7 @@ export class Xtractor extends ForgeTool {
     };
 
     if (emptyDropzoneContainer) {
-      new UniversalIngestDropzone({
+      this._dropzone = new UniversalIngestDropzone({
         container: emptyDropzoneContainer,
         label: "Bild, PDF oder ZIP ablegen",
         supportedKinds: ["image", "pbr-set", "zip", "files", "svg", "text"],

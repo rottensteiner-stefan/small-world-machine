@@ -42,9 +42,14 @@ describe("ShaderChunkId", () => {
     for (const file of files) {
       const source = readFileSync(file, "utf8");
       for (const line of source.split("\n")) {
-        for (const match of line.matchAll(/(?:registerChunk|getChunk)\(\s*"([A-Z][A-Z0-9_]+)"/g)) {
-          const id = match[1]!;
-          if (members.has(id)) rawUsages.push(`${file}: ${line.trim()}  (use ShaderChunkId.${id})`);
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+        for (const match of line.matchAll(
+          /(?:registerChunk|getChunk)\(\s*["'`]([A-Z][A-Z0-9_]+)["'`]/g,
+        )) {
+          const id = match[1];
+          if (id && members.has(id))
+            rawUsages.push(`${file}: ${trimmed}  (use ShaderChunkId.${id})`);
         }
       }
     }

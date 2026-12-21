@@ -86,4 +86,13 @@ describe("fitDecalPlane", () => {
     const line = [hit(0, 0, 0, [0, 1, 0]), hit(1, 0, 0, [0, 1, 0]), hit(2, 0, 0, [0, 1, 0])];
     expect(fitDecalPlane(reference, line)).toBeUndefined();
   });
+
+  it("gives up on zero-length corner or reference normals instead of passing via NaN", () => {
+    const zeroCorner = floorCorners();
+    zeroCorner[0] = { point: new Vector3D(-1, 0, -1), normal: new Vector3D(0, 0, 0) };
+    expect(fitDecalPlane(reference, zeroCorner)).toBeUndefined();
+
+    const zeroRef = { point: new Vector3D(0, 0, 0), normal: new Vector3D(0, 0, 0) };
+    expect(fitDecalPlane(zeroRef, floorCorners())).toBeUndefined();
+  });
 });

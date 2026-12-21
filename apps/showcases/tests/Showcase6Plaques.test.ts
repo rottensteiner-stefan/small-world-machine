@@ -21,8 +21,8 @@ import { makeMockAudioContext } from "../../../packages/engine/tests/audio/mockA
   globalThis as unknown as { ResizeObserver: unknown }
 ).ResizeObserver;
 
-// Mock canvas 2D context for TextTexture and DevTools
-HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+// Mock canvas 2D context for TextTexture and DevTools (return null for WebGL contexts in jsdom).
+const mock2dContext = {
   measureText: vi.fn().mockReturnValue({ width: 100 }),
   fillRect: vi.fn(),
   strokeRect: vi.fn(),
@@ -40,7 +40,12 @@ HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
   moveTo: vi.fn(),
   lineTo: vi.fn(),
   arc: vi.fn(),
-}) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+};
+HTMLCanvasElement.prototype.getContext = vi
+  .fn()
+  .mockImplementation((contextId: string) =>
+    contextId === "2d" ? mock2dContext : null,
+  ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
 import { BoundingBox, Texture } from "@small-world-machine/engine";
 
@@ -51,8 +56,15 @@ describe("Showcase 6 - Complete Plaque & Geometry Verification", () => {
     vi.spyOn(Texture, "fromUrl").mockResolvedValue(
       Texture.fromCanvas(document.createElement("canvas")),
     );
-    const mod = await import("../6/showcase.js");
-    Showcase6Class = mod.Showcase;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const mod = await import("../6/showcase.js");
+      Showcase6Class = mod.Showcase;
+    } finally {
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   }, 20000);
 
   const expectedGeometries = [

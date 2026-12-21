@@ -24,20 +24,27 @@ function shaderFiles(dir: string, out: string[] = []): string[] {
 }
 
 describe("shader comments never contain chunk placeholders", () => {
-  it("no `[UPPER_ID]` token after `//` in any package shader", () => {
+  it("no `[UPPER_ID]` token inside `//` or `/* ... */` comments in any package shader", () => {
     const offenders: string[] = [];
     for (const file of shaderFiles(join(ROOT, "packages"))) {
-      readFileSync(file, "utf8")
-        .split("\n")
-        .forEach((line, index) => {
-          const comment = line.indexOf("//");
-          if (comment < 0) return;
-          for (const match of line.slice(comment).matchAll(/\[([A-Z][A-Z0-9_]+)\]/g)) {
-            if (!ALLOWED.has(match[1]!)) {
-              offenders.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
-            }
+      const source = readFileSync(file, "utf8");
+      source.split("\n").forEach((line, index) => {
+        const comment = line.indexOf("//");
+        if (comment < 0) return;
+        for (const match of line.slice(comment).matchAll(/\[([A-Z][A-Z0-9_]+)\]/g)) {
+          if (!ALLOWED.has(match[1]!)) {
+            offenders.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
           }
-        });
+        }
+      });
+      for (const block of source.matchAll(/\/\*[\s\S]*?\*\//g)) {
+        const startLine = source.slice(0, block.index).split("\n").length;
+        for (const match of block[0].matchAll(/\[([A-Z][A-Z0-9_]+)\]/g)) {
+          if (!ALLOWED.has(match[1]!)) {
+            offenders.push(`${relative(ROOT, file)}:${startLine}: /* ... [${match[1]!}] ... */`);
+          }
+        }
+      }
     }
     expect(offenders).toEqual([]);
   });

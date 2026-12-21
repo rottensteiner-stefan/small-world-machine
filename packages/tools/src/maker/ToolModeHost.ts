@@ -31,12 +31,15 @@ export class ToolModeHost {
     if (!mode) {
       return;
     }
-    if (this._activeModeId === modeId) {
-      mode.unmount();
-      this._activeModeId = undefined;
+    try {
+      if (this._activeModeId === modeId) {
+        this._activeModeId = undefined;
+        mode.unmount();
+      }
+    } finally {
+      this._initialized.delete(mode);
+      this._modes.delete(modeId);
     }
-    this._initialized.delete(mode);
-    this._modes.delete(modeId);
   }
 
   /** Makes `modeId` the single active mode; unmounts the previous active mode first. */

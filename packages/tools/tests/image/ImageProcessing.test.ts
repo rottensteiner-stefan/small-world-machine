@@ -143,12 +143,41 @@ describe("Smart Image Processing & Segmentation", () => {
     const normalMap = generateNormalMap(img, 2.0);
     expect(normalMap.width).toBe(width);
     expect(normalMap.height).toBe(height);
-    // Blue channel (Z / up) should be > 0
-    expect(normalMap.data[2]).toBeGreaterThan(0);
+    // Flat left region points straight out along +Z: (128, 128, 255)
+    expect(Array.from(normalMap.data.subarray(0, 3))).toEqual([128, 128, 255]);
+    // Step rising from left (0) to right (255) tilts normal toward -X at x=3,4
+    expect(normalMap.data[(3 * width + 3) * 4]!).toBeLessThan(128);
+    expect(normalMap.data[(3 * width + 4) * 4]!).toBeLessThan(128);
 
     const depthMap = generateDepthMap(img);
     expect(depthMap.width).toBe(width);
     expect(depthMap.data[0]).toBe(0);
     expect(depthMap.data[4 * 4]).toBe(255);
+
+    const invertedDepth = generateDepthMap(img, true);
+    expect(invertedDepth.data[0]).toBe(255);
+    expect(invertedDepth.data[4 * 4]).toBe(0);
+  });
+
+  it("handles invalid magicWand seeds and negative tolerance safely", () => {
+    const img = createTestImageData(4, 4);
+    img.data.fill(255);
+
+    expect(magicWand(img, Number.NaN, 0, 10)).toBeNull();
+    expect(magicWand(img, 1.5, 1, 10)).toBeNull();
+    expect(magicWand(img, -1, 0, 10)).toBeNull();
+
+    // Negative tolerance selects only the seed pixel, never expanding via tol^2.
+    const seedOnly = magicWand(img, 1, 1, -20);
+    expect(seedOnly).not.toBeNull();
+    expect(seedOnly?.box).toEqual({ x: 1, y: 1, w: 1, h: 1 });
+  });
+
+  it("returns empty output safely when removeBackground receives a zero-size image", () => {
+    const empty = createTestImageData(0, 0);
+    const out = removeBackground(empty);
+    expect(out.width).toBe(0);
+    expect(out.height).toBe(0);
+    expect(out.data.length).toBe(0);
   });
 });

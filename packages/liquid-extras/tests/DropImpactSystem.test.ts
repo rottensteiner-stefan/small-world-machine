@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { DROP_PRESETS, DropPreset } from "../src/drops/DropProperties.js";
 import { DropImpactSystem, type DropImpactSurface } from "../src/drops/DropImpactSystem.js";
 import type { DropSurfaceParams } from "../src/drops/DropSurfaceParams.js";
 import { FLUID_PRESETS, FluidPreset } from "../src/drops/FluidProperties.js";
@@ -61,5 +62,20 @@ describe("DropImpactSystem", () => {
     system.fluid = FLUID_PRESETS[FluidPreset.SEAWATER];
     system.apply();
     expect(surface.calls).toBe(1);
+  });
+
+  it("ignores duplicate addSurface registrations and pushes on drops updates", () => {
+    const system = new DropImpactSystem();
+    const surface = new FakeSurface();
+    system.addSurface(surface);
+    system.addSurface(surface);
+    expect(surface.calls).toBe(1);
+
+    system.drops = DROP_PRESETS[DropPreset.HEAVY_RAIN];
+    system.apply();
+    expect(surface.calls).toBe(2);
+    expect(surface.last?.rain.diameterMax).toBe(
+      DROP_PRESETS[DropPreset.HEAVY_RAIN].rain.diameterMax,
+    );
   });
 });

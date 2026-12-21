@@ -150,9 +150,21 @@ export class RainStreaks {
       throw new RangeError("RainStreaks: `dropSizeRange` must be a [min, max] pair in metres");
     }
 
-    this._halfExtent = options.halfExtent ?? DEFAULT_HALF_EXTENT;
-    this._height = options.height ?? DEFAULT_HEIGHT;
-    this._exposure = options.exposure ?? DEFAULT_EXPOSURE;
+    const halfExtent = options.halfExtent ?? DEFAULT_HALF_EXTENT;
+    if (!Number.isFinite(halfExtent) || halfExtent <= 0) {
+      throw new RangeError("RainStreaks: `halfExtent` must be a finite number > 0");
+    }
+    const height = options.height ?? DEFAULT_HEIGHT;
+    if (!Number.isFinite(height) || height <= 0) {
+      throw new RangeError("RainStreaks: `height` must be a finite number > 0");
+    }
+    const exposure = options.exposure ?? DEFAULT_EXPOSURE;
+    if (!Number.isFinite(exposure) || exposure < 0) {
+      throw new RangeError("RainStreaks: `exposure` must be a finite number >= 0");
+    }
+    this._halfExtent = halfExtent;
+    this._height = height;
+    this._exposure = exposure;
     this._windX = options.windX ?? DEFAULT_WIND_X;
     this._windZ = options.windZ ?? DEFAULT_WIND_Z;
     this._brightness = options.brightness ?? 1;

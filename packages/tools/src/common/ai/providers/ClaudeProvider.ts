@@ -61,7 +61,7 @@ export class ClaudeProvider extends HttpVisionProvider {
     const body: Record<string, unknown> = {
       model: this._config.model || "claude-haiku-5-5",
       messages,
-      max_tokens: req.maxTokens || 1024,
+      max_tokens: req.maxTokens ?? 1024,
     };
     if (req.systemInstruction) {
       body["system"] = req.systemInstruction;
@@ -74,6 +74,7 @@ export class ClaudeProvider extends HttpVisionProvider {
   }
 
   protected _parseResponse(data: unknown): string {
+    if (!data || typeof data !== "object") return "";
     return (data as ClaudeResponse).content?.find((c) => c.type === "text")?.text || "";
   }
 
@@ -85,6 +86,7 @@ export class ClaudeProvider extends HttpVisionProvider {
   }
 
   protected override _parseModels(data: unknown): string[] {
+    if (!data || typeof data !== "object") return [];
     return ((data as ClaudeModelsResponse).data ?? []).map((m) => m.id);
   }
 

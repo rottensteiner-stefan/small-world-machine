@@ -59,10 +59,14 @@ export class ArchiveDecompressor {
     const unzipped = await safeUnzip(bytes, this._security, { enforceExtensions: true });
 
     const items: IngestFileItem[] = [];
+    let totalBytes = 0;
 
     for (const [rawPath, data] of Object.entries(unzipped)) {
       const cleanPath = this._security.sanitizePath(rawPath);
       if (!cleanPath) continue;
+
+      this._security.assertSize(data.byteLength, totalBytes);
+      totalBytes += data.byteLength;
 
       const filename = cleanPath.split("/").pop() || cleanPath;
       const mimeType = SecurityValidator.getMimeType(filename);
@@ -82,6 +86,9 @@ export class ArchiveDecompressor {
 
   /** Inflates in small input chunks so a gzip bomb is aborted as soon as the byte limit is exceeded. */
   private _gunzipLimited(bytes: Uint8Array): Uint8Array {
+    if (bytes.byteLength === 0) {
+      throw new Error("Failed to decompress GZIP archive: empty input");
+    }
     const parts: Uint8Array[] = [];
     let total = 0;
     const gunzip = new Gunzip((chunk) => {

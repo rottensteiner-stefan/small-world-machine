@@ -19,7 +19,9 @@ function makeMockGl(): WebGLRenderingContext {
       if (prop in target) return (target as unknown as Record<string, unknown>)[prop];
       let fn = fns.get(prop);
       if (!fn) {
-        fn = prop === "createBuffer" ? vi.fn(() => ({})) : vi.fn();
+        if (prop === "createBuffer") fn = vi.fn(() => ({}));
+        else if (prop === "getParameter") fn = vi.fn(() => 16);
+        else fn = vi.fn();
         fns.set(prop, fn);
       }
       return fn;
@@ -69,6 +71,12 @@ describe("WebGL2 capacity fail-fast validation", () => {
 
   function setupWebGL2Subgroup(renderer: RendererInternals): void {
     renderer.gl = makeMockGl();
+    renderer._maxTextureUnits = 16;
+    renderer._shadows = {
+      bindDummyShadowMaps: vi.fn(),
+      bindSpotShadowMaps: vi.fn(),
+      bindDirectionalShadowMaps: vi.fn(),
+    };
     const mockProg = {
       program: {},
       uniforms: new Map(),

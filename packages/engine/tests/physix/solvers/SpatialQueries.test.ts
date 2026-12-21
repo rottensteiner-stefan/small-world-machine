@@ -461,11 +461,7 @@ describe("SpatialQueries", () => {
       expect(result).toBe(outHit);
     });
 
-    // TODO: sphereCast with OBB fails in test environment (broadphase queryVolume returns 0 hits)
-    // but works correctly in manual Node.js tests with the same parameters.
-    // The swept box calculation and Collision.sweep are verified correct.
-    // Likely a test isolation issue with PhysicsBroadphase/OBB registration.
-    it.skip("handles OBB bounds and computes normal from OBB axes", () => {
+    it("handles OBB bounds and computes normal from OBB axes", () => {
       setup();
       const obb = new OBB(new Vector3D(5, 0, 0), new Vector3D(0.5, 0.5, 0.5));
       const collider = new StaticCollider(obb);
@@ -475,6 +471,33 @@ describe("SpatialQueries", () => {
       expect(hit).not.toBeNull();
       expect(hit!.distance).toBeCloseTo(4.0, 0);
       expect(hit!.normal.x).toBeCloseTo(-1);
+    });
+
+    it("detects OBB beyond half of maxDistance (swept box center update regression)", () => {
+      setup();
+      const obb = new OBB(new Vector3D(16, 0, 0), new Vector3D(0.5, 0.5, 0.5));
+      const collider = new StaticCollider(obb);
+      broadphase.update([collider]);
+
+      const hit = queries.sphereCast(new Vector3D(0, 0, 0), 0.5, new Vector3D(1, 0, 0), 20);
+      expect(hit).not.toBeNull();
+      expect(hit!.distance).toBeCloseTo(15.0, 2);
+      expect(hit!.normal.x).toBeCloseTo(-1);
+    });
+
+    it("returns null for invalid sphereCast inputs (zero direction, negative radius, NaN maxDistance)", () => {
+      setup();
+      const box = new StaticCollider(
+        new BoundingBox(new Vector3D(2, -1, -1), new Vector3D(4, 1, 1)),
+      );
+      broadphase.update([box]);
+
+      expect(queries.sphereCast(new Vector3D(0, 0, 0), 0.5, new Vector3D(0, 0, 0), 10)).toBeNull();
+      expect(queries.sphereCast(new Vector3D(0, 0, 0), -0.5, new Vector3D(1, 0, 0), 10)).toBeNull();
+      expect(
+        queries.sphereCast(new Vector3D(0, 0, 0), 0.5, new Vector3D(1, 0, 0), Number.NaN),
+      ).toBeNull();
+      expect(queries.sphereCast(new Vector3D(0, 0, 0), 0.5, new Vector3D(1, 0, 0), -1)).toBeNull();
     });
 
     it("returns null when sweep misses all colliders", () => {

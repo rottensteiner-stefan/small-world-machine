@@ -126,8 +126,10 @@ describe("FireEmberEmitter physics", () => {
     const emitter = new FireEmberEmitter({ rate: 8, capacity: 16 });
     run(emitter, 120);
     const arrays = emitter.system.arrays;
+    let liveCount = 0;
     for (let i = 0; i < arrays.aliveFlags.length; i++) {
       if (arrays.aliveFlags[i] !== 1) continue;
+      liveCount++;
       const o = i * 3;
       expect(Number.isFinite(arrays.positions[o])).toBe(true);
       expect(Number.isFinite(arrays.positions[o + 1])).toBe(true);
@@ -136,6 +138,7 @@ describe("FireEmberEmitter physics", () => {
       expect(Number.isFinite(arrays.velocities[o + 1])).toBe(true);
       expect(Number.isFinite(arrays.velocities[o + 2])).toBe(true);
     }
+    expect(liveCount).toBeGreaterThan(0);
   });
 });
 

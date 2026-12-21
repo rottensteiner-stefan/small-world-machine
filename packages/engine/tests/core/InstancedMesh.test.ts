@@ -44,6 +44,7 @@ describe("InstancedMesh", () => {
     testMat.data[13] = 20;
     testMat.data[14] = 30;
 
+    mesh.instanceMatrixNeedsUpdate = false;
     mesh.setMatrixAt(1, testMat);
     expect(mesh.instanceMatrixNeedsUpdate).toBe(true);
 
@@ -52,9 +53,14 @@ describe("InstancedMesh", () => {
     expect(outMat.data[12]).toBe(10);
     expect(outMat.data[13]).toBe(20);
     expect(outMat.data[14]).toBe(30);
+
+    // Adjacent instance stays identity
+    mesh.getMatrixAt(0, outMat);
+    expect(outMat.data[12]).toBe(0);
+    expect(outMat.data[0]).toBe(1);
   });
 
-  it("marks instanceDataNeedsUpdate when initializing instance data", () => {
+  it("marks instanceDataNeedsUpdate and writes zero-padded slots in setInstanceDataAt", () => {
     const dummyGeometry: GeometryDataInterface = {
       vertices: new Float32Array([0, 0, 0]),
       getBoundingVolume: () => null as unknown as BoundingVolume,
@@ -63,10 +69,19 @@ describe("InstancedMesh", () => {
     const dummyMaterial = new StandardMaterial();
     const mesh = new InstancedMesh("testInstanced", dummyGeometry, dummyMaterial, 4);
 
+    // Calling before initInstanceData is a safe no-op
+    mesh.setInstanceDataAt(0, [1, 2, 3, 4]);
     expect(mesh.instanceDataNeedsUpdate).toBe(false);
+
     mesh.initInstanceData(4);
     expect(mesh.instanceData).toBeDefined();
     expect(mesh.instanceData!.length).toBe(16);
     expect(mesh.instanceDataNeedsUpdate).toBe(true);
+
+    mesh.instanceDataNeedsUpdate = false;
+    mesh.setInstanceDataAt(1, [1, 2]);
+    expect(mesh.instanceDataNeedsUpdate).toBe(true);
+    expect(Array.from(mesh.instanceData!.subarray(4, 8))).toEqual([1, 2, 0, 0]);
+    expect(Array.from(mesh.instanceData!.subarray(0, 4))).toEqual([0, 0, 0, 0]);
   });
 });

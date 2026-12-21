@@ -32,13 +32,18 @@ const DEFAULT_METABALLS: readonly Required<MetaballDefinition>[] = [
 export function metaballField(
   balls: readonly MetaballDefinition[] = DEFAULT_METABALLS,
 ): (x: number, y: number, z: number) => number {
-  const resolved = balls.map((b) => ({
-    x: b.x ?? 0,
-    y: b.y ?? 0,
-    z: b.z ?? 0,
-    radiusSq: Math.max(0.000001, b.radius ?? 0.5) ** 2,
-    strength: b.strength ?? 1,
-  }));
+  const resolved = balls.map((b) => {
+    const rawRadius: number = b.radius ?? 0.5;
+    const safeRadius: number = Number.isFinite(rawRadius) ? rawRadius : 0.5;
+    const rawStrength: number = b.strength ?? 1;
+    return {
+      x: Number.isFinite(b.x ?? 0) ? (b.x ?? 0) : 0,
+      y: Number.isFinite(b.y ?? 0) ? (b.y ?? 0) : 0,
+      z: Number.isFinite(b.z ?? 0) ? (b.z ?? 0) : 0,
+      radiusSq: Math.max(0.000001, safeRadius) ** 2,
+      strength: Number.isFinite(rawStrength) ? rawStrength : 1,
+    };
+  });
 
   return (x: number, y: number, z: number): number => {
     let sum: number = 0;
@@ -106,8 +111,14 @@ const CUBE_TETRAHEDRA: readonly (readonly [number, number, number, number])[] = 
  * @returns The interpolated zero-crossing point.
  */
 function edgeCrossing(pa: Vec3Like, da: number, pb: Vec3Like, db: number): Vec3Like {
+  if (!Number.isFinite(da) && !Number.isFinite(db)) {
+    return { x: (pa.x + pb.x) * 0.5, y: (pa.y + pb.y) * 0.5, z: (pa.z + pb.z) * 0.5 };
+  }
+  if (!Number.isFinite(da)) return { x: pb.x, y: pb.y, z: pb.z };
+  if (!Number.isFinite(db)) return { x: pa.x, y: pa.y, z: pa.z };
   const denom: number = da - db;
-  const t: number = Math.abs(denom) > 0.000001 ? da / denom : 0.5;
+  const rawT: number = Math.abs(denom) > 0.000001 ? da / denom : 0.5;
+  const t: number = Number.isFinite(rawT) ? Math.min(1, Math.max(0, rawT)) : 0.5;
   return {
     x: pa.x + t * (pb.x - pa.x),
     y: pa.y + t * (pb.y - pa.y),
@@ -151,10 +162,10 @@ export class MarchingCubes extends AbstractGeometry {
       resolution = 16,
     } = options;
     this.sample = sample;
-    this.isoLevel = isoLevel;
+    this.isoLevel = Number.isFinite(isoLevel) ? isoLevel : 1;
     this.min = min;
     this.max = max;
-    this.resolution = Math.max(1, Math.floor(resolution));
+    this.resolution = Math.max(1, Math.floor(Number.isFinite(resolution) ? resolution : 16));
     this.generateGeometryData();
   }
 
@@ -166,7 +177,10 @@ export class MarchingCubes extends AbstractGeometry {
    * @returns The vertex index.
    */
   private _getOrAddVertex(p: Vec3Like): number {
-    const key: string = `${p.x.toFixed(5)}|${p.y.toFixed(5)}|${p.z.toFixed(5)}`;
+    const qx: number = Math.round(p.x * 100000);
+    const qy: number = Math.round(p.y * 100000);
+    const qz: number = Math.round(p.z * 100000);
+    const key: string = `${qx === 0 ? 0 : qx}|${qy === 0 ? 0 : qy}|${qz === 0 ? 0 : qz}`;
     const existing: number | undefined = this._vertexMap.get(key);
     if (undefined !== existing) return existing;
     const index: number = this._vertexList.length / 3;

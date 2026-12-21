@@ -299,6 +299,14 @@ export class OilPuddleMaterial extends AbstractMaterial {
    * thin-film shimmer, nothing spatial. */
   public time: number = 0;
 
+  private readonly _specColor: Float32Array = new Float32Array(4);
+  private readonly _matParam0: number[] = [0, 0, 0, 0];
+  private readonly _matParam1: number[] = [0, 0, 0, 0];
+  private readonly _matParam2: number[] = [0, 0, 0, 0];
+  private readonly _matParam3: number[] = [0, 0, 0, 0];
+  private readonly _matParam4: number[] = [0, 0, 0, 0];
+  private readonly _matParam5: number[] = [0, 0, 0, 0];
+
   constructor(options: OilPuddleMaterialOptions = {}) {
     super(OilPuddleMaterial.TYPE);
     const {
@@ -362,39 +370,55 @@ export class OilPuddleMaterial extends AbstractMaterial {
 
     const props = this._renderManifest.properties as Record<string, unknown>;
 
-    props["u_specColor"] = this.highlightColor.toFloat32Array();
+    const spec = this._specColor;
+    spec[0] = this.highlightColor.r;
+    spec[1] = this.highlightColor.g;
+    spec[2] = this.highlightColor.b;
+    spec[3] = this.highlightColor.a;
+    props["u_specColor"] = spec;
     props["u_shininess"] = this.shininess;
-    props["u_matParam0"] = [
-      this.time,
-      this.iridescenceStrength,
-      this.timeScale,
-      this.ringEnabled ? 1 : 0,
-    ];
-    props["u_matParam1"] = [
-      this.highlightPoint.x,
-      this.highlightPoint.y,
-      this.highlightRadius,
-      this.highlightIntensity,
-    ];
-    props["u_matParam2"] = [
-      this.splatterBaseRadius,
-      this.splatterNoiseAmp,
-      this.outlineWidth,
-      this.outlineAlpha,
-    ];
-    props["u_matParam3"] = [
-      this.meniscusStrength,
-      this.rimDarkening,
-      this.floorVisibility,
-      this.wrinkleStrength,
-    ];
-    props["u_matParam4"] = [this.ringCount, this.ringReach, this.ringSoftness, 0];
-    props["u_matParam5"] = [
-      this.envColor.r,
-      this.envColor.g,
-      this.envColor.b,
-      this.envReflectivity,
-    ];
+
+    const p0 = this._matParam0;
+    p0[0] = this.time;
+    p0[1] = this.iridescenceStrength;
+    p0[2] = this.timeScale;
+    p0[3] = this.ringEnabled ? 1 : 0;
+    props["u_matParam0"] = p0;
+
+    const p1 = this._matParam1;
+    p1[0] = this.highlightPoint.x;
+    p1[1] = this.highlightPoint.y;
+    p1[2] = this.highlightRadius;
+    p1[3] = this.highlightIntensity;
+    props["u_matParam1"] = p1;
+
+    const p2 = this._matParam2;
+    p2[0] = this.splatterBaseRadius;
+    p2[1] = this.splatterNoiseAmp;
+    p2[2] = this.outlineWidth;
+    p2[3] = this.outlineAlpha;
+    props["u_matParam2"] = p2;
+
+    const p3 = this._matParam3;
+    p3[0] = this.meniscusStrength;
+    p3[1] = this.rimDarkening;
+    p3[2] = this.floorVisibility;
+    p3[3] = this.wrinkleStrength;
+    props["u_matParam3"] = p3;
+
+    const p4 = this._matParam4;
+    p4[0] = this.ringCount;
+    p4[1] = this.ringReach;
+    p4[2] = this.ringSoftness;
+    p4[3] = 0;
+    props["u_matParam4"] = p4;
+
+    const p5 = this._matParam5;
+    p5[0] = this.envColor.r;
+    p5[1] = this.envColor.g;
+    p5[2] = this.envColor.b;
+    p5[3] = this.envReflectivity;
+    props["u_matParam5"] = p5;
 
     return this._renderManifest;
   }

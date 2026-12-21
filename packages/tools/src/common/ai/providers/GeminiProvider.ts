@@ -33,7 +33,22 @@ export class GeminiProvider extends HttpVisionProvider {
     const model = this._config.model || "gemini-2.5-flash";
     const url = this._config.endpoint?.trim() || `${GEMINI_BASE_URL}/${model}:generateContent`;
 
-    const contents = req.messages.map((m) => {
+    const systemParts: Array<{ text: string }> = [];
+    if (req.systemInstruction) {
+      systemParts.push({ text: req.systemInstruction });
+    }
+
+    const contents: Array<{
+      role: string;
+      parts: Array<{ text?: string; inline_data?: { mime_type: string; data: string } }>;
+    }> = [];
+    for (const m of req.messages) {
+      if (m.role === "system") {
+        if (m.content) {
+          systemParts.push({ text: m.content });
+        }
+        continue;
+      }
       const parts: Array<{ text?: string; inline_data?: { mime_type: string; data: string } }> = [];
       if (m.imageBase64) {
         const { mimeType, data } = parseImageData(m.imageBase64);
@@ -42,12 +57,12 @@ export class GeminiProvider extends HttpVisionProvider {
       if (m.content) {
         parts.push({ text: m.content });
       }
-      return { role: m.role === "assistant" ? "model" : "user", parts };
-    });
+      contents.push({ role: m.role === "assistant" ? "model" : "user", parts });
+    }
 
     const body: Record<string, unknown> = { contents };
-    if (req.systemInstruction) {
-      body["systemInstruction"] = { parts: [{ text: req.systemInstruction }] };
+    if (systemParts.length > 0) {
+      body["systemInstruction"] = { parts: systemParts };
     }
     if (req.temperature !== undefined || req.maxTokens !== undefined) {
       body["generationConfig"] = {
@@ -60,6 +75,7 @@ export class GeminiProvider extends HttpVisionProvider {
   }
 
   protected _parseResponse(data: unknown): string {
+    if (!data || typeof data !== "object") return "";
     const parsed = data as GeminiResponse;
     return parsed.candidates?.[0]?.content?.parts?.[0]?.text || "";
   }
@@ -72,6 +88,7 @@ export class GeminiProvider extends HttpVisionProvider {
   }
 
   protected override _parseModels(data: unknown): string[] {
+    if (!data || typeof data !== "object") return [];
     const parsed = data as GeminiModelsResponse;
     return (parsed.models ?? [])
       .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))

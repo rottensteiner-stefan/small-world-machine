@@ -9,6 +9,7 @@ export class ForgeWindow {
   private _title: string;
   private _persistenceKey: string;
   private _resizeObserver: ResizeObserver | null = null;
+  private _destroyed: boolean = false;
   /** `mousemove`/`mouseup` listeners `_bindDrag`/`_bindResize` register on `window` -- kept here
    * (as named references, not the inline arrows they'd otherwise be) purely so `destroy()` can
    * remove them again; nothing else ever reads this list. */
@@ -164,8 +165,10 @@ export class ForgeWindow {
     const taskbar = 44;
     const maxLeft = Math.max(0, window.innerWidth - el.offsetWidth - margin);
     const maxTop = Math.max(0, window.innerHeight - taskbar - el.offsetHeight);
-    const left = parseInt(el.style.left || "0", 10);
-    const top = parseInt(el.style.top || "0", 10);
+    const rawLeft = parseInt(el.style.left || "0", 10);
+    const rawTop = parseInt(el.style.top || "0", 10);
+    const left = Number.isFinite(rawLeft) ? rawLeft : 0;
+    const top = Number.isFinite(rawTop) ? rawTop : 0;
     el.style.left = `${Math.min(Math.max(left, 0), maxLeft)}px`;
     el.style.top = `${Math.min(Math.max(top, 0), maxTop)}px`;
   }
@@ -186,6 +189,8 @@ export class ForgeWindow {
   }
 
   public destroy(): void {
+    if (this._destroyed) return;
+    this._destroyed = true;
     if (this._tool) {
       this._tool.unmount();
     }

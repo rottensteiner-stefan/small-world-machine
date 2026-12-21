@@ -492,6 +492,23 @@ function assertOptions(o: SplatterOptions): Rgb {
     throw new Error(`splatter: size must be an integer between 1 and ${MAX_SIZE}`);
   }
   if (!Number.isFinite(o.seed)) throw new Error("splatter: seed must be a finite number");
+  if (!Number.isFinite(o.radius) || o.radius < 0) {
+    throw new Error("splatter: radius must be a non-negative finite number");
+  }
+  if (!Number.isFinite(o.satellites) || o.satellites < 0) {
+    throw new Error("splatter: satellites must be a non-negative finite number");
+  }
+  if (o.algorithm !== "noise-warp") {
+    if (!Number.isFinite(o.blur) || o.blur < 0) {
+      throw new Error("splatter: blur must be a non-negative finite number");
+    }
+    if (!Number.isFinite(o.blobCount) || o.blobCount < 0) {
+      throw new Error("splatter: blobCount must be a non-negative finite number");
+    }
+    if (!Number.isFinite(o.threshold)) {
+      throw new Error("splatter: threshold must be a finite number");
+    }
+  }
   const rgb = parseSplatterColor(o.color);
   if (rgb === null) throw new Error(`splatter: color must be #rrggbb, got "${o.color}"`);
   return rgb;

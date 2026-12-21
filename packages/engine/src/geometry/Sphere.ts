@@ -102,6 +102,9 @@ export class Sphere extends AbstractGeometry {
 
   /** @inheritdoc */
   public override getBoundingVolume(): BoundingVolume {
+    if (this._hasAppliedTransform) {
+      return super.getBoundingVolume();
+    }
     if (!this._cachedBoundingVolume) {
       this._cachedBoundingVolume = new BoundingSphere(new Vector3D(0, 0, 0), this.radius);
     }

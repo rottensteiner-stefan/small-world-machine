@@ -39,9 +39,9 @@ const PARAMS_BYTE_SIZE = 256;
 const COUNTERS_BYTE_SIZE = 32;
 /** Indirect-arg block starts at byte 0 of the counters buffer. */
 const INDIRECT_ARGS_OFFSET = 0;
-/** ADR 0028 clear value written into the 1x1 world-up fallback normal texture. */
-const NORMAL_CLEAR_X = -2;
-const NORMAL_CLEAR_Y = -2;
+/** ADR 0028 clear value (-2.0) encoded as IEEE-754 binary16 (rg16float = 2 x u16 = 4 bytes/texel). */
+const NORMAL_CLEAR_F16 = 0xc000;
+const NORMAL_FALLBACK_BYTES_PER_ROW = 4;
 /** Byte offset of each vec4 lane inside GpuParticleParams (must match the WGSL struct). */
 const LANE_U1 = 16;
 const LANE_V2 = 32;
@@ -386,7 +386,7 @@ export class GPUParticleSystem implements GpuParticleDrawable {
    * (`@invariant S34-POOL-PARTITION`) holds regardless of the requested count.
    */
   public emit(count: number): void {
-    if (count <= 0) return;
+    if (!Number.isFinite(count) || count <= 0) return;
     this._pendingEmit += count;
   }
 
@@ -396,6 +396,7 @@ export class GPUParticleSystem implements GpuParticleDrawable {
    * the GPU consumes exactly these values via `recordSimulation()`.
    */
   public update(deltaTime: number): void {
+    if (!Number.isFinite(deltaTime) || deltaTime < 0) return;
     this._time += deltaTime;
     // Accumulate: a second update() before the next recordSimulation() must not drop the first
     // one's dt/emit (the mirror lanes are zeroed once the GPU has consumed them).
@@ -577,8 +578,8 @@ export class GPUParticleSystem implements GpuParticleDrawable {
     this._fallbackNormalView = this._fallbackNormalTexture.createView();
     device.queue.writeTexture(
       { texture: this._fallbackNormalTexture },
-      new Float32Array([NORMAL_CLEAR_X, NORMAL_CLEAR_Y, 0, 0]),
-      { bytesPerRow: 16 },
+      new Uint16Array([NORMAL_CLEAR_F16, NORMAL_CLEAR_F16]),
+      { bytesPerRow: NORMAL_FALLBACK_BYTES_PER_ROW },
       [1, 1],
     );
 

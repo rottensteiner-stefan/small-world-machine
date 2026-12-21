@@ -60,6 +60,30 @@ describe("Maker Phase 2 Features", () => {
       const view = orbit.getView();
       expect(view.distance).toBeGreaterThan(10);
     });
+
+    it("ignores non-finite rotate/zoom inputs and clamps setView bounds", () => {
+      const orbit = new OrbitCameraController({
+        distance: 10,
+        yaw: 0,
+        pitch: 0,
+        minDistance: 2,
+        maxDistance: 50,
+        minPitch: -1,
+        maxPitch: 1,
+      });
+      orbit.rotate(Number.NaN, 10);
+      orbit.zoom(Number.NaN);
+      expect(orbit.getView()).toMatchObject({ distance: 10, yaw: 0, pitch: 0 });
+
+      orbit.setView({
+        target: orbit.getView().target,
+        distance: 999,
+        yaw: 0.5,
+        pitch: 9,
+      });
+      expect(orbit.getView().distance).toBe(50);
+      expect(orbit.getView().pitch).toBe(1);
+    });
   });
 
   describe("Gizmo Always-on-Top & Nudge", () => {
@@ -94,6 +118,15 @@ describe("Maker Phase 2 Features", () => {
       expect(gizmo.stepGrid(-1)).toBe(0.25);
       expect(gizmo.stepGrid(-1)).toBe(0.1);
       expect(gizmo.stepGrid(-1)).toBe(0.1);
+    });
+
+    it("leaves value unchanged when snap step or value is non-finite", () => {
+      const gizmo = new TransformGizmo();
+      gizmo.snap.enabled = true;
+      gizmo.snap.scale = Number.NaN;
+      expect(gizmo.snapValue("scale", 2)).toBe(2);
+      gizmo.snap.scale = 0.25;
+      expect(Number.isNaN(gizmo.snapValue("scale", Number.NaN))).toBe(true);
     });
   });
 
@@ -273,6 +306,36 @@ describe("Maker Phase 2 Features", () => {
       mgr.collectPickables(finalPickables);
       expect(finalPickables.length).toBe(2);
       expect(finalPickables.find((p) => p.name === "Helper_LateLamp")).toBeDefined();
+    });
+
+    it("removes a detached light without recreating it while hierarchyChanged is false", () => {
+      const mgr = new LightGizmoManager();
+      const sceneRoot = new Object3D("SceneRoot");
+      const lamp = new PointLight({ name: "TempLamp", distance: 10 });
+      sceneRoot.add(lamp);
+      mgr.update(sceneRoot, new Set(), true);
+
+      sceneRoot.remove(lamp);
+      mgr.update(sceneRoot, new Set(), false);
+
+      const pickables: Object3D[] = [];
+      mgr.collectPickables(pickables);
+      expect(pickables).toHaveLength(0);
+      expect(mgr.root.children.find((c) => c.name === "Helper_TempLamp")).toBeUndefined();
+    });
+
+    it("clamps extreme SpotLight angles to finite cone geometry", () => {
+      const mgr = new LightGizmoManager();
+      const sceneRoot = new Object3D("SceneRoot");
+      const spot = new SpotLight({ name: "WideSpot", distance: 100, angle: Math.PI / 2 });
+      sceneRoot.add(spot);
+      mgr.update(sceneRoot, new Set([spot]), true);
+
+      const cone = mgr.root.children.find((c) => c.name === "Cone_WideSpot");
+      expect(cone?.geometry).toBeDefined();
+      for (const v of cone!.geometry!.vertices) {
+        expect(Number.isFinite(v)).toBe(true);
+      }
     });
   });
 });

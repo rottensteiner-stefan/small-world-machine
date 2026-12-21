@@ -42,6 +42,9 @@ export async function runSpeciesCommand(args: string[], io: CliIo): Promise<numb
         io.err("swm species: error: --stem needs a value");
         return 1;
       }
+    } else if (args[i]!.startsWith("-")) {
+      io.err(`swm species: error: unknown option "${args[i]!}"`);
+      return 1;
     } else {
       positional.push(args[i]!);
     }

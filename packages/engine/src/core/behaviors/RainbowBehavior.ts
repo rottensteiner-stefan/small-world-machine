@@ -21,8 +21,7 @@ export class RainbowBehavior extends Behavior {
 
   public override update(deltaTime: number): void {
     this._hue += this.speed * deltaTime;
-    if (this._hue > 1.0) this._hue -= 1.0;
-    if (this._hue < 0.0) this._hue += 1.0;
+    this._hue = ((this._hue % 1.0) + 1.0) % 1.0;
 
     const color = Color.fromHSL(this._hue * 360, 1.0, 0.5);
 

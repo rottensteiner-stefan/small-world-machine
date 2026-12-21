@@ -48,6 +48,8 @@ export class Ray {
    * @returns The distance `t` to the intersection, or -1 if no intersection.
    */
   public intersectsBox(box: BoundingBox): number {
+    if (box.isEmpty()) return -1;
+
     let tmin: number = -Infinity;
     let tmax: number = Infinity;
 

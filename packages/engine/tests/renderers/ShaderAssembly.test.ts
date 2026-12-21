@@ -32,8 +32,7 @@ describe("Shader Assembly & Linter", () => {
   const checkDuplicates = (shaderCode: string, materialName: string, shaderType: string): void => {
     const lines = shaderCode.split("\n");
     const declarations = new Set<string>();
-    let conditionalDepth = 0;
-    let currentConditionalVars: Set<string> | null = null;
+    const branchVarsStack: Array<Set<string>> = [];
 
     for (let i = 0; i < lines.length; i++) {
       let line = lines[i]!.trim();
@@ -43,27 +42,33 @@ describe("Shader Assembly & Linter", () => {
       }
 
       if (line.startsWith("#ifdef") || line.startsWith("#ifndef") || line.startsWith("#if ")) {
-        conditionalDepth++;
-        if (conditionalDepth === 1) currentConditionalVars = new Set<string>();
+        branchVarsStack.push(new Set<string>());
       } else if (line.startsWith("#else") || line.startsWith("#elif")) {
-        if (conditionalDepth === 1 && currentConditionalVars) {
-          // Remove vars declared in the true-branch so the false-branch can declare them
-          currentConditionalVars.forEach((v) => declarations.delete(v));
-          currentConditionalVars.clear();
+        const currentBranch = branchVarsStack[branchVarsStack.length - 1];
+        if (currentBranch) {
+          // Remove vars declared in the previous branch so the next branch can redeclare them
+          currentBranch.forEach((v) => declarations.delete(v));
+          currentBranch.clear();
         }
       } else if (line.startsWith("#endif")) {
-        conditionalDepth--;
-        if (conditionalDepth <= 0) {
-          conditionalDepth = 0;
-          currentConditionalVars = null;
-        }
+        branchVarsStack.pop();
       }
 
-      if (line.startsWith("uniform ") || line.startsWith("in ") || line.startsWith("out ")) {
-        // e.g. "uniform sampler2D u_diffuseMap;"
+      if (
+        line.startsWith("uniform ") ||
+        line.startsWith("in ") ||
+        line.startsWith("out ") ||
+        line.startsWith("attribute ") ||
+        line.startsWith("varying ")
+      ) {
+        // e.g. "uniform sampler2D u_diffuseMap;" or "uniform highp mat4 u_model;"
         const parts = line.split(/\s+/);
-        if (parts.length >= 3) {
-          const varNameWithSemicolon = parts[2]!;
+        let nameIndex = 2;
+        if (parts[1] === "lowp" || parts[1] === "mediump" || parts[1] === "highp") {
+          nameIndex = 3;
+        }
+        if (parts.length > nameIndex) {
+          const varNameWithSemicolon = parts[nameIndex]!;
           // Handle arrays like "u_spotShadowMap[4];"
           const varName = varNameWithSemicolon.split("[")[0]!.replace(";", "");
 
@@ -73,8 +78,9 @@ describe("Shader Assembly & Linter", () => {
             );
           }
           declarations.add(varName);
-          if (conditionalDepth === 1 && currentConditionalVars) {
-            currentConditionalVars.add(varName);
+          const currentBranch = branchVarsStack[branchVarsStack.length - 1];
+          if (currentBranch) {
+            currentBranch.add(varName);
           }
         }
       }
@@ -159,6 +165,21 @@ describe("Shader Assembly & Linter", () => {
       const finalFs = testShaderRegistry.assemble(fs, "glsl300");
       checkDuplicates(finalVs, matName, "Vertex Shader");
       checkDuplicates(finalFs, matName, "Fragment Shader");
+    });
+
+    it(`should compile and lint ${matName} for WebGL1 (glsl100) without duplicate declarations`, () => {
+      const def = mat.getShaderDefinition();
+      const vs = def.sources.glsl100?.vs;
+      const fs = def.sources.glsl100?.fs;
+
+      if (!vs || !fs) {
+        return; // Skip materials without glsl100
+      }
+
+      const finalVs = testShaderRegistry.assemble(vs, "glsl100");
+      const finalFs = testShaderRegistry.assemble(fs, "glsl100");
+      checkDuplicates(finalVs, matName, "WebGL1 Vertex Shader");
+      checkDuplicates(finalFs, matName, "WebGL1 Fragment Shader");
     });
 
     it(`should compile and lint ${matName} for WebGPU (wgsl) without duplicate uniforms`, () => {

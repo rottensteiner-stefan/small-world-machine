@@ -46,7 +46,7 @@ export class DraggableBehavior extends Behavior {
     target.isPickable = true;
 
     this._onPointerDown = (_ray: Ray, intersectionPoint: Vector3D): void => {
-      if (!this.isActive || !this.enabled) return;
+      if (!this.isActive || !this.enabled || !this.target) return;
       this._isDragging = true;
 
       if (this.mode === "ground") {
@@ -63,13 +63,13 @@ export class DraggableBehavior extends Behavior {
     };
 
     this._onPointerUp = (): void => {
-      if (!this._isDragging) return;
+      if (!this._isDragging || !this.target) return;
       this._isDragging = false;
       this.onDragEnd?.(target);
     };
 
     this._onPointerMove = (ray: Ray): void => {
-      if (!this._isDragging) return;
+      if (!this._isDragging || !this.target) return;
 
       // Intersect ray with the drag plane: (p - p0) . n = 0
       // p = o + t * d
@@ -108,6 +108,7 @@ export class DraggableBehavior extends Behavior {
         this.target.onPointerMove = undefined;
       }
     }
+    this._isDragging = false;
     this._onPointerDown = undefined;
     this._onPointerUp = undefined;
     this._onPointerMove = undefined;

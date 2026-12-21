@@ -59,7 +59,7 @@ float rpOmega(float k, float depth, float sigmaRho) {
 // Drops the d(tanh)/dk term: at the visible ripple wavenumbers (k*depth >~ 1) it changes c_g by a
 // few percent, not worth a second exp per iteration.
 float rpGroupVelocity(float k, float depth, float sigmaRho) {
-    return (RP_G + 3.0 * sigmaRho * k * k) * rpTanh(k * depth) / (2.0 * rpOmega(k, depth, sigmaRho));
+    return (RP_G + 3.0 * sigmaRho * k * k) * rpTanh(k * depth) / max(2.0 * rpOmega(k, depth, sigmaRho), 1.0e-6);
 }
 
 // Stationary phase: the wavenumber seen at radius r and age t is the one whose group velocity is r/t.
@@ -102,14 +102,15 @@ vec2 rpRipple(float r, float age, float dropDiameter, float strength, float dept
 // x = radial slope d(eta)/dr, y = highlight weight. Sub-pixel crowns fade instead of aliasing.
 const float RP_CROWN_LIFE = 0.12;
 vec2 rpCrown(float r, float age, float diameter, float strength, float footprint) {
-    float craterRadius = 1.5 * diameter;
+    float dSafe = max(diameter, 1.0e-5);
+    float craterRadius = 1.5 * dSafe;
     float t = age / RP_CROWN_LIFE;
     float alive = step(0.0, age) * (1.0 - smoothstep(0.55, 1.0, t));
     float rimRadius = craterRadius * (1.0 + 1.4 * clamp(t, 0.0, 1.0));
     float x = (r - rimRadius) / (0.45 * craterRadius);
     float rim = exp(-x * x);
     float jetWindow = smoothstep(0.1, 0.25, t) * (1.0 - smoothstep(0.6, 1.0, t));
-    float jetR = r / (0.5 * diameter);
+    float jetR = r / (0.5 * dSafe);
     float jet = exp(-jetR * jetR) * jetWindow;
     float size = clamp(2.0 * craterRadius / max(footprint, 1.0e-5), 0.0, 1.0);
     return strength * vec2(-2.4 * x * rim * alive * size * size, (0.8 * rim * alive + jet) * size);
@@ -196,17 +197,19 @@ float rpWaterDepthMm(vec2 p, float asphaltLuma, vec4 pud0, vec4 pud1, vec4 pud2,
 // street camera sees puddles at.
 float rpFresnelDielectric(float cosI, float ior) {
     float c = clamp(cosI, 0.0, 1.0);
-    float sinT2 = (1.0 - c * c) / (ior * ior);
+    float eta = max(ior, 1.0e-3);
+    float sinT2 = (1.0 - c * c) / (eta * eta);
     float cosT = sqrt(max(1.0 - sinT2, 0.0));
-    float rs = (c - ior * cosT) / (c + ior * cosT);
-    float rp = (ior * c - cosT) / (ior * c + cosT);
+    float rs = (c - eta * cosT) / (c + eta * cosT);
+    float rp = (eta * c - cosT) / (eta * c + cosT);
     return 0.5 * (rs * rs + rp * rp);
 }
 
 // Beer-Lambert through the liquid column down to the ground and back up: path ~ 2*depth/cos(theta_t).
 vec3 rpColumnTransmission(float cosI, float ior, float depthMm, vec3 absorptionPerMm) {
     float c = clamp(cosI, 0.0, 1.0);
-    float cosT = sqrt(max(1.0 - (1.0 - c * c) / (ior * ior), 0.0025));
+    float eta = max(ior, 1.0e-3);
+    float cosT = sqrt(max(1.0 - (1.0 - c * c) / (eta * eta), 0.0025));
     return exp(-absorptionPerMm * (2.0 * max(depthMm, 0.0) / cosT));
 }
 

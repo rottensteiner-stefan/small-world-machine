@@ -208,24 +208,26 @@ export abstract class LiquidWaveMaterial extends AbstractMaterial {
     const props = this._renderManifest.properties as Record<string, unknown>;
     props["u_specColor"] = this.deepWaterColor.toFloat32Array();
 
+    const ds = Number.isFinite(this.domainScale) && this.domainScale > 0 ? this.domainScale : 1.0;
+
     const w1 = this._matParam3Array;
     w1[0] = this.wave1[0];
     w1[1] = this.wave1[1];
     w1[2] = this.wave1[2];
     // E4-B: Gerstner wavelength is a world-meter value -- DIVIDED by domainScale (identity at 1.0).
-    w1[3] = this.wave1[3] / this.domainScale;
+    w1[3] = this.wave1[3] / ds;
 
     const w2 = this._matParam4Array;
     w2[0] = this.wave2[0];
     w2[1] = this.wave2[1];
     w2[2] = this.wave2[2];
-    w2[3] = this.wave2[3] / this.domainScale;
+    w2[3] = this.wave2[3] / ds;
 
     const w3 = this._matParam5Array;
     w3[0] = this.wave3[0];
     w3[1] = this.wave3[1];
     w3[2] = this.wave3[2];
-    w3[3] = this.wave3[3] / this.domainScale;
+    w3[3] = this.wave3[3] / ds;
 
     const edge = this._matParam6Array;
     edge[0] = this.edgeColor.r;

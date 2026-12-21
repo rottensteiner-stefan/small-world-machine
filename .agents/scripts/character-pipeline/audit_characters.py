@@ -540,7 +540,7 @@ def g12_texture(rep, prof, profile_dir, pos, polys, uv_tris, mat_of_tri):
         return
     img = None
     for m in bpy.data.materials:
-        if m.use_nodes:
+        if m.node_tree:
             for n in m.node_tree.nodes:
                 if n.type == "BSDF_PRINCIPLED" and n.inputs["Base Color"].is_linked:
                     src = n.inputs["Base Color"].links[0].from_node

@@ -2,7 +2,11 @@ import { describe, it, expect } from "vitest";
 import { LatheGeometry, type LatheGeometryOptions } from "../../src/geometry/LatheGeometry.js";
 import { Cylinder } from "../../src/geometry/Cylinder.js";
 import { HollowTruncatedCone } from "../../src/geometry/HollowTruncatedCone.js";
+import { ModelGeometry } from "../../src/geometry/ModelGeometry.js";
+import { Sphere } from "../../src/geometry/Sphere.js";
 import { MathUtils } from "../../src/math/index.js";
+import { BoundingBox } from "../../src/physix/BoundingBox.js";
+import { BoundingSphere } from "../../src/physix/BoundingSphere.js";
 
 const base: LatheGeometryOptions = {
   rings: [
@@ -229,5 +233,49 @@ describe("AbstractGeometry.setBuffers / rebuild (M10)", () => {
     const before = c.getGeometryData().vertices;
     c.rebuild();
     expect(c.getGeometryData().vertices).not.toBe(before);
+  });
+
+  it("applyMatrix4/scale/rotateY invalidates cached bounds and tangents (incl. Sphere)", () => {
+    const cyl = new Cylinder({ radiusTop: 1, radiusBottom: 1, height: 2 });
+    const oldBounds = cyl.getBoundingVolume() as BoundingBox;
+    expect(oldBounds.max.x).toBeCloseTo(1, 5);
+    const oldTangents = cyl.getGeometryData().tangents;
+    expect(oldTangents!.length).toBeGreaterThan(0);
+
+    cyl.scale(3);
+    const scaledBounds = cyl.getBoundingVolume() as BoundingBox;
+    expect(scaledBounds).not.toBe(oldBounds);
+    expect(scaledBounds.max.x).toBeCloseTo(3, 5);
+    expect(scaledBounds.max.y).toBeCloseTo(3, 5);
+
+    const tri = new ModelGeometry(
+      new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      new Float32Array([0, 0, 1, 0, 0, 1]),
+      new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      new Uint16Array([0, 1, 2]),
+    );
+    const triTangentsBefore = tri.getGeometryData().tangents!;
+    expect(triTangentsBefore[0]).toBeCloseTo(1, 5);
+    expect(triTangentsBefore[2]).toBeCloseTo(0, 5);
+
+    tri.rotateY(Math.PI / 2);
+    const triDataAfter = tri.getGeometryData();
+    expect(triDataAfter.tangents).not.toBe(triTangentsBefore);
+    expect(triDataAfter.tangents![0]).toBeCloseTo(0, 5);
+    expect(triDataAfter.tangents![2]).toBeCloseTo(-1, 5);
+    expect(triDataAfter.tangents![3]).toBe(1);
+    const triBoundsAfter = tri.getBoundingVolume() as BoundingBox;
+    expect(triBoundsAfter.min.z).toBeCloseTo(-1, 5);
+    expect(triBoundsAfter.max.x).toBeCloseTo(0, 5);
+
+    const sphere = new Sphere({ radius: 2 });
+    expect(sphere.getBoundingVolume()).toBeInstanceOf(BoundingSphere);
+    sphere.scale(3);
+    const sphereScaledBounds = sphere.getBoundingVolume() as BoundingBox;
+    expect(sphereScaledBounds).toBeInstanceOf(BoundingBox);
+    expect(sphereScaledBounds.max.y).toBeCloseTo(6, 5);
+    sphere.rebuild();
+    expect(sphere.getBoundingVolume()).toBeInstanceOf(BoundingSphere);
+    expect((sphere.getBoundingVolume() as BoundingSphere).radius).toBeCloseTo(2, 5);
   });
 });

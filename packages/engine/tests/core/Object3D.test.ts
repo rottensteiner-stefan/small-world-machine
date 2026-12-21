@@ -188,6 +188,26 @@ describe("Object3D graph operations", () => {
     expect(root.children).not.toContain(doomed);
     expect(root.children).toContain(survivor);
   });
+
+  it("add() rejects self-parenting and ancestor cycles", () => {
+    const root = new Object3D("root");
+    const child = new Object3D("child");
+    const grandchild = new Object3D("grandchild");
+    root.add(child);
+    child.add(grandchild);
+
+    expect(() => root.add(root)).toThrow(/itself/);
+    expect(() => child.add(root)).toThrow(/cycle/);
+    expect(() => grandchild.add(root)).toThrow(/cycle/);
+  });
+
+  it("clearing pointer handlers when no PickingBehavior exists does not attach one", () => {
+    const obj = new Object3D("idle");
+    obj.onPointerDown = undefined;
+    obj.onPointerUp = undefined;
+    obj.onPointerMove = undefined;
+    expect(obj.behaviors).toHaveLength(0);
+  });
 });
 
 describe("Object3D behavior lifecycle", () => {

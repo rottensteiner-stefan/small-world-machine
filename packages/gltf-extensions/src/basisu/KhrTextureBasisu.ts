@@ -47,7 +47,17 @@ export function createKhrTextureBasisuPlugin(
           const buffer = buffers[bv.buffer];
           if (buffer) {
             const byteOffset = bv.byteOffset ?? 0;
-            const chunk = buffer.slice(byteOffset, byteOffset + bv.byteLength);
+            const byteLength = bv.byteLength;
+            if (
+              !Number.isInteger(byteOffset) ||
+              !Number.isInteger(byteLength) ||
+              byteOffset < 0 ||
+              byteLength < 0 ||
+              byteOffset + byteLength > buffer.byteLength
+            ) {
+              return null;
+            }
+            const chunk = buffer.slice(byteOffset, byteOffset + byteLength);
             return BasisTranscoder.transcode(chunk, imageDef.mimeType ?? "image/ktx2", options);
           }
         }

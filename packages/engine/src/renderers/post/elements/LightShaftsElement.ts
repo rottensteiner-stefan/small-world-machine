@@ -68,8 +68,7 @@ export class LightShaftsElement extends PostProcessingElement {
     const o = offset;
     out[o + 44] = this.intensity; // shaftsParams.x
     out[o + 45] = this.density; // shaftsParams.y
-    out[o + 46] = 0.0; // shaftsParams.z
-    out[o + 47] = 0.0; // shaftsParams.w
+    // Slots 46..47 (shaftsParams.zw) are owned by LutGradingElement (intensity, size).
     out[o + 48] = this.color.r; // shaftsColor.r
     out[o + 49] = this.color.g; // shaftsColor.g
     out[o + 50] = this.color.b; // shaftsColor.b

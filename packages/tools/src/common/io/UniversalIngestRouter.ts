@@ -39,17 +39,8 @@ export class UniversalIngestRouter {
       return this.routeSingleFile(onlyFile);
     }
 
-    // 2. Multi-file check: Check if files form a PBR material set
-    const pbrMatch = matchPbrSlots(files.map((f) => ({ name: f.name, blob: f })));
-    if (pbrMatch) {
-      return {
-        kind: "pbr-set",
-        pbrSet: pbrMatch,
-        name: pbrMatch.name,
-      };
-    }
-
-    // 3. Multi-file check: glTF bundle with .gltf + .bin + textures
+    // 2. Multi-file check: glTF bundle with .gltf + .bin + textures (checked before PBR sets,
+    // matching `routeZipArchive`, so accompanying texture maps do not swallow the 3D model)
     const gltfMain = files.find(
       (f) => f.name.toLowerCase().endsWith(".gltf") || f.name.toLowerCase().endsWith(".glb"),
     );
@@ -62,6 +53,16 @@ export class UniversalIngestRouter {
         source,
         mainFile: gltfMain.name,
         name: gltfMain.name.replace(/\.[^/.]+$/, ""),
+      };
+    }
+
+    // 3. Multi-file check: Check if files form a PBR material set
+    const pbrMatch = matchPbrSlots(files.map((f) => ({ name: f.name, blob: f })));
+    if (pbrMatch) {
+      return {
+        kind: "pbr-set",
+        pbrSet: pbrMatch,
+        name: pbrMatch.name,
       };
     }
 
@@ -284,7 +285,7 @@ export class UniversalIngestRouter {
     }
 
     const blob = await res.blob();
-    const urlFilename = url.split("?")[0]?.split("/").pop() || "downloaded_asset";
+    const urlFilename = url.split(/[?#]/)[0]?.split("/").pop() || "downloaded_asset";
     const file = new File([blob], urlFilename, { type: blob.type });
 
     return this.routeSingleFile(file);

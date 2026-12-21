@@ -147,11 +147,14 @@ export class BasisTranscoder {
       throw new Error("[BasisTranscoder] KTX2 file contained no usable image plane");
     }
 
-    // Block-compressed output -> explicit GPU mip chain. ETC1 maps onto ETC2
-    // (identical block layout for our purposes), RGBA32 falls back to uncompressed.
-    const compressedFormat = engineFormatForBasisFormat(
-      format === BasisTranscoderFormat.ETC1 ? BasisTranscoderFormat.ETC2 : format,
-    );
+    // Block-compressed output -> explicit GPU mip chain; RGBA32 falls back to uncompressed.
+    // ETC1 is 8 bytes/block (RGB-only) and must never be coerced to ETC2_RGBA8 (16 bytes/block).
+    if (format === BasisTranscoderFormat.ETC1) {
+      throw new Error(
+        "[BasisTranscoder] ETC1 output is unsupported (cannot map 8-byte blocks onto ETC2_RGBA8)",
+      );
+    }
+    const compressedFormat = engineFormatForBasisFormat(format);
     if (compressedFormat) {
       return Texture.fromCompressed({
         format: compressedFormat,
@@ -196,25 +199,39 @@ export class BasisTranscoder {
     images: BasisDecodeResult["images"],
     options?: BasisTranscodeOptions,
   ): Texture {
-    const base = images.find((image) => image.mipLevel === 0);
-    if (!base) {
-      throw new Error("[BasisTranscoder] KTX2 file contained no usable base RGBA8 plane");
+    const base = images.filter((image) => image.mipLevel === 0);
+    if (base.length !== 1) {
+      throw new Error(
+        `[BasisTranscoder] Only single-image (2D) KTX2 payloads map to an RGBA8 mip chain (found ${base.length} base images)`,
+      );
+    }
+    const minLevel = Math.min(...images.map((image) => image.mipLevel));
+    if (minLevel < 0) {
+      throw new Error(`[BasisTranscoder] RGBA8 mip chain contains negative level ${minLevel}`);
+    }
+    const maxLevel = Math.max(...images.map((image) => image.mipLevel));
+    const expectedCount = maxLevel + 1;
+    if (images.length !== expectedCount) {
+      throw new Error(
+        `[BasisTranscoder] RGBA8 mip chain expected ${expectedCount} levels, found ${images.length}`,
+      );
     }
 
-    const levelCount =
-      options?.mipmaps === false ? 1 : Math.max(...images.map((image) => image.mipLevel)) + 1;
+    const levelCount = options?.mipmaps === false ? 1 : expectedCount;
     const mipData: Uint8Array[] = [];
     for (let level = 0; level < levelCount; level++) {
       const img = images.find((candidate) => candidate.mipLevel === level);
-      if (!img) break;
+      if (!img) {
+        throw new Error(`[BasisTranscoder] RGBA8 mip chain is missing level ${level}`);
+      }
       this._flipRgbaPlaneInPlace(img.width, img.height, img.data);
       mipData.push(img.data);
     }
 
     return Texture.fromRawMipChain(
       {
-        width: base.width,
-        height: base.height,
+        width: base[0]!.width,
+        height: base[0]!.height,
         mipData,
       },
       options?.mipmaps === undefined ? undefined : { generateMipmaps: options.mipmaps },

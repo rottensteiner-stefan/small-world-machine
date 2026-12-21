@@ -345,12 +345,12 @@ export class Showcase extends AbstractShowcase {
       starFanPts.push(new Vector3D(Math.cos(angle) * r, Math.sin(angle) * r, 0));
     }
 
-    // Helper: Filled Polygon with Hole (Square with circular cutout)
+    // Helper: Filled Polygon with Hole (Square with circular cutout, CCW from +Y so normal is +Y)
     const squareOuterRing = [
       new Vector3D(-1.5, 0, -1.5),
-      new Vector3D(1.5, 0, -1.5),
-      new Vector3D(1.5, 0, 1.5),
       new Vector3D(-1.5, 0, 1.5),
+      new Vector3D(1.5, 0, 1.5),
+      new Vector3D(1.5, 0, -1.5),
     ];
     const circularHoleRing: Vector3D[] = [];
     const holeSegments = 16;

@@ -379,6 +379,9 @@ export class Fire {
     wind?: Readonly<Vector3D>,
     lean?: Readonly<Vector3D>,
   ): void {
+    if (!Number.isFinite(deltaTime) || deltaTime < 0) {
+      return;
+    }
     // Advance the light first so the flame/glow envelope reads this frame's flicker value.
     this.lightBehavior.time += deltaTime;
     this.lightBehavior.apply();

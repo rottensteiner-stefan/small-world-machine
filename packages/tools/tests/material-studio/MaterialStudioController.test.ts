@@ -93,10 +93,22 @@ describe("MaterialStudioController state", () => {
 
     expect(state?.textureSrc).toBe(parked.textureSrc);
     expect(state?.fileName).toBe("granite");
+    expect(state?.tab).toBe("normal");
     expect(state?.geometry).toBe("torus");
     expect(state?.controls["height-blur-slider"]).toBe("7");
     expect(state?.controls["height-invert"]).toBe(true);
     expect(state?.controls["normal-format"]).toBe("directx");
+  });
+
+  it("ignores prototype-chain values dispatched on profile-select without throwing", () => {
+    boundController();
+    const select = document.getElementById("profile-select") as HTMLSelectElement;
+    const option = document.createElement("option");
+    option.value = "constructor";
+    select.appendChild(option);
+    select.value = "constructor";
+
+    expect(() => select.dispatchEvent(new Event("change"))).not.toThrow();
   });
 
   it("reads changed controls and the open geometry from the DOM", () => {

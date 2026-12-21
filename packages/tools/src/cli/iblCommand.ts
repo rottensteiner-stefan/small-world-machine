@@ -90,8 +90,10 @@ function parseIblArgs(rawArgs: readonly string[]): ParsedIblArgs | string {
     } else if (arg === "--panorama-only") {
       panoramaOnly = true;
     } else if (arg.startsWith("--")) {
-      const flag = arg.slice(2) as keyof typeof INTEGER_FLAGS;
-      const optionKey = INTEGER_FLAGS[flag];
+      const flag = arg.slice(2);
+      const optionKey = Object.hasOwn(INTEGER_FLAGS, flag)
+        ? INTEGER_FLAGS[flag as keyof typeof INTEGER_FLAGS]
+        : undefined;
       if (optionKey === undefined) {
         return `unknown option ${arg}`;
       }
@@ -102,6 +104,8 @@ function parseIblArgs(rawArgs: readonly string[]): ParsedIblArgs | string {
         return `${arg} needs an integer, got "${raw}"`;
       }
       rawOptions[optionKey] = num;
+    } else if (arg.startsWith("-")) {
+      return `unknown option ${arg}`;
     } else if (outDir === undefined) {
       outDir = arg;
     } else {

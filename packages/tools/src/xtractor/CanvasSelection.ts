@@ -114,8 +114,8 @@ export class CanvasSelection {
   /** Client mouse position in canvas pixels plus the canvas-px per CSS-px scale. */
   public toCanvasPoint(e: MouseEvent): { x: number; y: number; scaleX: number; scaleY: number } {
     const bounds = this._canvas.getBoundingClientRect();
-    const scaleX = this._canvas.width / bounds.width;
-    const scaleY = this._canvas.height / bounds.height;
+    const scaleX = bounds.width > 0 ? this._canvas.width / bounds.width : 1;
+    const scaleY = bounds.height > 0 ? this._canvas.height / bounds.height : 1;
     return {
       x: (e.clientX - bounds.left) * scaleX,
       y: (e.clientY - bounds.top) * scaleY,
@@ -201,10 +201,10 @@ export class CanvasSelection {
 
   private _applyInputs(): void {
     if (!this._rect) return;
-    this._rect.x = parseInt(this._inputX.value) || 0;
-    this._rect.y = parseInt(this._inputY.value) || 0;
-    this._rect.w = parseInt(this._inputW.value) || 10;
-    this._rect.h = parseInt(this._inputH.value) || 10;
+    this._rect.x = Math.max(0, parseInt(this._inputX.value, 10) || 0);
+    this._rect.y = Math.max(0, parseInt(this._inputY.value, 10) || 0);
+    this._rect.w = Math.max(1, parseInt(this._inputW.value, 10) || 10);
+    this._rect.h = Math.max(1, parseInt(this._inputH.value, 10) || 10);
     this._updateBox(this._rect.x, this._rect.y, this._rect.w, this._rect.h);
     this._captureCrop();
   }
@@ -221,8 +221,8 @@ export class CanvasSelection {
   private _canvasScale(): { scaleX: number; scaleY: number } {
     const bounds = this._canvas.getBoundingClientRect();
     return {
-      scaleX: this._canvas.width / bounds.width,
-      scaleY: this._canvas.height / bounds.height,
+      scaleX: bounds.width > 0 ? this._canvas.width / bounds.width : 1,
+      scaleY: bounds.height > 0 ? this._canvas.height / bounds.height : 1,
     };
   }
 

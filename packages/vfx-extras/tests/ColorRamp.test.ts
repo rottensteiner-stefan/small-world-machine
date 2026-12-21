@@ -108,4 +108,19 @@ describe("ColorRamp duplicate stop time (float32 rounding)", () => {
     expect(out.g).toBe(1);
     expect(out.r).toBe(0);
   });
+
+  it("ignores NaN stop times and routes NaN queries to the first stop", () => {
+    const ramp = new ColorRamp();
+    ramp.addStop(0, new Color(0.2, 0.4, 0.6, 1));
+    ramp.addStop(1, new Color(0.8, 0.2, 0.1, 0.5));
+    ramp.addStop(Number.NaN, new Color(1, 0, 0, 1));
+    expect(ramp.stopCount).toBe(2);
+
+    const out = new Color();
+    ramp.evaluateInto(Number.NaN, out);
+    expect(out.r).toBeCloseTo(0.2, 6);
+    expect(out.g).toBeCloseTo(0.4, 6);
+    expect(out.b).toBeCloseTo(0.6, 6);
+    expect(out.a).toBe(1);
+  });
 });

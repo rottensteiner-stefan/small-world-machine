@@ -60,6 +60,7 @@ export class ForestLookBlender {
    * blended look when the weight moved by >= 0.01. `deltaTime` <= 0 snaps. Returns true on apply.
    */
   public update(postProcessing: PostProcessingGroup, target: number, deltaTime: number): boolean {
+    if (!Number.isFinite(target) || !Number.isFinite(deltaTime)) return false;
     const k = deltaTime > 0 ? Math.min(1, deltaTime * this.rate) : 1;
     this.weight += (Math.min(1, Math.max(0, target)) - this.weight) * k;
     if (Math.abs(this.weight - this._applied) < 0.01) return false;

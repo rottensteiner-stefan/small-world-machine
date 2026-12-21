@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { EventDispatcherImpl } from "../../src/core/events/EventDispatcherImpl.js";
 
 describe("EventDispatcherImpl", () => {
-  it("dispatches events with zero intermediate allocations", () => {
+  it("dispatches events to registered listeners in order with payload", () => {
     const dispatcher = new EventDispatcherImpl();
     const results: number[] = [];
 

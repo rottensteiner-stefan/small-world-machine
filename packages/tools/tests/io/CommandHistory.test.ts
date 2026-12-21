@@ -57,4 +57,24 @@ describe("CommandHistory", () => {
     expect(history.navigatePageDown("cmd_10")).toBe("cmd_15");
     expect(history.navigatePageDown("cmd_15")).toBe("current");
   });
+
+  it("handles empty history, blank commands, resetDraft, and non-positive pageStep", () => {
+    const history = new CommandHistory({ pageStep: 0 });
+    expect(history.navigateUp("draft")).toBeNull();
+    expect(history.navigateDown("draft")).toBeNull();
+
+    history.push("   ");
+    expect(history.entries).toEqual([]);
+
+    history.push("first");
+    history.push("second");
+    expect(history.navigatePageUp("draft")).toBe("second");
+    expect(history.navigatePageDown("second")).toBe("draft");
+    expect(history.navigateDown("draft")).toBeNull();
+
+    history.navigateUp("new draft");
+    history.resetDraft();
+    expect(history.currentIndex).toBe(2);
+    expect(history.navigateDown("ignored")).toBeNull();
+  });
 });

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { GeometryDataInterface, StandardMaterial } from "@small-world-machine/engine";
-import { mergeVegetationParts, type VegetationPart } from "../src/species/VegetationSpecies.js";
+import {
+  Object3D,
+  type GeometryDataInterface,
+  type StandardMaterial,
+} from "@small-world-machine/engine";
+import {
+  collectVegetationParts,
+  mergeVegetationParts,
+  type VegetationPart,
+} from "../src/species/VegetationSpecies.js";
 
 function part(name: string, offsetY: number, color: [number, number, number]): VegetationPart {
   const geometry = {
@@ -51,5 +59,38 @@ describe("mergeVegetationParts", () => {
     expect(Array.from(geo.colors!.subarray(0, 4))).toEqual([1, 1, 1, 0]);
     expect(geo.colors![3 * 4 + 3]).toBe(1);
     expect(Array.from(geo.materialLayers!)).toEqual([0, 0, 0, 1, 1, 1]);
+  });
+
+  it("collects parts in DFS order with world-Y offset relative to root", () => {
+    const root = new Object3D("Tree");
+    root.setPosition(0, 5, 0);
+    const trunk = new Object3D("Trunk");
+    trunk.setPosition(0, 1, 0);
+    trunk.geometry = part("trunk", 0, [0.5, 0.3, 0.1]).geometry;
+    trunk.material = part("trunk", 0, [0.5, 0.3, 0.1]).material;
+    const crown = new Object3D("Crown");
+    crown.setPosition(0, 3, 0);
+    crown.geometry = part("crown", 0, [0.2, 0.6, 0.2]).geometry;
+    crown.material = part("crown", 0, [0.2, 0.6, 0.2]).material;
+    trunk.add(crown);
+    root.add(trunk);
+
+    const collected = collectVegetationParts(root);
+    expect(collected.map((p) => p.name)).toEqual(["Trunk", "Crown"]);
+    expect(collected[0]!.offsetY).toBeCloseTo(1, 5);
+    expect(collected[1]!.offsetY).toBeCloseTo(4, 5);
+  });
+
+  it("rejects parts without indices instead of crashing mid-merge", () => {
+    const indexed = part("trunk", 0, [0.5, 0.3, 0.1]);
+    const nonIndexed: VegetationPart = {
+      name: "loose",
+      geometry: {
+        vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      } as unknown as GeometryDataInterface,
+      material: indexed.material,
+      offsetY: 0,
+    };
+    expect(() => mergeVegetationParts([indexed, nonIndexed])).toThrow();
   });
 });

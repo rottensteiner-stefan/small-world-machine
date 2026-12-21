@@ -74,9 +74,9 @@ export function computeHaloGrid(
   height: number,
   gridDivisor: number,
 ): DualSigmaHaloGrid {
-  const safeW = Math.max(1, Math.round(width));
-  const safeH = Math.max(1, Math.round(height));
-  const div = Math.max(1, gridDivisor);
+  const safeW = Number.isFinite(width) ? Math.max(1, Math.round(width)) : 1;
+  const safeH = Number.isFinite(height) ? Math.max(1, Math.round(height)) : 1;
+  const div = Number.isFinite(gridDivisor) ? Math.max(1, gridDivisor) : HALO_DEFAULT_GRID_DIVISOR;
   const gw = Math.max(1, Math.round(safeW / div));
   const gh = Math.max(1, Math.round(safeH / div));
   const actualAspect = safeH / gh / (safeW / gw);
@@ -93,10 +93,10 @@ export function computeDualSigmaAxes(
   actualAspect: number,
   anisotropy: number,
 ): DualSigmaHaloSigmas {
-  const aspect = Math.max(0.25, actualAspect);
-  const aniso = Math.max(0.1, anisotropy);
-  const ny = Math.max(0.001, nearSigma);
-  const fy = Math.max(0.001, farSigma);
+  const aspect = Number.isFinite(actualAspect) ? Math.max(0.25, actualAspect) : 1.0;
+  const aniso = Number.isFinite(anisotropy) ? Math.max(0.1, anisotropy) : HALO_DEFAULT_ANISOTROPY;
+  const ny = Number.isFinite(nearSigma) ? Math.max(0.001, nearSigma) : HALO_DEFAULT_NEAR_SIGMA;
+  const fy = Number.isFinite(farSigma) ? Math.max(0.001, farSigma) : HALO_DEFAULT_FAR_SIGMA;
   return {
     nearX: Math.max(0.001, ny * aspect * aniso),
     nearY: ny,
@@ -122,8 +122,12 @@ export function combineDualSigmaHalo(
   farWeight: number,
   tintChannel: number = 1.0,
 ): number {
-  const safeIntensity = Math.max(0, intensity);
-  const safeTint = Math.max(0, tintChannel);
-  const raw = safeIntensity * safeTint * (nearWeight * near + farWeight * far);
+  const safeNear = Number.isFinite(near) ? near : 0;
+  const safeFar = Number.isFinite(far) ? far : 0;
+  const safeIntensity = Number.isFinite(intensity) ? Math.max(0, intensity) : 0;
+  const safeNearWeight = Number.isFinite(nearWeight) ? nearWeight : 0;
+  const safeFarWeight = Number.isFinite(farWeight) ? farWeight : 0;
+  const safeTint = Number.isFinite(tintChannel) ? Math.max(0, tintChannel) : 0;
+  const raw = safeIntensity * safeTint * (safeNearWeight * safeNear + safeFarWeight * safeFar);
   return Math.min(1, Math.max(0, raw));
 }

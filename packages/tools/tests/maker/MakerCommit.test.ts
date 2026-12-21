@@ -143,6 +143,7 @@ describe("MakerUndoCore — snapshotCommand contract", () => {
       },
     });
 
+    let applyCalls = 0;
     runner.snapshotCommand(
       [obj],
       (o) => o.value,
@@ -151,6 +152,7 @@ describe("MakerUndoCore — snapshotCommand contract", () => {
       },
       "Move",
       () => {
+        applyCalls++;
         obj.value = 42;
       },
     );
@@ -158,6 +160,7 @@ describe("MakerUndoCore — snapshotCommand contract", () => {
     // Target state is reached at commit time (rerun of the redo payload).
     expect(obj.value).toBe(42);
     expect(followUp).toBe(1);
+    expect(applyCalls).toBe(1);
 
     // Undo restores the captured pre-state.
     stack.undo();
@@ -168,6 +171,7 @@ describe("MakerUndoCore — snapshotCommand contract", () => {
     stack.redo();
     expect(obj.value).toBe(42);
     expect(followUp).toBe(3);
+    expect(applyCalls).toBe(1);
   });
 
   it("applies the redo payload after every redo path (multiple snapshots round trip)", () => {

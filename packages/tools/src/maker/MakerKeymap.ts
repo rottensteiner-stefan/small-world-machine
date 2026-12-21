@@ -94,8 +94,14 @@ export interface MakerKeyBinding {
  * everything else falls through to the rest of the table.
  */
 function decalRoute(ctx: MakerKeyContext, event: MakerKeyEvent): boolean {
-  // The stamp's own "d" toggle must not flicker while the key is held.
-  if (event.repeat === true && "d" === event.key.toLowerCase()) {
+  // The stamp's own unmodified "d" toggle must not flicker while the key is held.
+  if (
+    event.repeat === true &&
+    "d" === event.key.toLowerCase() &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
     event.preventDefault();
     return true;
   }

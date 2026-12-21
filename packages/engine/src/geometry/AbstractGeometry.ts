@@ -1,4 +1,5 @@
-import { MathPool, Matrix4, Vector3D } from "../math/index.js";
+import type { Vector3D } from "../math/index.js";
+import { MathPool, Matrix4 } from "../math/index.js";
 import { BoundingBox } from "../physix/index.js";
 import type {
   GeometryDataInterface,
@@ -41,6 +42,8 @@ export abstract class AbstractGeometry implements Geometry {
   protected _isLineGeometry: boolean = false;
   /** Cached bounding volume to prevent re-allocation */
   protected _cachedBoundingVolume: BoundingVolume | undefined = undefined;
+  /** True once `applyMatrix4` mutates vertices directly, so analytic subclass bounds no longer apply. */
+  protected _hasAppliedTransform: boolean = false;
 
   /**
    * Generates the raw geometry data. Must be implemented by subclasses.
@@ -106,9 +109,16 @@ export abstract class AbstractGeometry implements Geometry {
    * vertex shader flips `B` and mirrored normal-mapped relief stays correct.
    */
   public computeTangents(): void {
-    if (0 === this._vertices.length || 0 === this._uvs.length || this._isLineGeometry) return;
+    const vertexCount: number = this._vertices.length / 3;
+    if (0 === vertexCount || this._uvs.length < vertexCount * 2 || this._isLineGeometry) {
+      return;
+    }
 
-    this._tangents = new Float32Array((this._vertices.length / 3) * 4);
+    if (this._normals.length < this._vertices.length) {
+      this.computeNormals();
+    }
+
+    this._tangents = new Float32Array(vertexCount * 4);
 
     if (undefined === this._indices || 0 !== this._indices.length % 3) {
       return;
@@ -437,6 +447,8 @@ export abstract class AbstractGeometry implements Geometry {
     // Derived caches belong to the previous buffers; drop them so they are recomputed.
     this._tangents = new Float32Array();
     this._cachedBoundingVolume = undefined;
+    this._wireframeIndices = undefined;
+    this._hasAppliedTransform = false;
     this.generateGeometryData();
   }
 
@@ -525,7 +537,7 @@ export abstract class AbstractGeometry implements Geometry {
    * @returns this
    */
   public applyMatrix4(matrix: Matrix4): this {
-    const v: Vector3D = new Vector3D();
+    const v: Vector3D = MathPool.acquireVector();
     for (let i: number = 0; i < this._vertices.length; i += 3) {
       v.x = this._vertices[i] ?? 0;
       v.y = this._vertices[i + 1] ?? 0;
@@ -535,6 +547,10 @@ export abstract class AbstractGeometry implements Geometry {
       this._vertices[i + 1] = v.y;
       this._vertices[i + 2] = v.z;
     }
+    MathPool.releaseVector(v);
+    this._tangents = new Float32Array();
+    this._cachedBoundingVolume = undefined;
+    this._hasAppliedTransform = true;
     this.computeNormals();
     return this;
   }

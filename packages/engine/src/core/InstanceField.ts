@@ -686,7 +686,7 @@ export interface LodTransitionBandSplit {
  * `band <= 0` therefore always single-writes (candidate C). Strict membership keeps `blend` in
  * (0,1): the exact band edges are NOT in-band, so no slot ever carries the ambiguous p=0/p=1
  * endpoint (they fall to the single-write path into the correctly selected bucket).
- * Search order is the finest boundary first; at most one boundary can contain `diameterPx` for
+ * Search order is ascending (coarsest boundary first); at most one boundary can contain `diameterPx` for
  * sane bands (ascending thresholds, no overlapping bands). The GPU lane MUST agree with this pair
  * and these blends (IF-CULL-DETERMINISM / IF-CULL-ROUTING).
  *

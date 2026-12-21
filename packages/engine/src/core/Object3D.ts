@@ -247,6 +247,7 @@ export class Object3D implements Collidable {
     handler:
       ((ray: import("../physix/index.js").Ray, intersectionPoint: Vector3D) => void) | undefined,
   ) {
+    if (undefined === handler && undefined === this._pickingBehavior) return;
     this._ensurePickingBehavior().onPointerDown = handler;
   }
 
@@ -254,6 +255,7 @@ export class Object3D implements Collidable {
     return this._pickingBehavior?.onPointerUp;
   }
   public set onPointerUp(handler: (() => void) | undefined) {
+    if (undefined === handler && undefined === this._pickingBehavior) return;
     this._ensurePickingBehavior().onPointerUp = handler;
   }
 
@@ -261,6 +263,7 @@ export class Object3D implements Collidable {
     return this._pickingBehavior?.onPointerMove;
   }
   public set onPointerMove(handler: ((ray: import("../physix/index.js").Ray) => void) | undefined) {
+    if (undefined === handler && undefined === this._pickingBehavior) return;
     this._ensurePickingBehavior().onPointerMove = handler;
   }
 
@@ -340,6 +343,18 @@ export class Object3D implements Collidable {
 
   public add(...children: Object3D[]): void {
     for (const child of children) {
+      if (child === this) {
+        throw new Error(`[Object3D] Cannot add object '${child.name}' as a child of itself.`);
+      }
+      let ancestor: Object3D | undefined = this._parent;
+      while (ancestor) {
+        if (ancestor === child) {
+          throw new Error(
+            `[Object3D] Cannot add ancestor '${child.name}' as a child of '${this.name}' (would create a cycle).`,
+          );
+        }
+        ancestor = ancestor._parent;
+      }
       // Re-parenting, not a discard: detach without notifying any scene, so the child's GPU
       // resources aren't released while it's still alive elsewhere in the graph.
       if (child._parent) child._parent._detach(child);
@@ -486,6 +501,20 @@ export class Object3D implements Collidable {
           if (localBounds.type === 0 /* BoundingType.SPHERE */) {
             b.center.copyFrom(localBounds.center);
             b.radius = localBounds.radius;
+          } else if (localBounds.type === 1 /* BoundingType.BOX */) {
+            const cx = (localBounds.min.x + localBounds.max.x) * 0.5;
+            const cy = (localBounds.min.y + localBounds.max.y) * 0.5;
+            const cz = (localBounds.min.z + localBounds.max.z) * 0.5;
+            const hx = (localBounds.max.x - localBounds.min.x) * 0.5;
+            const hy = (localBounds.max.y - localBounds.min.y) * 0.5;
+            const hz = (localBounds.max.z - localBounds.min.z) * 0.5;
+            if (localBounds.isEmpty() || !Number.isFinite(cx + cy + cz + hx + hy + hz)) {
+              b.center.set(0, 0, 0);
+              b.radius = 0;
+            } else {
+              b.center.set(cx, cy, cz);
+              b.radius = Math.hypot(hx, hy, hz);
+            }
           }
           b.transform(this.worldMatrix);
         } else if (bounds.type === 2 /* BoundingType.OBB */) {

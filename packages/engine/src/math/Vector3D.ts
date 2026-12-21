@@ -110,7 +110,13 @@ export class Vector3D implements Vector {
    * @returns this
    */
   public divideScalar(s: number): this {
-    return this.scale(1.0 / s);
+    if (0 !== s) {
+      return this.scale(1.0 / s);
+    }
+    this.x = 0;
+    this.y = 0;
+    this.z = 0;
+    return this;
   }
 
   /**

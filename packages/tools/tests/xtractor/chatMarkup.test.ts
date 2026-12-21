@@ -18,4 +18,10 @@ describe("chat markup", () => {
       "<pre><code>&lt;b&gt;x&lt;/b&gt;<br/></code></pre>",
     );
   });
+
+  it("does not apply inline-code or bold formatting inside fenced code blocks", () => {
+    expect(renderChatMarkup("```js\nconst s = `a`; const n = 2 ** 3 ** 4;\n```")).toBe(
+      "<pre><code>const s = `a`; const n = 2 ** 3 ** 4;<br/></code></pre>",
+    );
+  });
 });

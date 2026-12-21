@@ -76,7 +76,8 @@ export class FileAssetSource implements IAssetSource {
       if (!url.startsWith(prefix)) {
         return fetch(url, init);
       }
-      const cleanPath = this._security.sanitizePath(url.substring(prefix.length));
+      const relPath = url.substring(prefix.length).split(/[?#]/)[0] ?? "";
+      const cleanPath = this._security.sanitizePath(relPath);
       const file = this._files.get(cleanPath);
       if (!file) {
         return new Response(`[FileAssetSource] Asset '${cleanPath}' not found`, {

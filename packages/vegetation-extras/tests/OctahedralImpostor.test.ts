@@ -42,6 +42,10 @@ describe("OctahedralImpostor", () => {
       expect(oy).toBeCloseTo(dy, 5);
       expect(oz).toBeCloseTo(dz, 5);
     }
+    expect(dirToHemiOctahedron(0, 0, 0)).toEqual([0.5, 0.5]);
+    const [hu, hv] = dirToHemiOctahedron(0.6, -0.8, 0.0);
+    const [, hoy] = hemiOctahedronToDir(hu, hv);
+    expect(hoy).toBeCloseTo(0, 5);
   });
 
   it("bijectively round-trips full-octahedral directions across S^2 (@invariant VEG-OCT-BIJECTION)", () => {
@@ -128,6 +132,8 @@ describe("OctahedralImpostor", () => {
       const expected = octahedralCellCenterDir(col, row, manifest.gridSize, manifest.mapping);
       expect(Math.hypot(direction[0], direction[1], direction[2])).toBeCloseTo(1, 5);
       expect(direction[0]).toBeCloseTo(expected[0], 5);
+      expect(direction[1]).toBeCloseTo(expected[1], 5);
+      expect(direction[2]).toBeCloseTo(expected[2], 5);
       return {
         albedoAlpha: new Uint8Array(manifest.tileResolution * manifest.tileResolution * 4).fill(
           255,
@@ -136,6 +142,17 @@ describe("OctahedralImpostor", () => {
     });
     expect(seenCells).toBe(16);
     expect(captured.normalDepth.length).toBe(64 * 64 * 4);
+
+    await expect(
+      captureOctahedralImpostorAtlas(manifest, () => ({
+        albedoAlpha: new Uint8Array(manifest.tileResolution * manifest.tileResolution * 4),
+        normalDepth: new Uint8Array(4),
+      })),
+    ).rejects.toThrow();
+
+    expect(() => createOctahedralImpostorManifest({ gridSize: Number.NaN })).toThrow();
+    expect(() => createOctahedralImpostorManifest({ tileResolution: 4 })).toThrow();
+    expect(() => createOctahedralImpostorManifest({ boundingRadius: Infinity })).toThrow();
 
     const { albedoMap, normalDepthMap } = createTexturesFromImpostorAtlas(atlas);
     const mat = new OctahedralImpostorMaterial({ manifest, albedoMap, normalDepthMap });

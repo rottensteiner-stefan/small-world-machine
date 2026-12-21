@@ -90,7 +90,8 @@ export class InteractionManager {
     const rect = this._cachedRect ?? (this._cachedRect = this.canvas.getBoundingClientRect());
     const x = mouse.x - rect.left;
     const y = mouse.y - rect.top;
-    const outsideCanvas = x < 0 || x > rect.width || y < 0 || y > rect.height;
+    const outsideCanvas =
+      rect.width <= 0 || rect.height <= 0 || x < 0 || x > rect.width || y < 0 || y > rect.height;
 
     if (this.input.isPointerLocked || outsideCanvas) {
       this._clearHover();

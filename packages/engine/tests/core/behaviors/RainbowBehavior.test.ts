@@ -44,4 +44,22 @@ describe("RainbowBehavior", () => {
     expect(light.color.g).toBeCloseTo(1.0, 1);
     expect(light.color.b).toBeCloseTo(0.0, 1);
   });
+
+  it("wraps hue cleanly across multiple full cycles and negative deltas", () => {
+    const target = new Object3D("testTarget");
+    target.material = new StandardMaterial({ color: new Color(0, 0, 0) });
+    const behavior = new RainbowBehavior(1.0);
+    behavior.onAttach(target);
+
+    behavior.update(3.5); // 3.5 mod 1 = 0.5 -> Cyan
+    const mat = target.material as StandardMaterial;
+    expect(mat.color.r).toBeCloseTo(0, 1);
+    expect(mat.color.g).toBeCloseTo(1, 1);
+    expect(mat.color.b).toBeCloseTo(1, 1);
+
+    behavior.update(-2.25); // (0.5 - 2.25) mod 1 = 0.25 -> Yellow-Green
+    expect(mat.color.r).toBeCloseTo(0.5, 1);
+    expect(mat.color.g).toBeCloseTo(1, 1);
+    expect(mat.color.b).toBeCloseTo(0, 1);
+  });
 });

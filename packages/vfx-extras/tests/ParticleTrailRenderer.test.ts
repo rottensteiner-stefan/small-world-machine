@@ -206,4 +206,13 @@ describe("C2 ParticleTrailRenderer (Dave D4 — TRAIL-GEOMETRY-VALID)", () => {
       }
     }
   });
+
+  it("defaults NaN maxHistory to 512 instead of collapsing ring capacity to 0", () => {
+    const trail = new ParticleTrailRenderer({
+      maxHistory: Number.NaN,
+      material: new BasicMaterial(),
+    });
+    expect(trail.maxHistory).toBe(512);
+    trail.dispose();
+  });
 });

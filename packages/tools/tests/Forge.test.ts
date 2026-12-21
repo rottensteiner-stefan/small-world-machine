@@ -60,13 +60,20 @@ describe("Forge", () => {
       expect(forge.isVisible).toBe(false);
     });
 
-    it("removes its own paste listener", () => {
+    it("removes its own paste listener and detaches the taskbar without rebuilding it per window", () => {
       const removeSpy = vi.spyOn(window, "removeEventListener");
       const forge = new Forge();
+      forge.openWindow("Tool A", new TestForgeTool());
+      forge.openWindow("Tool B", new TestForgeTool());
+      forge.openWindow("Tool C", new TestForgeTool());
+      const taskbar = document.querySelector(".swf-taskbar")!;
+      expect(taskbar.children.length).toBe(3);
 
       forge.destroy();
 
       expect(removeSpy).toHaveBeenCalledWith("paste", expect.any(Function));
+      expect(document.querySelector(".swf-taskbar")).toBeNull();
+      expect(taskbar.parentNode).toBeNull();
     });
   });
 });

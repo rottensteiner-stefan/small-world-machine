@@ -66,20 +66,20 @@ const ICOSAHEDRON_VERTICES: readonly number[] = [
   1,
 ];
 
-/** Triangular faces of the regular tetrahedron. */
+/** Triangular faces of the regular tetrahedron (CCW outward). */
 const TETRAHEDRON_FACES: readonly (readonly number[])[] = [
-  [0, 2, 1],
-  [0, 1, 3],
-  [0, 3, 2],
-  [1, 2, 3],
+  [0, 1, 2],
+  [0, 3, 1],
+  [0, 2, 3],
+  [1, 3, 2],
 ];
 
-/** Triangular faces of the regular octahedron. */
+/** Triangular faces of the regular octahedron (CCW outward). */
 const OCTAHEDRON_FACES: readonly (readonly number[])[] = [
   [0, 2, 4],
   [4, 2, 1],
   [1, 2, 5],
-  [5, 0, 4],
+  [5, 2, 0],
   [0, 3, 5],
   [5, 3, 1],
   [1, 3, 4],
@@ -122,6 +122,7 @@ function buildDodecahedron(): {
   faces: (readonly number[])[];
 } {
   const faceCount = ICOSAHEDRON_FACES.length;
+  const vertexCount = ICOSAHEDRON_VERTICES.length / 3;
   const dualVertices: number[] = [];
   for (const face of ICOSAHEDRON_FACES) {
     const cx =
@@ -143,72 +144,38 @@ function buildDodecahedron(): {
     dualVertices.push(cx / len, cy / len, cz / len);
   }
 
-  // Dual edges: every two icosahedron faces sharing an edge become an edge of the dual.
-  const edgeToFace = new Map<string, number[]>();
-  for (let fi = 0; fi < faceCount; fi++) {
-    const face = ICOSAHEDRON_FACES[fi]!;
-    for (let e = 0; e < 3; e++) {
-      const a = face[e]!;
-      const b = face[(e + 1) % 3]!;
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const list = edgeToFace.get(key) ?? [];
-      list.push(fi);
-      edgeToFace.set(key, list);
-    }
-  }
-
-  const dualEdgeSet = new Set<string>();
-  const dualEdges: [number, number][] = [];
-  for (const shared of edgeToFace.values()) {
-    if (shared.length === 2) {
-      const a = shared[0]!;
-      const b = shared[1]!;
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (!dualEdgeSet.has(key)) {
-        dualEdgeSet.add(key);
-        dualEdges.push([a, b]);
-      }
-    }
-  }
-
   // Dual faces: the star of each icosahedron vertex becomes a pentagonal face, its vertices
   // ordered by angle around the icosahedron vertex direction in the plane it spans.
   const faces: number[][] = [];
-  for (let fi = 0; fi < faceCount; fi++) {
+  for (let vi = 0; vi < vertexCount; vi++) {
     const around: number[] = [];
-    for (let fi2 = 0; fi2 < faceCount; fi2++) {
-      if (ICOSAHEDRON_FACES[fi2]!.includes(fi)) around.push(fi2);
+    for (let fi = 0; fi < faceCount; fi++) {
+      if (ICOSAHEDRON_FACES[fi]!.includes(vi)) around.push(fi);
     }
     if (around.length !== 5) continue;
 
     const [vx, vy, vz] = [
-      ICOSAHEDRON_VERTICES[fi * 3]!,
-      ICOSAHEDRON_VERTICES[fi * 3 + 1]!,
-      ICOSAHEDRON_VERTICES[fi * 3 + 2]!,
+      ICOSAHEDRON_VERTICES[vi * 3]!,
+      ICOSAHEDRON_VERTICES[vi * 3 + 1]!,
+      ICOSAHEDRON_VERTICES[vi * 3 + 2]!,
     ];
     const vLen = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    const nx = vx / vLen;
+    const ny = vy / vLen;
+    const nz = vz / vLen;
 
-    // Orthonormal basis in the plane orthogonal to the vertex direction.
-    let ux: number;
-    let uy: number;
-    let uz: number;
-    if (Math.abs(vz) > 0.9) {
-      ux = 1;
-      uy = 0;
-      uz = 0;
-    } else {
-      ux = vy;
-      uy = -vx;
-      uz = 0;
-    }
+    // Orthonormal basis orthogonal to n: ref = (0, 1, 0) near ±Z, else (0, 0, 1); u = normalize(ref × n).
+    let ux = Math.abs(nz) > 0.9 ? nz : -ny;
+    let uy = Math.abs(nz) > 0.9 ? 0 : nx;
+    let uz = Math.abs(nz) > 0.9 ? -nx : 0;
     const uLen = Math.sqrt(ux * ux + uy * uy + uz * uz);
     ux /= uLen;
     uy /= uLen;
     uz /= uLen;
 
-    const wx = (vy / vLen) * uz - (vz / vLen) * uy;
-    const wy = (vz / vLen) * ux - (vx / vLen) * uz;
-    const wz = (vx / vLen) * uy - (vy / vLen) * ux;
+    const wx = ny * uz - nz * uy;
+    const wy = nz * ux - nx * uz;
+    const wz = nx * uy - ny * ux;
 
     around.sort((a, b) => {
       const [ax, ay, az] = [
@@ -253,9 +220,11 @@ export class PlatonicSolid extends AbstractGeometry {
    */
   constructor(options: PlatonicSolidOptions = {}) {
     super();
+    const rawRadius = options.radius ?? 1;
+    const rawDetail = options.detail ?? 0;
     this.solid = options.solid ?? "icosahedron";
-    this.radius = Math.max(0.0001, options.radius ?? 1);
-    this.detail = Math.max(0, Math.floor(options.detail ?? 0));
+    this.radius = Math.max(0.0001, Number.isFinite(rawRadius) ? rawRadius : 1);
+    this.detail = Math.max(0, Math.floor(Number.isFinite(rawDetail) ? rawDetail : 0));
     this.generateGeometryData();
   }
 
@@ -284,6 +253,16 @@ export class PlatonicSolid extends AbstractGeometry {
     }
 
     let faceList: number[][] = faces.map((f) => [...f]);
+    if (this.detail > 0) {
+      // Fan-triangulate polygonal faces (dodecahedron pentagons) before triangle subdivision.
+      const tris: number[][] = [];
+      for (const f of faceList) {
+        for (let k = 2; k < f.length; k++) {
+          tris.push([f[0]!, f[k - 1]!, f[k]!]);
+        }
+      }
+      faceList = tris;
+    }
     for (let d = 0; d < this.detail; d++) {
       const midCache = new Map<string, number>();
       const nextV: number[] = [...v];

@@ -80,11 +80,14 @@ describe("FireSmokeEmitter emission", () => {
     }
   });
 
-  it("does not spawn while disabled and leaves the wind unused", () => {
+  it("does not spawn or advance under wind while disabled", () => {
     const emitter = new FireSmokeEmitter({ rate: 10, lifeRange: [100, 100] });
     emitter.enabled = false;
-    run(emitter, 10);
+    for (let i = 0; i < 10; i++) {
+      emitter.update(DT, ORIGIN, CAMERA, WIND);
+    }
     expect(emitter.system.activeCount).toBe(0);
+    expect(emitter.mesh.instanceMatrices.every((v) => v === 0)).toBe(true);
   });
 
   // Transition test (emitting true -> false -> true): a blown-out candle's wisp keeps rising and fading.
@@ -139,14 +142,17 @@ describe("FireSmokeEmitter physics", () => {
     const emitter = new FireSmokeEmitter({ rate: 8, capacity: 16 });
     run(emitter, 120);
     const arrays = emitter.system.arrays;
+    let liveCount = 0;
     for (let i = 0; i < arrays.aliveFlags.length; i++) {
       if (arrays.aliveFlags[i] !== 1) continue;
+      liveCount++;
       const o = i * 3;
       expect(Number.isFinite(arrays.positions[o])).toBe(true);
       expect(Number.isFinite(arrays.positions[o + 1])).toBe(true);
       expect(Number.isFinite(arrays.positions[o + 2])).toBe(true);
       expect(Number.isFinite(arrays.sizes[i]!)).toBe(true);
     }
+    expect(liveCount).toBeGreaterThan(0);
   });
 
   it("tilts the plume with the wind without affecting a windless run", () => {

@@ -60,10 +60,16 @@ export class Lathe extends AbstractGeometry {
     this.profile = (profile ?? (DEFAULT_PROFILE as readonly Vector3D[])).map(
       (p: Vector3D) => new Vector3D(p.x, p.y, p.z),
     );
-    this.segments = Math.min(360, Math.max(3, Math.floor(segments)));
+    this.segments = Math.min(
+      360,
+      Math.max(3, Math.floor(Number.isFinite(segments) ? segments : 32)),
+    );
     this.closed = closed;
-    this.startAngle = startAngle;
-    this.arcAngle = Math.max(0.0001, Math.abs(arcAngle));
+    this.startAngle = Number.isFinite(startAngle) ? startAngle : 0;
+    this.arcAngle = Math.max(
+      0.0001,
+      Math.abs(Number.isFinite(arcAngle) ? arcAngle : MathUtils.TWO_PI),
+    );
     this.generateGeometryData();
   }
 
@@ -76,7 +82,10 @@ export class Lathe extends AbstractGeometry {
     const ptCount = this.profile.length;
     if (ptCount < 2) {
       this._vertices = new Float32Array();
+      this._uvs = new Float32Array();
+      this._normals = new Float32Array();
       this._indices = undefined;
+      this._wireframeIndices = undefined;
       return;
     }
 
@@ -89,7 +98,7 @@ export class Lathe extends AbstractGeometry {
       const theta = this.startAngle + i * arcStep;
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
-      const u = i / (cols - 1);
+      const u = this.closed ? i / this.segments : i / (cols - 1);
 
       for (let j = 0; j < ptCount; j++) {
         const p = this.profile[j]!;
@@ -105,8 +114,8 @@ export class Lathe extends AbstractGeometry {
         const b = iNext * ptCount + j;
         const c = iNext * ptCount + j + 1;
         const d = i * ptCount + j + 1;
-        idx.push(a, b, d);
-        idx.push(b, c, d);
+        idx.push(a, d, b);
+        idx.push(b, d, c);
       }
     }
 

@@ -60,7 +60,7 @@ fn swmWindLean(w: SwmWind, rootXZ: vec2f, height: f32, shelter: f32) -> vec2f {
   let flutter = w.p2.y * (SWM_WIND_FLUTTER_FLOOR + g);
   let alongLean = w.p1.x + w.p1.y * g + flutter * sin(phase);
   let crossLean = SWM_WIND_CROSS_FLUTTER * flutter * cos(phase);
-  let lean = (dir * alongLean + vec2f(-dir.y, dir.x) * crossLean) * (profile * (1.0 - shelter));
+  let lean = (dir * alongLean + vec2f(-dir.y, dir.x) * crossLean) * (profile * (1.0 - clamp(shelter, 0.0, 1.0)));
   let len = length(lean);
   return lean * min(1.0, w.p3.x / max(len, 1e-5));
 }
@@ -75,6 +75,6 @@ fn swmWindBend(offset: vec3f, lean: vec2f, height: f32) -> vec3f {
   let k = clamp(offset.y / h, 0.0, 1.0);
   let d = lean * (h * k * k);
   let effY = max(offset.y, 1e-4);
-  let drop = min((2.0 / 3.0) * dot(d, d) / effY, offset.y * 0.45);
+  let drop = min((2.0 / 3.0) * dot(d, d) / effY, max(offset.y, 0.0) * 0.45);
   return vec3f(offset.x + d.x, offset.y - drop, offset.z + d.y);
 }

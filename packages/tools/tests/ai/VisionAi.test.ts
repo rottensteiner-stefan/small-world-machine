@@ -104,6 +104,11 @@ describe("Vision AI Multi-Provider System", () => {
     const resRaw = parseImageData(rawBase64);
     expect(resRaw.mimeType).toBe("image/png");
     expect(resRaw.data).toBe(rawBase64);
+
+    const withParamsAndNewline = "data:image/png;name=sprite.png;base64,iVBOR\nw0KGgo==";
+    const resParam = parseImageData(withParamsAndNewline);
+    expect(resParam.mimeType).toBe("image/png");
+    expect(resParam.data).toBe("iVBOR\nw0KGgo==");
   });
 
   it("formats and executes Gemini requests correctly", async () => {
@@ -139,6 +144,48 @@ describe("Vision AI Multi-Provider System", () => {
     const body = JSON.parse(options.body as string);
     expect(body.contents[0].parts[0].inline_data.data).toBe("AAAA");
     expect(body.systemInstruction.parts[0].text).toBe("Game Dev Mode");
+  });
+
+  it("routes system-role messages to Gemini systemInstruction and guards null payloads", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => null,
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const gemini = new GeminiProvider({ provider: "gemini", apiKey: "k", model: "m" });
+    const res = await gemini.sendMessage({
+      messages: [
+        { role: "system", content: "Stay concise" },
+        { role: "user", content: "Hi" },
+      ],
+      systemInstruction: "Sprite Expert",
+    });
+    expect(res.text).toBe("");
+    const body = JSON.parse(mockFetch.mock.calls[0]![1].body as string);
+    expect(body.systemInstruction.parts).toEqual([
+      { text: "Sprite Expert" },
+      { text: "Stay concise" },
+    ]);
+    expect(body.contents).toHaveLength(1);
+    expect(body.contents[0].role).toBe("user");
+  });
+
+  it("preserves explicit maxTokens=0 in Claude requests instead of coercing to 1024", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => null,
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const claude = new ClaudeProvider({ provider: "claude", apiKey: "k", model: "m" });
+    const res = await claude.sendMessage({
+      messages: [{ role: "user", content: "Hi" }],
+      maxTokens: 0,
+    });
+    expect(res.text).toBe("");
+    const body = JSON.parse(mockFetch.mock.calls[0]![1].body as string);
+    expect(body.max_tokens).toBe(0);
   });
 
   it("formats and executes OpenAI requests correctly", async () => {

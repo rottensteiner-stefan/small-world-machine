@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Matrix4, Vector3D, Cube } from "../../src/index.js";
+import { Matrix4, Vector3D, Cube, OrthographicProjection } from "../../src/index.js";
 
 describe("Regression Integrity Tests", () => {
   /**
@@ -83,5 +83,25 @@ describe("Regression Integrity Tests", () => {
     expect(result.x).toBeCloseTo(0);
     expect(result.y).toBeCloseTo(0);
     expect(result.z).toBeCloseTo(1);
+  });
+
+  it("OrthographicProjection.zoom clamps extreme negative delta without inverting or NaN", () => {
+    const proj = new OrthographicProjection({ left: -10, right: 10, bottom: -5, top: 5 });
+    proj.zoom(-1.0);
+    expect(proj.right).toBeGreaterThan(proj.left);
+    expect(proj.top).toBeGreaterThan(proj.bottom);
+    expect(Number.isFinite(proj.getMatrix().data[0]!)).toBe(true);
+
+    proj.zoom(-2.0);
+    expect(proj.right).toBeGreaterThan(proj.left);
+    expect(proj.top).toBeGreaterThan(proj.bottom);
+    expect(Number.isFinite(proj.getMatrix().data[0]!)).toBe(true);
+  });
+
+  it("Vector3D.divideScalar(0) zeroes the vector safely like Vector2D", () => {
+    const v = new Vector3D(3, -4, 5).divideScalar(0);
+    expect(v.x).toBe(0);
+    expect(v.y).toBe(0);
+    expect(v.z).toBe(0);
   });
 });

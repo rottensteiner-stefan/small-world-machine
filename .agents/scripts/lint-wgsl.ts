@@ -27,6 +27,7 @@ import { ShaderChunkId } from "../../packages/engine/src/enums/ShaderChunkId.js"
 import { preprocessConditionals } from "../../packages/engine/src/renderers/shaders/preprocessConditionals.js";
 import { ShaderRegistry } from "../../packages/engine/src/renderers/shaders/ShaderRegistry.js";
 import { wrapFragmentWithNormalOutput } from "../../packages/engine/src/renderers/WebGPU/managers/NormalOutputWrapper.js";
+import { THIN_FILM_WGSL_DECL } from "../../packages/liquid-extras/src/shading/thinFilm/thinFilm.js";
 
 // ── Real registry: the same chunk table the renderer resolves wgsl placeholders with. ──────────
 const registry = new ShaderRegistry();
@@ -47,6 +48,9 @@ const SCAN_ROOTS = [
   "packages/engine/src/renderers/shaders/source/web_gpu",
   "packages/vfx-extras/src/fire",
   "packages/vfx-extras/src/analytical",
+  "packages/artistic-extras/src/materials/shaders",
+  "packages/artistic-extras/src/post/shaders",
+  "packages/liquid-extras/src/materials",
 ].map((d) => path.resolve(d));
 
 /**
@@ -87,6 +91,10 @@ async function collectTargets(): Promise<LintTarget[]> {
     ),
     "utf8",
   );
+  const rainPuddleCommon = await fs.readFile(
+    path.resolve("packages/liquid-extras/src/materials/RainPuddle/RainPuddle.common.wgsl"),
+    "utf8",
+  );
 
   async function walk(dir: string): Promise<void> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -99,25 +107,43 @@ async function collectTargets(): Promise<LintTarget[]> {
         continue;
       }
       if (!entry.name.endsWith(".wgsl")) continue;
+      // Shared fragment chunk included by RainPuddle.frag.wgsl, not a standalone module.
+      if (entry.name.endsWith(".common.wgsl")) continue;
       const rel = full.replace(/\\/g, "/");
-      const kind: LintTarget["kind"] = rel.includes("/core/materials/")
-        ? "material"
-        : rel.includes("/renderers/post/")
-          ? "post"
-          : rel.includes("/web_gpu/compute/") || rel.includes("/web_gpu/particles/")
-            ? "compute"
-            : "webgpu-vert";
+      const kind: LintTarget["kind"] =
+        rel.includes("/core/materials/") ||
+        rel.includes("/artistic-extras/src/materials/") ||
+        rel.includes("/liquid-extras/src/materials/")
+          ? "material"
+          : rel.includes("/renderers/post/") || rel.includes("/artistic-extras/src/post/")
+            ? "post"
+            : rel.includes("/web_gpu/compute/") || rel.includes("/web_gpu/particles/")
+              ? "compute"
+              : "webgpu-vert";
 
       const raw = await fs.readFile(full, "utf8");
       let source: string;
 
       if (kind === "material") {
-        // Mirror the material wrapper assembly (`[WGSL_STRUCTS]\n[WGSL_PBR_MATH]\n<frag>`).
+        // Mirror the material wrapper assembly (`[WGSL_STRUCTS]\n[WGSL_PBR_MATH]\n<frag>` for core
+        // materials; `[WGSL_STRUCTS]\n[WGSL_VS]\n<frag>` for artistic-extras materials;
+        // `[WGSL_STRUCTS]\n[WGSL_PBR_MATH]\n[WGSL_VS]\n<frag>` + inline chunks for liquid-extras).
         // Skip a prepend whose placeholder the file itself already inlines (e.g. water verts).
+        const isLiquidExtras = rel.includes("/liquid-extras/src/materials/");
         const prepends: string[] = [];
         if (!raw.includes("[WGSL_STRUCTS]")) prepends.push("[WGSL_STRUCTS]");
-        if (!raw.includes("[WGSL_PBR_MATH]")) prepends.push("[WGSL_PBR_MATH]");
-        source = registry.assemble(prepends.join("\n") + "\n" + raw, "wgsl");
+        if (rel.includes("/artistic-extras/src/materials/")) {
+          if (!raw.includes("[WGSL_VS]")) prepends.push("[WGSL_VS]");
+        } else {
+          if (!raw.includes("[WGSL_PBR_MATH]")) prepends.push("[WGSL_PBR_MATH]");
+          if (isLiquidExtras && !raw.includes("[WGSL_VS]")) prepends.push("[WGSL_VS]");
+        }
+        const inlinedRaw = isLiquidExtras
+          ? raw
+              .replace("[THIN_FILM_DECL]", THIN_FILM_WGSL_DECL)
+              .replace("[RAIN_PUDDLE_COMMON]", rainPuddleCommon)
+          : raw;
+        source = registry.assemble(prepends.join("\n") + "\n" + inlinedRaw, "wgsl");
       } else if (kind === "post") {
         source = registry.assemble(raw, "wgsl");
       } else if (kind === "compute") {

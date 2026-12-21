@@ -21,7 +21,9 @@ export class DropAssetSource {
   ): Promise<IAssetSource | undefined> {
     // Entries must be taken synchronously: the DataTransfer is cleared after the event handler returns.
     const items = Array.from(dataTransfer.items).filter((item) => item.kind === "file");
-    const entries = items.map((item) => item.webkitGetAsEntry());
+    const entries = items.map((item) =>
+      typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null,
+    );
     const looseFiles = items.map((item) => item.getAsFile());
 
     const collected: FileEntry[] = [];

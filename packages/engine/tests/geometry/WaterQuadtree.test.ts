@@ -7,6 +7,86 @@ import {
   buildWaterTileVariants,
 } from "../../src/geometry/WaterQuadtree.js";
 
+function edgeUsesOddVertices(
+  indices: Uint16Array | Uint32Array,
+  side: number,
+  segments: number,
+): boolean {
+  const stride = segments + 1;
+  for (let i = 0; i < indices.length; i++) {
+    const vIdx = indices[i]!;
+    const gx = vIdx % stride;
+    const gz = Math.floor(vIdx / stride);
+    if (side === 0 && gz === 0 && gx % 2 === 1) return true;
+    if (side === 1 && gx === segments && gz % 2 === 1) return true;
+    if (side === 2 && gz === segments && gx % 2 === 1) return true;
+    if (side === 3 && gx === 0 && gz % 2 === 1) return true;
+  }
+  return false;
+}
+
+function assertBalancedAndStitched(
+  quad: WaterQuadtree,
+  worldSize: number,
+  tileSegments: number,
+): { pairsChecked: number; stitchedEdges: number } {
+  const eps = 1e-4;
+  const leaves = quad.root.children
+    .filter((c) => c.isVisible)
+    .map((leaf) => {
+      const half = leaf.scale.x * 0.5;
+      return {
+        leaf,
+        half,
+        level: Math.round(Math.log2(worldSize / leaf.scale.x)),
+        minX: leaf.position.x - half,
+        maxX: leaf.position.x + half,
+        minZ: leaf.position.z - half,
+        maxZ: leaf.position.z + half,
+      };
+    });
+
+  expect(leaves.length).toBeGreaterThan(0);
+  let pairsChecked = 0;
+  let stitchedEdges = 0;
+
+  for (let i = 0; i < leaves.length; i++) {
+    const a = leaves[i]!;
+    const coarserSides: boolean[] = [false, false, false, false];
+    for (let j = 0; j < leaves.length; j++) {
+      if (i === j) continue;
+      const b = leaves[j]!;
+      const xOverlap = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+      const zOverlap = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+      let side = -1;
+      if (Math.abs(a.minZ - b.maxZ) < eps && xOverlap > eps)
+        side = 0; // NORTH
+      else if (Math.abs(a.maxX - b.minX) < eps && zOverlap > eps)
+        side = 1; // EAST
+      else if (Math.abs(a.maxZ - b.minZ) < eps && xOverlap > eps)
+        side = 2; // SOUTH
+      else if (Math.abs(a.minX - b.maxX) < eps && zOverlap > eps) side = 3; // WEST
+      if (side < 0) continue;
+
+      pairsChecked++;
+      expect(Math.abs(a.level - b.level)).toBeLessThanOrEqual(1);
+      if (b.level < a.level) {
+        coarserSides[side] = true;
+      }
+    }
+
+    const indices = a.leaf.geometry?.indices;
+    expect(indices).toBeDefined();
+    for (let side = 0; side < 4; side++) {
+      const expectCoarse = coarserSides[side]!;
+      if (expectCoarse) stitchedEdges++;
+      expect(edgeUsesOddVertices(indices!, side, tileSegments)).toBe(!expectCoarse);
+    }
+  }
+
+  return { pairsChecked, stitchedEdges };
+}
+
 describe("WaterQuadtree & Edge-Stitched Tile Variants", () => {
   it("builds all 16 watertight tile variants with strictly upward +Y triangle normals and Uint16 indices", () => {
     const variants = buildWaterTileVariants(16);
@@ -76,6 +156,33 @@ describe("WaterQuadtree & Edge-Stitched Tile Variants", () => {
     const sizes = visibleLeaves.map((c) => c.scale.x);
     expect(Math.min(...sizes)).toBe(minTileSize);
     expect(Math.max(...sizes)).toBeGreaterThan(minTileSize);
+
+    // Verify true 2:1 balance and exact N/E/S/W edge-mask stitching on full unculled domains,
+    // including an off-center corner camera position that stresses child-boundary transitions.
+    const full = new WaterQuadtree({
+      worldSize: 4096,
+      maxLevel: 5,
+      tileSegments: 16,
+      lodDistanceFactor: 1.5,
+      followCamera: false,
+      frustumCulling: false,
+      maxActiveLeaves: 1024,
+    });
+    for (const [cx, cy, cz] of [
+      [120, 45, 250],
+      [192, 10, 192],
+      [-511, 2, -511],
+    ] as const) {
+      cam.position.set(cx, cy, cz);
+      cam.target.set(cx, 0, cz - 200);
+      cam.updateViewMatrix();
+      const s = full.update(cam);
+      expect(s.balanceAborted).toBe(0);
+      expect(s.leavesDropped).toBe(0);
+      const checked = assertBalancedAndStitched(full, 4096, 16);
+      expect(checked.pairsChecked).toBeGreaterThan(0);
+      expect(checked.stitchedEdges).toBeGreaterThan(0);
+    }
   });
 
   it("produces fewer triangles than an unculled run and reuses pooled Object3D children without growing children", () => {
@@ -119,25 +226,18 @@ describe("WaterQuadtree & Edge-Stitched Tile Variants", () => {
 
     const quad = new WaterQuadtree({
       worldSize: 4096,
-      maxLevel: 5,
-      maxActiveLeaves: 32, // Constrained leaf pool to test pool-exhaustion tracking
+      maxLevel: 4,
+      lodDistanceFactor: 2.2,
+      frustumCulling: false,
+      maxActiveLeaves: 16, // Constrained leaf pool strictly below active leaf demand
     });
 
     const s1 = quad.update(cam);
     const s2 = quad.update(cam);
     // 1. Zero-GC invariant: exactly the same object reference returned across frames
     expect(s1).toBe(s2);
-    expect(typeof s1.balanceAborted).toBe("number");
-    expect(typeof s1.leavesDropped).toBe("number");
-
-    // Constrained pool should record leavesDropped if camera view exceeds maxActiveLeaves
-    cam.position.set(0, 500, 0); // High altitude view seeing many tiles
-    cam.target.set(0, 0, -100);
-    cam.updateViewMatrix();
-    cam.updateProjectionMatrix();
-
-    const sConstrained = quad.update(cam);
-    expect(sConstrained.activeLeafCount).toBeLessThanOrEqual(32);
-    expect(sConstrained.activeLeafCount + sConstrained.leavesDropped).toBeGreaterThan(0);
+    expect(s1.balanceAborted).toBe(0);
+    expect(s1.activeLeafCount).toBe(16);
+    expect(s1.leavesDropped).toBeGreaterThan(0);
   });
 });

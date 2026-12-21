@@ -75,15 +75,16 @@ export function buildCanopyShellGeometry(
   options: CanopyShellOptions = {},
 ): GeometryDataInterface {
   const canopyHeight = options.canopyHeight ?? 12.0;
-  if (!(canopyHeight > 0)) {
-    throw new Error(`[CanopyShell] canopyHeight must be > 0 (got ${canopyHeight}).`);
+  if (!(canopyHeight > 0) || !Number.isFinite(canopyHeight)) {
+    throw new Error(`[CanopyShell] canopyHeight must be finite and > 0 (got ${canopyHeight}).`);
   }
   const minCoverage = Math.min(1, Math.max(0, options.minCoverage ?? 0.06));
   const crownVariation = Math.min(1, Math.max(0, options.crownVariation ?? 0.25));
   const baseOffset = options.baseElevationOffset ?? 0.0;
   const elevationAt = options.elevationAt ?? ((): number => 0);
 
-  let stride = Math.max(1, Math.floor(options.stride ?? 1));
+  const rawStride = options.stride ?? 1;
+  let stride = Number.isFinite(rawStride) ? Math.max(1, Math.floor(rawStride)) : 1;
   // Ensure grid sample nodes remain safely inside Uint16Array bounds (WebGL1 compatible)
   while (
     (Math.ceil((coverage.width - 1) / stride) + 1) *

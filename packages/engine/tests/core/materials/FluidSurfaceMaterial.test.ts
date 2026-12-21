@@ -46,4 +46,21 @@ describe("FluidSurfaceMaterial depth pre-pass opt-out", () => {
       expect(manifest.textures["u_reflectionMap"]).toBe(mockTex);
     });
   });
+
+  it("clears stale u_normalMap when normalMap is removed and keeps lanes finite for invalid domainScale/viscosity", () => {
+    const mat = new FluidSurfaceMaterial({ normalMap: {} as unknown as Texture });
+    expect(mat.getRenderManifest().textures["u_normalMap"]).toBeDefined();
+
+    mat.normalMap = undefined;
+    expect(mat.getRenderManifest().textures["u_normalMap"]).toBeUndefined();
+
+    for (const badScale of [0, -2, NaN, Infinity]) {
+      mat.domainScale = badScale;
+      mat.viscosity = -10;
+      const props = mat.getRenderManifest().properties as Record<string, number[]>;
+      for (const v of [...props["u_matParam4"]!, ...props["u_matParam5"]!]) {
+        expect(Number.isFinite(v)).toBe(true);
+      }
+    }
+  });
 });

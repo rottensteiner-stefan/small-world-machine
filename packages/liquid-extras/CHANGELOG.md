@@ -3,6 +3,11 @@
 All notable changes to this package will be documented in this file.
 This package adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-22
+
+- **Fixed:** Removed double-`2pi` phase scaling in `OilPuddle` rainbow ring shading across GLSL, GLSL100, and WGSL, replaced `pow(1 - NdotV, 4/5)` with explicit multiplication, and honored zero-valued outline/meniscus/rim uniform overrides.
+- **Fixed:** Guarded zero-base `pow` calls in `NoirWaterMaterial` (GLSL/WGSL) and non-finite/out-of-range inputs across `OilPuddleMaterial`, `OilSlickMaterial`, `RainPuddleMaterial`, `thinFilm`, `DropProperties`, and `DropRegime`.
+
 ## [0.2.0] - 2026-12-21
 
 - **Added:** World-space Ben-Day halftone dot shading inside the mid-shadow posterization band of `NoirWaterMaterial`.

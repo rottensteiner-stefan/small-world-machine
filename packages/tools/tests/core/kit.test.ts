@@ -150,7 +150,7 @@ describe("core/kit createNodeDirectoryAssetSource — lazy, safe", () => {
       expect((await f("/%E0%A4%A.txt")).status).toBe(400);
       expect((await f("/missing.txt")).status).toBe(404);
       expect((await f("/../etc/passwd")).status).toBe(404);
-      const ok = await f("/a%20b.txt?x=1");
+      const ok = await f("/a%20b.txt?x=1#frag");
       expect(ok.status).toBe(200);
       expect(await ok.text()).toBe("hi");
     } finally {

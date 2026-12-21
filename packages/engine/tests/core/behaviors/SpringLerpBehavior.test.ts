@@ -64,4 +64,27 @@ describe("SpringLerpBehavior", () => {
     // No onAttach() -> `target` is undefined; update is a no-op (position untouched, no throw).
     expect(() => behavior.update(1 / 60)).not.toThrow();
   });
+
+  it("clamps out-of-range lerpFactor and negative deltaTime without NaN or overshoot", () => {
+    const obj = new Object3D("clamped");
+    obj.position.set(0, 0, 0);
+
+    const over = new SpringLerpBehavior(target, 1.5);
+    over.onAttach(obj);
+    over.update(1 / 60);
+    expect(obj.position.x).toBe(10);
+    expect(obj.position.y).toBe(10);
+    expect(obj.position.z).toBe(10);
+
+    obj.position.set(0, 0, 0);
+    const neg = new SpringLerpBehavior(target, -0.5);
+    neg.onAttach(obj);
+    neg.update(1 / 60);
+    expect(obj.position.x).toBe(0);
+
+    const rev = new SpringLerpBehavior(target, 0.5);
+    rev.onAttach(obj);
+    rev.update(-0.5);
+    expect(obj.position.x).toBe(0);
+  });
 });

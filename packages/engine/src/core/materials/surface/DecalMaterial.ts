@@ -141,11 +141,14 @@ export class DecalMaterial extends AbstractMaterial {
     manifest.textures["u_normalMap"] = this.normalMap;
     manifest.textures["u_aoMap"] = this.ormMap;
     manifest.textures["u_emissiveMap"] = this.emissiveMap;
-    manifest.flags = [ShaderFlag.DECAL_GRADIENTS];
-    if (this.ormMap) manifest.flags.push(ShaderFlag.DECAL_ORM);
-    if (this.emissiveMap) manifest.flags.push(ShaderFlag.EMISSIVE_MAP);
-    if (this.normalMap) manifest.flags.push(ShaderFlag.NORMAL_MAP);
-    if (this.unlit) manifest.flags.push(ShaderFlag.DECAL_UNLIT);
+    const flags = this._manifestFlags;
+    flags.length = 0;
+    flags.push(ShaderFlag.DECAL_GRADIENTS);
+    if (this.ormMap) flags.push(ShaderFlag.DECAL_ORM);
+    if (this.emissiveMap) flags.push(ShaderFlag.EMISSIVE_MAP);
+    if (this.normalMap) flags.push(ShaderFlag.NORMAL_MAP);
+    if (this.unlit) flags.push(ShaderFlag.DECAL_UNLIT);
+    this._commitFlags();
     return manifest;
   }
 

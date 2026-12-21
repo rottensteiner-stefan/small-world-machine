@@ -290,7 +290,7 @@ export function sampleOctahedralCells(
     c2y: 0,
     w2: 0,
   };
-  const n = Math.max(2, Math.floor(gridSize));
+  const n = Number.isFinite(gridSize) ? Math.max(2, Math.floor(gridSize)) : 2;
   const [u, v] = dirToOctahedron(dx, dy, dz, mode, _octUvScratch);
   const gx = u * (n - 1);
   const gy = v * (n - 1);
@@ -327,14 +327,18 @@ export function createOctahedralImpostorManifest(
   const gridSize = Math.floor(options.gridSize ?? 12);
   const tileResolution = Math.floor(options.tileResolution ?? 64);
   const boundingRadius = options.boundingRadius ?? 1.0;
-  if (gridSize < 2) {
-    throw new Error(`[OctahedralImpostor] gridSize must be >= 2 (got ${gridSize}).`);
+  if (!Number.isFinite(gridSize) || gridSize < 2) {
+    throw new Error(`[OctahedralImpostor] gridSize must be finite and >= 2 (got ${gridSize}).`);
   }
-  if (tileResolution < 8) {
-    throw new Error(`[OctahedralImpostor] tileResolution must be >= 8 (got ${tileResolution}).`);
+  if (!Number.isFinite(tileResolution) || tileResolution < 8) {
+    throw new Error(
+      `[OctahedralImpostor] tileResolution must be finite and >= 8 (got ${tileResolution}).`,
+    );
   }
-  if (!(boundingRadius > 0)) {
-    throw new Error(`[OctahedralImpostor] boundingRadius must be > 0 (got ${boundingRadius}).`);
+  if (!Number.isFinite(boundingRadius) || !(boundingRadius > 0)) {
+    throw new Error(
+      `[OctahedralImpostor] boundingRadius must be finite and > 0 (got ${boundingRadius}).`,
+    );
   }
   return {
     version: 1,
@@ -404,6 +408,11 @@ export async function captureOctahedralImpostorAtlas(
       if (tile.albedoAlpha.length < tileBytes) {
         throw new Error(
           `[OctahedralImpostor] Tile (${col}, ${row}) albedoAlpha too small (${tile.albedoAlpha.length} < ${tileBytes}).`,
+        );
+      }
+      if (tile.normalDepth && tile.normalDepth.length < tileBytes) {
+        throw new Error(
+          `[OctahedralImpostor] Tile (${col}, ${row}) normalDepth too small (${tile.normalDepth.length} < ${tileBytes}).`,
         );
       }
       const dstX0 = col * tileResolution;
@@ -723,16 +732,16 @@ fn sampleOctCells(d: vec3f, gridSize: f32, fullMode: f32) -> OctCell {
     let localCam = normalize(i.n);
     let cells = sampleOctCells(localCam, gridSize, fullMode);
 
-    let tileUv0 = (cells.c0 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid;
-    let tileUv1 = (cells.c1 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid;
-    let tileUv2 = (cells.c2 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid;
+    let pad = obj.matParam2.z;
+    let tileUv0 = clamp((cells.c0 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid, cells.c0 * invGrid + pad, (cells.c0 + 1.0) * invGrid - pad);
+    let tileUv1 = clamp((cells.c1 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid, cells.c1 * invGrid + pad, (cells.c1 + 1.0) * invGrid - pad);
+    let tileUv2 = clamp((cells.c2 + vec2f(i.uv.x, 1.0 - i.uv.y)) * invGrid, cells.c2 * invGrid + pad, (cells.c2 + 1.0) * invGrid - pad);
 
     let nDepth0 = textureSample(u_normalMap, s, tileUv0);
     let nDepth1 = textureSample(u_normalMap, s, tileUv1);
     let nDepth2 = textureSample(u_normalMap, s, tileUv2);
 
     // Subtle depth-based parallax inside each tile, clamped within tile bounds
-    let pad = obj.matParam2.z;
     let pOff = (i.uv - vec2f(0.5)) * parallaxStrength * invGrid;
     let uv0 = clamp(tileUv0 + pOff * (0.5 - nDepth0.a), cells.c0 * invGrid + pad, (cells.c0 + 1.0) * invGrid - pad);
     let uv1 = clamp(tileUv1 + pOff * (0.5 - nDepth1.a), cells.c1 * invGrid + pad, (cells.c1 + 1.0) * invGrid - pad);
@@ -883,10 +892,11 @@ void main() {
     vec2 c2 = fx >= fy ? vec2(ix + 1.0, iy) : vec2(ix, iy + 1.0);
     vec3 w = fx >= fy ? vec3(1.0 - fx, fy, fx - fy) : vec3(1.0 - fy, fx, fy - fx);
 
+    float pad = u_matParam2.z;
     vec2 tileLocal = vec2(v_uv.x, 1.0 - v_uv.y);
-    vec2 tileUv0 = (c0 + tileLocal) * invGrid;
-    vec2 tileUv1 = (c1 + tileLocal) * invGrid;
-    vec2 tileUv2 = (c2 + tileLocal) * invGrid;
+    vec2 tileUv0 = clamp((c0 + tileLocal) * invGrid, c0 * invGrid + pad, (c0 + 1.0) * invGrid - pad);
+    vec2 tileUv1 = clamp((c1 + tileLocal) * invGrid, c1 * invGrid + pad, (c1 + 1.0) * invGrid - pad);
+    vec2 tileUv2 = clamp((c2 + tileLocal) * invGrid, c2 * invGrid + pad, (c2 + 1.0) * invGrid - pad);
 
 #ifdef USE_NORMAL_MAP
     vec4 nDepth0 = texture(u_normalMap, tileUv0);
@@ -898,7 +908,6 @@ void main() {
     vec4 nDepth2 = vec4(0.5, 1.0, 0.5, 0.5);
 #endif
 
-    float pad = u_matParam2.z;
     vec2 pOff = (v_uv - vec2(0.5)) * parallaxStrength * invGrid;
     vec2 uv0 = clamp(tileUv0 + pOff * (0.5 - nDepth0.a), c0 * invGrid + pad, (c0 + 1.0) * invGrid - pad);
     vec2 uv1 = clamp(tileUv1 + pOff * (0.5 - nDepth1.a), c1 * invGrid + pad, (c1 + 1.0) * invGrid - pad);
@@ -1046,16 +1055,16 @@ void main() {
     vec2 c2 = fx >= fy ? vec2(ix + 1.0, iy) : vec2(ix, iy + 1.0);
     vec3 w = fx >= fy ? vec3(1.0 - fx, fy, fx - fy) : vec3(1.0 - fy, fx, fy - fx);
 
+    float pad = u_matParam2.z;
     vec2 tileLocal = vec2(v_uv.x, 1.0 - v_uv.y);
-    vec2 tileUv0 = (c0 + tileLocal) * invGrid;
-    vec2 tileUv1 = (c1 + tileLocal) * invGrid;
-    vec2 tileUv2 = (c2 + tileLocal) * invGrid;
+    vec2 tileUv0 = clamp((c0 + tileLocal) * invGrid, c0 * invGrid + pad, (c0 + 1.0) * invGrid - pad);
+    vec2 tileUv1 = clamp((c1 + tileLocal) * invGrid, c1 * invGrid + pad, (c1 + 1.0) * invGrid - pad);
+    vec2 tileUv2 = clamp((c2 + tileLocal) * invGrid, c2 * invGrid + pad, (c2 + 1.0) * invGrid - pad);
 
     vec4 nDepth0 = texture2D(u_normalMap, tileUv0);
     vec4 nDepth1 = texture2D(u_normalMap, tileUv1);
     vec4 nDepth2 = texture2D(u_normalMap, tileUv2);
 
-    float pad = u_matParam2.z;
     vec2 pOff = (v_uv - vec2(0.5)) * parallaxStrength * invGrid;
     vec2 uv0 = clamp(tileUv0 + pOff * (0.5 - nDepth0.a), c0 * invGrid + pad, (c0 + 1.0) * invGrid - pad);
     vec2 uv1 = clamp(tileUv1 + pOff * (0.5 - nDepth1.a), c1 * invGrid + pad, (c1 + 1.0) * invGrid - pad);

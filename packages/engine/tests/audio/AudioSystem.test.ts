@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { AudioSystem, Vector3D } from "../../src/index.js";
 import { makeMockAudioContext } from "./mockAudioContext.js";
 
@@ -9,6 +9,10 @@ describe("AudioSystem", () => {
   beforeEach(() => {
     context = makeMockAudioContext();
     audio = new AudioSystem(context);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("should clamp master volume between 0 and 1", () => {
@@ -47,12 +51,15 @@ describe("AudioSystem", () => {
   });
 
   it("should load and play a sound", async () => {
-    global.fetch = vi.fn(() =>
-      Promise.resolve({
-        ok: true,
-        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
-      }),
-    ) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+        }),
+      ),
+    );
 
     await audio.load("./explosion.wav", "explosion");
     const source = audio.play("explosion", true, 0.5);
@@ -62,23 +69,27 @@ describe("AudioSystem", () => {
   });
 
   it("should not re-fetch a sound that's already loaded", async () => {
-    global.fetch = vi.fn(() =>
+    const fetchMock = vi.fn(() =>
       Promise.resolve({
         ok: true,
         arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
       }),
-    ) as unknown as typeof fetch;
+    );
+    vi.stubGlobal("fetch", fetchMock);
 
     await audio.load("./explosion.wav", "explosion");
     await audio.load("./explosion.wav", "explosion");
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("should dispatch AUDIO_LOADED on the injected bus after a successful load", async () => {
-    global.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
-    ) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
+      ),
+    );
     const events: import("../../src/index.js").Events = {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -95,31 +106,40 @@ describe("AudioSystem", () => {
   });
 
   it("should reject a failed download with the URL instead of decoding the error page", async () => {
-    global.fetch = vi.fn(() =>
-      Promise.resolve({
-        ok: false,
-        status: 404,
-        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
-      }),
-    ) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 404,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+        }),
+      ),
+    );
 
     await expect(audio.load("./missing.mp3", "missing")).rejects.toThrow("./missing.mp3: HTTP 404");
     expect(context.decodeAudioData).not.toHaveBeenCalled();
   });
 
   it("should propagate a failed decode to the caller instead of swallowing it", async () => {
-    global.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
-    ) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
+      ),
+    );
     vi.mocked(context.decodeAudioData).mockRejectedValueOnce(new Error("bad audio"));
 
     await expect(audio.load("./broken.wav", "broken")).rejects.toThrow("bad audio");
   });
 
   it("should play a spatial sound with the given position", async () => {
-    global.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
-    ) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
+      ),
+    );
 
     await audio.load("./explosion.wav", "explosion");
     const result = audio.playSpatial("explosion", new Vector3D(1, 2, 3));
@@ -306,9 +326,12 @@ describe("AudioSystem", () => {
 
   describe("Audit E4 lifecycle & spatial regressions", () => {
     it("disconnects one-shot play/playSpatial/playFootstep nodes on onended (AU01)", async () => {
-      global.fetch = vi.fn(() =>
-        Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
-      ) as unknown as typeof fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }),
+        ),
+      );
       await audio.load("./hit.wav", "hit");
 
       const src = audio.play("hit")!;
@@ -350,12 +373,13 @@ describe("AudioSystem", () => {
 
     it("deduplicates concurrent load() calls and clears buffers on dispose() (AU05/AU06)", async () => {
       let resolveFetch!: (v: Response) => void;
-      global.fetch = vi.fn(
+      const fetchMock = vi.fn(
         () =>
           new Promise<Response>((r) => {
             resolveFetch = r;
           }),
-      ) as unknown as typeof fetch;
+      );
+      vi.stubGlobal("fetch", fetchMock);
 
       const p1 = audio.load("./boom.wav", "boom");
       const p2 = audio.load("./boom.wav", "boom");
@@ -365,11 +389,32 @@ describe("AudioSystem", () => {
       } as unknown as Response);
       await Promise.all([p1, p2]);
 
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(context.decodeAudioData).toHaveBeenCalledTimes(1);
 
       audio.dispose();
       expect(audio.play("boom")).toBeNull();
+    });
+
+    it("ignores non-positive and NaN durations in playTone and playWhiteNoiseBurst", () => {
+      const oscCountBefore = (context.createOscillator as ReturnType<typeof vi.fn>).mock.calls
+        .length;
+      const bufCountBefore = (context.createBufferSource as ReturnType<typeof vi.fn>).mock.calls
+        .length;
+
+      audio.playTone(440, 0);
+      audio.playTone(440, -0.5);
+      audio.playTone(440, NaN);
+      audio.playWhiteNoiseBurst(0);
+      audio.playWhiteNoiseBurst(-0.1);
+      audio.playWhiteNoiseBurst(NaN);
+
+      expect((context.createOscillator as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
+        oscCountBefore,
+      );
+      expect((context.createBufferSource as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
+        bufCountBefore,
+      );
     });
   });
 });

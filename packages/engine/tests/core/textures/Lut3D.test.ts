@@ -24,5 +24,22 @@ describe("Lut3D", () => {
   it("throws on invalid size or data length mismatch", () => {
     expect(() => new Lut3D(new Float32Array(16), 1)).toThrow("size must be an integer > 1");
     expect(() => new Lut3D(new Float32Array(10), 2)).toThrow("data length");
+    expect(() => Lut3D.createIdentity(1)).toThrow("size must be an integer > 1");
+    expect(() => Lut3D.createIdentity(-2)).toThrow("size must be an integer > 1");
+    expect(() => Lut3D.createIdentity(2.5)).toThrow("size must be an integer > 1");
+    expect(() => Lut3D.createIdentity(NaN)).toThrow("size must be an integer > 1");
+  });
+
+  it("orders interior texels R fastest, then G, then B and supports fromData", () => {
+    const lut = Lut3D.createIdentity(4);
+    const idx = ((3 * 4 + 2) * 4 + 1) * 4;
+    expect(lut.data[idx]).toBeCloseTo(1 / 3, 6);
+    expect(lut.data[idx + 1]).toBeCloseTo(2 / 3, 6);
+    expect(lut.data[idx + 2]).toBeCloseTo(1, 6);
+    expect(lut.data[idx + 3]).toBe(1);
+
+    const wrapped = Lut3D.fromData(lut.data, 4, { title: "Copy" });
+    expect(wrapped.title).toBe("Copy");
+    expect(wrapped.size).toBe(4);
   });
 });

@@ -116,9 +116,11 @@ export class DracoDecoder {
       }
 
       // Not a Draco stream: accept packed raw float positions (tests / custom pack formats).
-      const floatArray = new Float32Array(buffer);
-      if (floatArray.length >= 3) {
-        return this.createGeometryData({ positions: floatArray });
+      if (buffer.byteLength % Float32Array.BYTES_PER_ELEMENT === 0) {
+        const floatArray = new Float32Array(buffer);
+        if (floatArray.length >= 3) {
+          return this.createGeometryData({ positions: floatArray });
+        }
       }
     }
 

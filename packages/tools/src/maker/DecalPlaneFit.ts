@@ -14,7 +14,9 @@ export interface DecalPlaneFit {
 export const MAX_FIT_DEVIATION = (35 * Math.PI) / 180;
 
 function angleBetween(a: Vector3D, b: Vector3D): number {
-  const d = a.dot(b) / (a.length() * b.length());
+  const denom = a.length() * b.length();
+  if (!Number.isFinite(denom) || denom < 1e-12) return Math.PI;
+  const d = a.dot(b) / denom;
   return Math.acos(Math.max(-1, Math.min(1, d)));
 }
 

@@ -67,6 +67,13 @@ describe("BasisWasmTranscoder", () => {
     await expect(BasisWasmTranscoder.transcode(garbage, { wasmBinary })).rejects.toThrow(
       "Invalid or unsupported .ktx2",
     );
+
+    const truncatedHeaderOnly = new Uint8Array([
+      0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    await expect(
+      BasisWasmTranscoder.transcode(truncatedHeaderOnly, { wasmBinary }),
+    ).rejects.toThrow(/unsupported|Invalid/i);
   });
 
   it.each(

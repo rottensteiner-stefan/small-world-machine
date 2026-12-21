@@ -1,6 +1,6 @@
 export interface BackgroundRemovalOptions {
   tolerance?: number; // 0-100 (default 25)
-  feather?: number; // 0-10 (default 1)
+  feather?: number; // 0-10 (default 2)
   keyColor?: { r: number; g: number; b: number }; // Optional manual chroma key
 }
 
@@ -30,6 +30,7 @@ export function removeBackground(
   const height = imageData.height;
   const data = imageData.data;
   const output = makeImageData(width, height, new Uint8ClampedArray(data));
+  if (width === 0 || height === 0) return output;
   const outData = output.data;
 
   let keyR: number;
@@ -62,7 +63,10 @@ export function removeBackground(
     keyB = bSum / 4;
   }
 
-  const tolerance = (options.tolerance ?? 25) * 4.41; // map 0-100 to Euclidean distance (~441 max dist in RGB)
+  const tolerance =
+    (options.tolerance !== undefined && Number.isFinite(options.tolerance)
+      ? Math.max(0, options.tolerance)
+      : 25) * 4.41; // map 0-100 to Euclidean distance (~441 max dist in RGB)
   const feather = Math.max(1, (options.feather ?? 2) * 4);
 
   for (let i = 0; i < data.length; i += 4) {

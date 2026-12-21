@@ -42,4 +42,9 @@ if (typeof window !== "undefined") {
     configurable: true,
     writable: true,
   });
+  // Silence jsdom's noisy "Not implemented: HTMLCanvasElement's getContext()" stderr message
+  // while keeping the exact same `null` return value. Tests needing a 2D/GL stub override it.
+  if (typeof HTMLCanvasElement !== "undefined") {
+    HTMLCanvasElement.prototype.getContext = (): null => null;
+  }
 }

@@ -45,9 +45,9 @@ void main() {
     float splatterBaseRadius = u_matParam2.x;
     float splatterNoiseAmp = u_matParam2.y;
     float outlineWidth = max(u_matParam2.z, 0.0);
-    float outlineAlpha = u_matParam2.w > 0.0 ? u_matParam2.w : 0.85;
-    float meniscusStrength = u_matParam3.x > 0.0 ? u_matParam3.x : 0.65;
-    float rimDarkening = u_matParam3.y > 0.0 ? u_matParam3.y : 0.95;
+    float outlineAlpha = clamp(u_matParam2.w, 0.0, 1.0);
+    float meniscusStrength = max(u_matParam3.x, 0.0);
+    float rimDarkening = clamp(u_matParam3.y, 0.0, 1.0);
     float floorVisibility = clamp(u_matParam3.z, 0.0, 1.0);
     float wrinkleStrength = u_matParam3.w;
     float ringCount = u_matParam4.x;
@@ -98,7 +98,7 @@ void main() {
     [LIGHT_CALC]
 
     vec3 viewDir = normalize(u_viewPos - v_worldPos);
-    float NdotV = max(dot(N, viewDir), 0.0);
+    float NdotV = clamp(dot(N, viewDir), 0.0, 1.0);
 
     // 3. Base colour gradient: warm amber-brown core -> deep noir tar-black edge
     vec3 coreColor = sRGBToLinear(u_color.rgb);
@@ -129,7 +129,9 @@ void main() {
     float swirl = noise(waveUvA) * 0.5 + noise(waveUvB) * 0.5;
     float thickness = 0.5 + swirl * 0.5;
     vec3 iridescence = oilFilmThinFilm(NdotV, thickness, iridescenceStrength);
-    float fresnel = pow(1.0 - NdotV, 4.0);
+    float omv = 1.0 - NdotV;
+    float omvSq = omv * omv;
+    float fresnel = omvSq * omvSq;
     vec3 colorWithSheen = mix(baseColor, iridescence, fresnel * iridescenceStrength);
 
     // 4. Localised warm glow pooling near the drip point under the barrel
@@ -142,7 +144,7 @@ void main() {
     // default, so the "reflected surroundings" are approximated as a dim ambient tone weighted by
     // Schlick Fresnel. F0 = Khronos KHR_materials_ior for IOR=1.333 (oil/water), 0.0204.
     const float envF0 = 0.0204;
-    float envFresnel = envF0 + (1.0 - envF0) * pow(1.0 - NdotV, 5.0);
+    float envFresnel = envF0 + (1.0 - envF0) * (fresnel * omv);
     vec3 envReflection = envColor * envFresnel * envReflectivity;
 
     vec3 litOilColor = colorWithSheen * finalLight + specular * tint + tint * glow + envReflection;
@@ -158,7 +160,7 @@ void main() {
         float ringBand = 1.0 - smoothstep(0.0, max(ringSoftness, 0.0001), bandVal);
         float reachFade = 1.0 - smoothstep(ringReachSafe - 0.01, ringReachSafe, rgDist);
         float ringMask = ringBand * reachFade * 0.45;
-        vec3 ringColor = oilFilmRainbow(fract(bandPos) * 6.2831853, 0.45);
+        vec3 ringColor = oilFilmRainbow(fract(bandPos), 0.45);
         litOilColor = mix(litOilColor, ringColor, clamp(ringMask, 0.0, 1.0));
     }
 

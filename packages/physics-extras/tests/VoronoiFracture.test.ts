@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { Object3D, Cube, ConvexHull, StandardMaterial } from "@small-world-machine/engine";
+import {
+  Object3D,
+  Cube,
+  Sphere,
+  ConvexHull,
+  StandardMaterial,
+  Vector3D,
+} from "@small-world-machine/engine";
 import { fractureObject } from "../src/VoronoiFracture.js";
 
 function makeTarget(): Object3D {
@@ -24,9 +31,11 @@ describe("fractureObject", () => {
       const data = shard.geometry!;
       expect(data.vertices.length).toBeGreaterThan(0);
       for (let i = 0; i < data.vertices.length; i++) {
-        expect(Number.isNaN(data.vertices[i])).toBe(false);
+        expect(Number.isFinite(data.vertices[i])).toBe(true);
       }
-      expect(Number.isNaN(shard.position.x)).toBe(false);
+      expect(Number.isFinite(shard.position.x)).toBe(true);
+      expect(Number.isFinite(shard.position.y)).toBe(true);
+      expect(Number.isFinite(shard.position.z)).toBe(true);
     }
   });
 
@@ -94,5 +103,81 @@ describe("fractureObject", () => {
     for (const shard of shards) {
       expect(shard.rigidBody!.velocity.length()).toBe(0);
     }
+  });
+
+  it("preserves world-space shard placement when re-parenting under a transformed parent", () => {
+    const parent = new Object3D("TransformedParent");
+    parent.setPosition(10, 2, -3);
+    parent.setRotation(0, Math.PI / 2, 0);
+
+    const target = makeTarget();
+    target.setPosition(2, 0, 0);
+    parent.add(target);
+    parent.updateMatrixWorld(true);
+
+    const expectedWorld0 = new Vector3D(-0.5, 0, 0);
+    const expectedWorld1 = new Vector3D(0.5, 0, 0);
+    target.worldMatrix.transformVector(expectedWorld0);
+    target.worldMatrix.transformVector(expectedWorld1);
+
+    const shards = fractureObject(target, {
+      points: [
+        { x: -0.5, y: 0, z: 0 },
+        { x: 0.5, y: 0, z: 0 },
+      ],
+      relaxationIterations: 0,
+    });
+
+    expect(shards).toHaveLength(2);
+    parent.updateMatrixWorld(true);
+    const w0 = shards[0]!.getWorldPosition(new Vector3D());
+    const w1 = shards[1]!.getWorldPosition(new Vector3D());
+    expect(shards[0]!.position.x).toBeCloseTo(1.5, 5);
+    expect(shards[1]!.position.x).toBeCloseTo(2.5, 5);
+    expect(w0.x).toBeCloseTo(expectedWorld0.x, 5);
+    expect(w0.y).toBeCloseTo(expectedWorld0.y, 5);
+    expect(w0.z).toBeCloseTo(expectedWorld0.z, 5);
+    expect(w1.x).toBeCloseTo(expectedWorld1.x, 5);
+    expect(w1.y).toBeCloseTo(expectedWorld1.y, 5);
+    expect(w1.z).toBeCloseTo(expectedWorld1.z, 5);
+  });
+
+  it("does not produce NaN velocity when impactPoint coincides with a shard centroid", () => {
+    const target = makeTarget();
+    const shards = fractureObject(target, {
+      points: [
+        { x: -0.5, y: 0, z: 0 },
+        { x: 0.5, y: 0, z: 0 },
+      ],
+      relaxationIterations: 0,
+      impactPoint: { x: -0.5, y: 0, z: 0 },
+      explosionStrength: 3,
+    });
+
+    expect(shards).toHaveLength(2);
+    expect(shards[0]!.rigidBody!.velocity.length()).toBe(0);
+    expect(shards[1]!.rigidBody!.velocity.x).toBeCloseTo(3, 5);
+    expect(Number.isFinite(shards[0]!.rigidBody!.velocity.x)).toBe(true);
+  });
+
+  it("supports Sphere bounding volumes and rejects targets without geometry", () => {
+    const sphere = new Object3D("Ball");
+    sphere.geometry = new Sphere({ radius: 1.5 }).getGeometryData();
+    const overrideMaterial = new StandardMaterial();
+    const shards = fractureObject(sphere, {
+      pointCount: 4,
+      seed: 7,
+      restitution: 0.7,
+      friction: 0.4,
+      material: overrideMaterial,
+    });
+    expect(shards.length).toBeGreaterThan(1);
+    for (const shard of shards) {
+      expect(shard.material).toBe(overrideMaterial);
+      expect(shard.rigidBody!.restitution).toBe(0.7);
+      expect(shard.rigidBody!.friction).toBe(0.4);
+    }
+
+    expect(() => fractureObject(new Object3D("Empty"))).toThrow();
   });
 });

@@ -13,22 +13,43 @@ describe("CanopyShell", () => {
     records[1] = 0;
     records[2] = 0;
     bits[3] = packInstancePose(0, 1);
-    records[4] = 4;
+    records[4] = 16;
     records[5] = 0;
     records[6] = 0;
     bits[7] = packInstancePose(1.2, 1.2);
 
-    const cov = buildCanopyCoverage(records, 2, { crownRadius: 5, cellSize: 2 });
+    const elevationAt = (x: number, z: number): number => 2 + 0.05 * x - 0.02 * z;
+    const cov = buildCanopyCoverage(records, 2, { crownRadius: 4, cellSize: 2 });
     const geom = buildCanopyShellGeometry(cov, {
       canopyHeight: 14,
       minCoverage: 0.1,
-      elevationAt: (x, z) => 2 + 0.05 * x - 0.02 * z,
+      elevationAt,
     });
 
     expect(geom.indices).toBeInstanceOf(Uint16Array);
     expect(geom.indices!.length).toBeGreaterThan(0);
     expect(geom.vertices.length % 3).toBe(0);
     expect(geom.normals!.length).toBe(geom.vertices.length);
+    const vertCount = geom.vertices.length / 3;
+    expect(vertCount).toBeLessThan(cov.width * cov.height);
+
+    let sawElevated = false;
+    for (let v = 0; v < vertCount; v++) {
+      const vx = geom.vertices[v * 3]!;
+      const vy = geom.vertices[v * 3 + 1]!;
+      const vz = geom.vertices[v * 3 + 2]!;
+      const groundY = elevationAt(vx, vz);
+      expect(vy).toBeGreaterThanOrEqual(groundY - 1e-5);
+      if (vy > groundY + 1) sawElevated = true;
+      const nLen = Math.hypot(
+        geom.normals![v * 3]!,
+        geom.normals![v * 3 + 1]!,
+        geom.normals![v * 3 + 2]!,
+      );
+      expect(nLen).toBeCloseTo(1, 5);
+      expect(geom.normals![v * 3 + 1]!).toBeGreaterThan(0);
+    }
+    expect(sawElevated).toBe(true);
 
     // Every triangle's face normal must point strictly +Y (right-handed CCW winding)
     const idx = geom.indices!;
@@ -38,16 +59,28 @@ describe("CanopyShell", () => {
       const i1 = idx[t + 1]! * 3;
       const i2 = idx[t + 2]! * 3;
       const ax = pos[i1]! - pos[i0]!;
-      const ay = pos[i1 + 1]! - pos[i0 + 1]!;
       const az = pos[i1 + 2]! - pos[i0 + 2]!;
       const bx = pos[i2]! - pos[i0]!;
-      const by = pos[i2 + 1]! - pos[i0 + 1]!;
       const bz = pos[i2 + 2]! - pos[i0 + 2]!;
       const ny = az * bx - ax * bz;
       // Since heights are continuous terrain + canopy relief, cross(e1, e2).y = az*bx - ax*bz > 0
+      expect(Number.isFinite(ny)).toBe(true);
       expect(ny).toBeGreaterThan(0);
-      expect(Math.hypot(ay, by)).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("rejects non-finite canopyHeight and falls back when stride is non-finite", () => {
+    const cov = {
+      width: 4,
+      height: 4,
+      originX: -4,
+      originZ: -4,
+      cellSize: 2,
+      data: new Uint8Array(16).fill(200),
+    };
+    expect(() => buildCanopyShellGeometry(cov, { canopyHeight: Infinity })).toThrow();
+    const geom = buildCanopyShellGeometry(cov, { canopyHeight: 10, stride: Number.NaN });
+    expect(geom.indices!.length).toBeGreaterThan(0);
   });
 
   it("auto-upscales stride cleanly for oversized coverage maps to keep WebGL1 Uint16 indices", () => {

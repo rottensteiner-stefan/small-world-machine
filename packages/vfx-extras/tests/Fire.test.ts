@@ -48,16 +48,33 @@ describe("Fire prefab determinism", () => {
   });
 
   it("freezes completely at deltaTime 0 (capture/pause support)", () => {
-    const a = new Fire({ preset: "torch", seed: 3 });
-    const b = new Fire({ preset: "torch", seed: 3 });
-    run(a, 20);
-    run(b, 20);
-    const before = trailsSnapshot(b);
-    b.update(0, CAMERA);
-    b.update(0, CAMERA);
-    expect(trailsSnapshot(b)).toEqual(before);
-    a.dispose();
-    b.dispose();
+    const fire = new Fire({ preset: "torch", seed: 3 });
+    run(fire, 20);
+    const beforeTrails = trailsSnapshot(fire);
+    const beforeFlameTime = fire.flame.time;
+    const beforeLightTime = fire.lightBehavior.time;
+    const beforeLightIntensity = fire.light.intensity;
+    const beforeGlowIntensity = fire.glow.intensity;
+    fire.update(0, CAMERA);
+    fire.update(0, CAMERA);
+    expect(trailsSnapshot(fire)).toEqual(beforeTrails);
+    expect(fire.flame.time).toBe(beforeFlameTime);
+    expect(fire.lightBehavior.time).toBe(beforeLightTime);
+    expect(fire.light.intensity).toBe(beforeLightIntensity);
+    expect(fire.glow.intensity).toBe(beforeGlowIntensity);
+    fire.dispose();
+  });
+
+  it("ignores negative and non-finite deltaTime without rewinding flame time", () => {
+    const fire = new Fire({ preset: "torch", seed: 3 });
+    run(fire, 10);
+    const t = fire.flame.time;
+    const lt = fire.lightBehavior.time;
+    fire.update(-1, CAMERA);
+    fire.update(Number.NaN, CAMERA);
+    expect(fire.flame.time).toBe(t);
+    expect(fire.lightBehavior.time).toBe(lt);
+    fire.dispose();
   });
 });
 
@@ -65,7 +82,13 @@ describe("Fire prefab layer toggles", () => {
   it("hides the flame/glow/light objects while keeping the envelope live", () => {
     const fire = new Fire({ preset: "torch", seed: 5 });
     fire.setLayerEnabled("flame", false);
+    fire.setLayerEnabled("glow", false);
+    fire.setLayerEnabled("light", false);
     expect(fire.flameEnabled).toBe(false);
+    expect(fire.glowEnabled).toBe(false);
+    expect(fire.lightEnabled).toBe(false);
+    expect(fire.lightBehavior.layerEnabled).toBe(false);
+    expect(fire.light.isVisible).toBe(false);
     run(fire, 3);
     // Hidden layers still evolve internally — the flame envelope keeps breathing.
     expect(fire.flame.time).toBeGreaterThan(0);
@@ -102,15 +125,20 @@ describe("Fire prefab world anchoring", () => {
       fire.update(DT, CAMERA);
     }
     // Positions live around the moving anchor, never at the origin.
-    const positions = Array.from(fire.embers!.system.arrays.positions);
-    let nearAnchor = false;
-    for (let i = 0; i < positions.length; i += 3) {
-      const dx = positions[i]! - moving.x;
-      const dy = positions[i + 1]! - moving.y;
-      const dz = positions[i + 2]! - moving.z;
-      if (Math.hypot(dx, dy, dz) < 0.8) nearAnchor = true;
+    const { positions, aliveFlags } = fire.embers!.system.arrays;
+    let liveCount = 0;
+    let nearAnchor = 0;
+    for (let i = 0; i < aliveFlags.length; i++) {
+      if (aliveFlags[i] !== 1) continue;
+      liveCount++;
+      const o = i * 3;
+      const dx = positions[o]! - moving.x;
+      const dy = positions[o + 1]! - moving.y;
+      const dz = positions[o + 2]! - moving.z;
+      if (Math.hypot(dx, dy, dz) < 0.8) nearAnchor++;
     }
-    expect(nearAnchor).toBe(true);
+    expect(liveCount).toBeGreaterThan(0);
+    expect(nearAnchor).toBe(liveCount);
     fire.dispose();
   });
 

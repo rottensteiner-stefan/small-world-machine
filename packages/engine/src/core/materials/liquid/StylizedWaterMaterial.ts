@@ -319,11 +319,12 @@ export class StylizedWaterMaterial extends LiquidWaveMaterial {
     props["u_matParam7"] = p7;
 
     // R5/E4-B: StylizedWater-only world-meter depth constants (A2 ownership), ÷ domainScale.
+    const ds = Number.isFinite(this.domainScale) && this.domainScale > 0 ? this.domainScale : 1.0;
     const p8 = this._matParam8Array;
-    p8[0] = 0.3 / this.domainScale; // refraction damping depth (m)
-    p8[1] = 0.25 / this.domainScale; // depth-discontinuity guard (m)
-    p8[2] = 6.0 / this.domainScale; // caustics max projection depth (m)
-    p8[3] = 4.0 / this.domainScale; // depth ramp End (m)
+    p8[0] = 0.3 / ds; // refraction damping depth (m)
+    p8[1] = 0.25 / ds; // depth-discontinuity guard (m)
+    p8[2] = 6.0 / ds; // caustics max projection depth (m)
+    p8[3] = 4.0 / ds; // depth ramp End (m)
     props["u_matParam8"] = p8;
 
     const d = this._deepWithCaustic;

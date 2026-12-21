@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { StandardMaterial } from "../../src/core/materials/surface/StandardMaterial.js";
-import { getOptionalMaterialTextureBindings } from "../../src/renderers/WebGPU/managers/GPUPipelineCache.js";
+import {
+  GPUPipelineCache,
+  getOptionalMaterialTextureBindings,
+} from "../../src/renderers/WebGPU/managers/GPUPipelineCache.js";
+import { ShaderRegistry } from "../../src/renderers/shaders/ShaderRegistry.js";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -69,46 +73,75 @@ describe("WebGPU Shader Bindings & Layouts", () => {
     expect(table["u_distortMap"]!.binding).toBe(19);
   });
 
-  it("should correctly rewrite base.vert.wgsl for instanced rendering without corrupting parameters", () => {
+  it("rewrites base.vert.wgsl for instanced rendering in GPUPipelineCache without corrupting parameters", () => {
     const wgslPath = path.resolve(
       __dirname,
       "../../src/renderers/shaders/source/web_gpu/base.vert.wgsl",
     );
-    let code = fs.readFileSync(wgslPath, "utf-8");
-
-    // Apply the instancing rewrite logic
-    code = code.replace(/fn\s+vs\s*\(([\s\S]*?)\)\s*->\s*Out\s*\{/, (_match, params) => {
-      const trimmedParams = params.trim();
-      const comma = trimmedParams.length > 0 ? "," : "";
-      return `fn vs(
-  ${trimmedParams}${comma}
-  @location(4) inst_col0: vec4f,
-  @location(5) inst_col1: vec4f,
-  @location(6) inst_col2: vec4f,
-  @location(7) inst_col3: vec4f
-) -> Out {
-  let instMatrix = mat4x4f(inst_col0, inst_col1, inst_col2, inst_col3);`;
+    const baseVert = fs.readFileSync(wgslPath, "utf-8");
+    const registry = new ShaderRegistry();
+    const shaderId = "test/base-vert-instancing";
+    registry.register({
+      id: shaderId,
+      sources: { wgsl: baseVert },
+      layout: { uniforms: {}, uniformLayout: [], textures: {} },
     });
-    code = code.replace(/obj\.model/g, "(obj.model * instMatrix)");
 
-    // Assertions
-    // 1. Should contain location 4, 5, 6, 7
-    expect(code).toContain("@location(4) inst_col0: vec4f");
-    expect(code).toContain("@location(5) inst_col1: vec4f");
-    expect(code).toContain("@location(6) inst_col2: vec4f");
-    expect(code).toContain("@location(7) inst_col3: vec4f");
+    const capturedCodes: string[] = [];
+    const device = {
+      createBindGroupLayout: vi.fn(() => ({})),
+      createShaderModule: vi.fn(({ code }: { code: string }) => {
+        capturedCodes.push(code);
+        return {
+          getCompilationInfo: (): Promise<{ messages: unknown[] }> =>
+            Promise.resolve({ messages: [] }),
+        };
+      }),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      limits: { maxSampledTexturesPerShaderStage: 16 },
+    } as unknown as GPUDevice;
 
-    // 2. Original parameters should still be completely intact
+    const cache = new GPUPipelineCache(
+      device,
+      { getLimit: () => 16 } as never,
+      {} as GPUBindGroupLayout,
+      {} as GPUBindGroupLayout,
+      {} as GPUBindGroupLayout,
+      registry,
+    );
+
+    cache.getPipeline(
+      { shaderId, properties: {}, textures: {} },
+      "triangle-list",
+      true,
+      "rgba16float",
+    );
+
+    expect(capturedCodes).toHaveLength(1);
+    const code = capturedCodes[0]!;
+
+    // Instance attributes occupy locations 6..10 (leaving 0..5 for vertex + skinning attributes).
+    expect(code).toContain("@location(6) inst_col0: vec4f");
+    expect(code).toContain("@location(7) inst_col1: vec4f");
+    expect(code).toContain("@location(8) inst_col2: vec4f");
+    expect(code).toContain("@location(9) inst_col3: vec4f");
+    expect(code).toContain("@location(10) inst_data: vec4f");
+
+    // Original vertex attributes remain intact.
     expect(code).toContain("@location(0) pos: vec3f");
     expect(code).toContain("@location(1) normal: vec3f");
     expect(code).toContain("@location(2) uv: vec2f");
     expect(code).toContain("@location(3) tangent: vec4f");
+    expect(code).toContain("@location(4) joints: vec4f");
+    expect(code).toContain("@location(5) weights: vec4f");
 
-    // 3. instMatrix should be instantiated
+    // Model matrix and per-instance outputs are wired via the real cache rewrite.
     expect(code).toContain("let instMatrix = mat4x4f(inst_col0, inst_col1, inst_col2, inst_col3);");
-
-    // 4. obj.model should be replaced
-    expect(code).toContain("(obj.model * instMatrix)");
-    expect(code).not.toContain("obj.model * vec4f(pos, 1.0)");
+    expect(code).toContain("let modelMat = (obj.model * instMatrix);");
+    expect(code).toContain("let worldPos = modelMat * localPos;");
+    expect(code).not.toContain("obj.model * localPos");
+    expect(code).toContain("o.texIndex = inst_data.x;");
+    expect(code).toContain("o.instColor = inst_data;");
   });
 });

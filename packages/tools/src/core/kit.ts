@@ -115,7 +115,7 @@ export async function createNodeDirectoryAssetSource(rootPath: string): Promise<
       return async (url: string): Promise<Response> => {
         const notFound = (): Response =>
           new Response("Not found", { status: 404, statusText: "Not Found" });
-        let rel = url.split("?")[0]!;
+        let rel = url.split(/[?#]/)[0] ?? "";
         try {
           rel = decodeURIComponent(rel);
         } catch {

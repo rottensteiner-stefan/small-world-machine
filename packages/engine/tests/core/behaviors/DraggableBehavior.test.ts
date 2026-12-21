@@ -61,12 +61,15 @@ describe("DraggableBehavior", () => {
     obj.addBehavior(behavior);
 
     const down = obj.onPointerDown!;
+    const move = obj.onPointerMove!;
     down(new Ray(new Vector3D(0, 0, 5), new Vector3D(0, 0, -1)), new Vector3D(0, 0, 0));
+    expect(behavior.isDragging).toBe(true);
 
     obj.removeBehavior(behavior);
 
-    // A stray move after detach must be a no-op: the handler slot itself is now undefined.
+    expect(behavior.isDragging).toBe(false);
     expect(obj.onPointerMove).toBeUndefined();
+    move(new Ray(new Vector3D(10, 0, 5), new Vector3D(0, 0, -1)));
     expect(obj.position.x).toBe(0);
   });
 

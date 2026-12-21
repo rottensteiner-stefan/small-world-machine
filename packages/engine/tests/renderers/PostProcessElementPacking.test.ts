@@ -1,9 +1,8 @@
-import { describe, expect, it, vi, beforeAll } from "vitest";
-import { ShaderRegistry } from "../../src/renderers/shaders/ShaderRegistry.js";
+import { describe, expect, it, vi } from "vitest";
 import { PostProcessPass } from "../../src/renderers/passes/PostProcessPass.js";
 import { PostProcessingGroup } from "../../src/renderers/post/PostProcessingGroup.js";
+import { Lut3D } from "../../src/core/textures/Lut3D.js";
 import { ToneMappingMode } from "../../src/enums/index.js";
-import { CoreShaderChunks } from "../../src/renderers/shaders/CoreShaderChunks.js";
 import {
   ToneMappingElement,
   VignetteElement,
@@ -15,12 +14,11 @@ import {
   FlashElement,
   GravitationalLensingElement,
   LightShaftsElement,
+  LutGradingElement,
   HbaoElement,
 } from "../../src/renderers/post/elements/index.js";
 import type { PostProcessingElement } from "../../src/renderers/post/PostProcessingElement.js";
 import POST_PROCESS_FRAG_WGSL from "../../src/renderers/post/shaders/PostProcess.frag.wgsl?raw";
-
-const testShaderRegistry = new ShaderRegistry();
 
 (globalThis as unknown as { GPUShaderStage: Record<string, number> }).GPUShaderStage ??= {
   VERTEX: 0x1,
@@ -204,18 +202,19 @@ describe("PostProcess elements own their DynUniforms slices", () => {
     );
   });
 
-  it("LightShaftsElement packs intensity/density/color and the constant tail at 44..51", () => {
+  it("LightShaftsElement packs intensity/density/color and does not overwrite LutGrading slots 46..47", () => {
+    const lut = new LutGradingElement(Lut3D.createIdentity(16), 0.75);
     const shafts = new LightShaftsElement();
     shafts.intensity = 2.0;
     shafts.density = 0.2;
     shafts.color.set(1.0, 0.8, 0.6);
     expectPack(
-      [shafts],
+      [lut, shafts],
       [
         [44, 2.0],
         [45, 0.2],
-        [46, 0.0],
-        [47, 0.0],
+        [46, 0.75],
+        [47, 16.0],
         [48, 1.0],
         [49, 0.8],
         [50, 0.6],
@@ -294,10 +293,6 @@ describe("structuralKey contracts", () => {
 });
 
 describe("PostProcessPass fails loudly on shader drift", () => {
-  beforeAll(async () => {
-    await CoreShaderChunks.init(testShaderRegistry);
-  });
-
   function makeStrippedRenderer(missingToken: string): PassInternals {
     const device = {
       createSampler: vi.fn(() => ({})),

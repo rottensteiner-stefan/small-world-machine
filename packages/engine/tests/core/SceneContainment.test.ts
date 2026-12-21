@@ -4,6 +4,7 @@ import { Object3D } from "../../src/core/Object3D.js";
 import { Cube } from "../../src/geometry/index.js";
 import { StandardMaterial } from "../../src/core/materials/index.js";
 import { Matrix4, Vector3D } from "../../src/math/index.js";
+import { BoundingSphere } from "../../src/physix/index.js";
 
 /**
  * @invariant SCENE-HIERARCHICAL-CONTAINMENT: Sichtbarkeits-Containment ist hierarchisch sauber:
@@ -27,7 +28,7 @@ describe("SCENE-HIERARCHICAL-CONTAINMENT", () => {
   it("collects an in-frustum child even under an out-of-frustum parent (containment fix)", () => {
     const scene = new Scene();
     const parent = new Object3D("Parent");
-    parent.bounds = { getBroadRadius: () => 1 } as never;
+    parent.bounds = new BoundingSphere(new Vector3D(), 1);
     parent.frustumCulled = true;
     parent.inFrustum = false; // parent bounds failed / stale (not conservative wrt the child)
 
@@ -48,7 +49,7 @@ describe("SCENE-HIERARCHICAL-CONTAINMENT", () => {
   it("collects an in-frustum child when its parent passes the frustum gate (happy-path traversal)", () => {
     const scene = new Scene();
     const parent = new Object3D("Parent");
-    parent.bounds = { getBroadRadius: () => 1 } as never;
+    parent.bounds = new BoundingSphere(new Vector3D(), 1);
     parent.frustumCulled = true;
     parent.inFrustum = true;
     parent.occlusionCulled = false;
@@ -72,14 +73,14 @@ describe("SCENE-HIERARCHICAL-CONTAINMENT", () => {
   it("culls only the child whose OWN world bounds are out of frustum, even under an inside parent", () => {
     const scene = new Scene();
     const parent = new Object3D("Parent");
-    parent.bounds = { getBroadRadius: () => 1 } as never;
+    parent.bounds = new BoundingSphere(new Vector3D(), 1);
     parent.frustumCulled = true;
     parent.inFrustum = true;
 
     const visibleChild = makeDrawable("VisibleChild");
     visibleChild.inFrustum = true;
     const hiddenChild = makeDrawable("HiddenChild");
-    hiddenChild.bounds = { getBroadRadius: () => 1 } as never;
+    hiddenChild.bounds = new BoundingSphere(new Vector3D(), 1);
     hiddenChild.frustumCulled = true;
     hiddenChild.inFrustum = false; // out-of-frustum Child
     parent.add(visibleChild, hiddenChild);

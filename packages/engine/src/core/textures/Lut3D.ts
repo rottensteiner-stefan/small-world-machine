@@ -43,6 +43,9 @@ export class Lut3D {
    * @param size The grid size (defaults to 32).
    */
   public static createIdentity(size: number = 32): Lut3D {
+    if (size <= 1 || (size | 0) !== size) {
+      throw new Error(`Lut3D: size must be an integer > 1, got ${size}`);
+    }
     const data = new Float32Array(size * size * size * 4);
     const denom = size > 1 ? size - 1 : 1;
     let ptr = 0;

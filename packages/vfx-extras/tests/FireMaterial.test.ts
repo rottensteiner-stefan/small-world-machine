@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { Color, Vector3D } from "@small-world-machine/engine";
+import { BlendingMode, Color, Vector3D } from "@small-world-machine/engine";
 import { FireMaterial, FlamePalettes } from "../src/fire/FireMaterial.js";
 import { FlameGlowMaterial } from "../src/fire/FlameGlowMaterial.js";
 import { createFlameCardGeometry } from "../src/fire/createFlameCardGeometry.js";
@@ -63,26 +63,43 @@ describe("FireMaterial", () => {
   });
 
   it("ships the same flame model to all three backends", () => {
+    const stripComments = (src: string): string => src.replace(/\/\/.*$/gm, "");
     const sources = new FireMaterial().getShaderDefinition().sources;
-    for (const fs of [sources.glsl300?.fs, sources.glsl100?.fs]) {
+    for (const rawFs of [sources.glsl300?.fs, sources.glsl100?.fs]) {
+      const fs = stripComments(rawFs ?? "");
       expect(fs).toContain("fireFbm");
       expect(fs).toContain("edgeFade");
       // Staggered per-column burn-out keeps tongue tips off the card's top edge.
       expect(fs).toMatch(/tip = 0\.68 \+ 0\.27 \* fireNoise/);
       // Lean is a WORLD-space vertex shear now; no card-relative fragment shear may remain.
       expect(fs).not.toContain("cardTangent");
+      expect(fs).toContain("pow(max(y, 0.0), 0.8)");
+      expect(fs).toContain("max(u_matParam2.w, 1e-4)");
     }
     // WGSL bundles structs + vertex + fragment into one source.
-    const wgsl = sources.wgsl;
+    expect(typeof sources.wgsl).toBe("string");
+    const wgsl = stripComments(sources.wgsl ?? "");
     expect(wgsl).toContain("fireFbm");
     expect(wgsl).toContain("edgeFade");
     expect(wgsl).toMatch(/tip = 0\.68 \+ 0\.27 \* fireNoise/);
     expect(wgsl).not.toContain("cardTangent");
+    expect(wgsl).toContain("pow(max(y, 0.0), 0.8)");
+    expect(wgsl).toContain("max(obj.matParam2.w, 1e-4)");
 
-    // The world-space lean shear must ship to every vertex stage identically (review item 2b).
-    for (const vs of [sources.glsl300?.vs, sources.glsl100?.vs, sources.wgsl]) {
-      expect(vs).toContain("// World-space fire lean shear (2b)");
-    }
+    // Executable world-space lean shear expression must ship to every vertex stage.
+    expect(stripComments(sources.glsl300?.vs ?? "")).toContain(
+      "wp.xyz += u_matParam4.xyz * (fireUv.y * fireUv.y);",
+    );
+    expect(stripComments(sources.glsl100?.vs ?? "")).toContain(
+      "wp.xyz += u_matParam4.xyz * (v_uv.y * v_uv.y);",
+    );
+    expect(wgsl).toContain("worldPos.xyz + obj.matParam4.xyz * (fireUv.y * fireUv.y)");
+  });
+
+  it("configures additive blending and skips the depth pre-pass", () => {
+    const manifest = new FireMaterial().getRenderManifest();
+    expect(manifest.state?.blending).toBe(BlendingMode.ADDITIVE);
+    expect(manifest.state?.skipDepthPrePass).toBe(true);
   });
 });
 
@@ -96,6 +113,13 @@ describe("FlameGlowMaterial", () => {
     const c = Color.fromTemperature(1900);
     expect((props["u_matParam0"] as number[]).slice(0, 2)).toEqual([0.8, 5]);
     expect((props["u_matParam1"] as number[]).slice(0, 3)).toEqual([c.r, c.g, c.b]);
+  });
+
+  it("overrides blackbody colour when an explicit tint is supplied", () => {
+    const tint = new Color(0.1, 0.4, 0.9);
+    const props = new FlameGlowMaterial({ temperatureK: 1900, tint }).getRenderManifest()
+      .properties;
+    expect((props["u_matParam1"] as number[]).slice(0, 3)).toEqual([tint.r, tint.g, tint.b]);
   });
 });
 

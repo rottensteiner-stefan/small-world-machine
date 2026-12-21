@@ -13,6 +13,21 @@ import {
   Cylinder,
 } from "@small-world-machine/engine";
 
+const MAX_LIGHT_RANGE = 20;
+const MIN_LIGHT_RANGE = 0.01;
+const MIN_SPOT_ANGLE = 0.001;
+const MAX_SPOT_ANGLE = Math.PI / 2 - 0.01;
+
+function clampLightRange(distance: number): number {
+  if (!Number.isFinite(distance)) return MIN_LIGHT_RANGE;
+  return Math.max(MIN_LIGHT_RANGE, Math.min(distance, MAX_LIGHT_RANGE));
+}
+
+function clampSpotAngle(angle: number): number {
+  if (!Number.isFinite(angle)) return MIN_SPOT_ANGLE;
+  return Math.max(MIN_SPOT_ANGLE, Math.min(angle, MAX_SPOT_ANGLE));
+}
+
 interface LightGizmoEntry {
   light: AbstractLight;
   marker: Object3D;
@@ -99,6 +114,7 @@ export class LightGizmoManager {
       if (!this._liveLights.has(light) || !light.parent) {
         this._removeEntry(entry);
         this._entries.delete(light);
+        this._liveLights.delete(light);
       }
     }
 
@@ -175,7 +191,7 @@ export class LightGizmoManager {
       rangeGizmo = new Object3D(`Range_${light.name}`);
       rangeMat = new WireframeMaterial(light.color.clone());
       rangeGizmo.geometry = new Sphere({
-        radius: Math.min(light.distance, 10),
+        radius: clampLightRange(light.distance),
         widthSegments: 12,
         heightSegments: 8,
       }).getGeometryData();
@@ -185,8 +201,8 @@ export class LightGizmoManager {
     } else if (light instanceof SpotLight) {
       rangeGizmo = new Object3D(`Cone_${light.name}`);
       rangeMat = new WireframeMaterial(light.color.clone());
-      const dist = Math.min(light.distance, 15);
-      const radius = Math.tan(light.angle) * dist;
+      const dist = clampLightRange(light.distance);
+      const radius = Math.tan(clampSpotAngle(light.angle)) * dist;
       rangeGizmo.geometry = new Cone({ radius, height: dist }).getGeometryData();
       rangeGizmo.material = rangeMat;
       rangeGizmo.isVisible = false;
@@ -246,7 +262,7 @@ export class LightGizmoManager {
         if (light instanceof PointLight) {
           if (entry.lastDistance !== light.distance) {
             entry.lastDistance = light.distance;
-            const r = Math.min(light.distance, 20);
+            const r = clampLightRange(light.distance);
             rangeGizmo.geometry = new Sphere({
               radius: r,
               widthSegments: 12,
@@ -257,8 +273,8 @@ export class LightGizmoManager {
           if (entry.lastDistance !== light.distance || entry.lastAngle !== light.angle) {
             entry.lastDistance = light.distance;
             entry.lastAngle = light.angle;
-            const dist = Math.min(light.distance, 20);
-            const radius = Math.tan(light.angle) * dist;
+            const dist = clampLightRange(light.distance);
+            const radius = Math.tan(clampSpotAngle(light.angle)) * dist;
             rangeGizmo.geometry = new Cone({ radius, height: dist }).getGeometryData();
           }
         }

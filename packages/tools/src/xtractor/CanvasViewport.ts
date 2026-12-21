@@ -53,7 +53,7 @@ export class CanvasViewport {
     centerX = window.innerWidth / 2,
     centerY = window.innerHeight / 2,
   ): void {
-    if (!this._hasImage()) return;
+    if (!this._hasImage() || !Number.isFinite(newZoom) || newZoom <= 0) return;
     const prevZoom = this._zoom;
     this._zoom = Math.max(MIN_ZOOM, Math.min(newZoom, MAX_ZOOM));
 

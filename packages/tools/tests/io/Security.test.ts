@@ -35,9 +35,10 @@ describe("SecurityValidator", () => {
       expect(res.reason).toBeDefined();
     });
 
-    it("should reject absolute paths with drive letters on Windows or root slashes", () => {
-      const res = SecurityValidator.validatePath("C:/Windows/System32/calc.exe");
-      expect(res.valid).toBe(false);
+    it("should reject absolute paths with drive letters on Windows, root slashes, or null bytes", () => {
+      expect(SecurityValidator.validatePath("C:/Windows/System32/calc.exe").valid).toBe(false);
+      expect(SecurityValidator.validatePath("/etc/passwd").valid).toBe(false);
+      expect(SecurityValidator.validatePath("textures/rock.png\0.exe").valid).toBe(false);
     });
   });
 
@@ -47,18 +48,28 @@ describe("SecurityValidator", () => {
       expect(valid).toBe(true);
     });
 
-    it("should reject payloads exceeding size limit", () => {
-      const valid = SecurityValidator.validateSize(10 * 1024 * 1024, 5 * 1024 * 1024);
-      expect(valid).toBe(false);
+    it("should reject payloads exceeding size limit, negative sizes, or NaN", () => {
+      expect(SecurityValidator.validateSize(10 * 1024 * 1024, 5 * 1024 * 1024)).toBe(false);
+      expect(SecurityValidator.validateSize(-1, 100)).toBe(false);
+      expect(SecurityValidator.validateSize(Number.NaN, 100)).toBe(false);
+
+      const v = new SecurityValidator({ maxFileBytes: 100, maxTotalBytes: 150 });
+      expect(() => v.assertSize(80, 80)).toThrow(/Total payload size/);
+      expect(() => v.assertSize(-1)).toThrow(/Invalid file size/);
+      expect(() => v.assertSize(Number.NaN)).toThrow(/Invalid file size/);
     });
   });
 
   describe("isExtensionAllowed", () => {
-    it("should allow whitelisted extensions", () => {
+    it("should allow whitelisted extensions and reject extensionless or dotfile names", () => {
       const whitelist = ["png", "jpg", "gltf", "bin", "json"];
       expect(SecurityValidator.isExtensionAllowed("model.gltf", whitelist)).toBe(true);
       expect(SecurityValidator.isExtensionAllowed("texture.PNG", whitelist)).toBe(true);
       expect(SecurityValidator.isExtensionAllowed("script.exe", whitelist)).toBe(false);
+      expect(SecurityValidator.isExtensionAllowed("png", whitelist)).toBe(false);
+      expect(SecurityValidator.isExtensionAllowed(".png", whitelist)).toBe(false);
+      expect(SecurityValidator.getMimeType("png")).toBe("application/octet-stream");
+      expect(SecurityValidator.getMimeType("dir/file.PNG")).toBe("image/png");
     });
   });
 });

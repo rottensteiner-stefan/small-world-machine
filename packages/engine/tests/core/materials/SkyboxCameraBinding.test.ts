@@ -10,12 +10,16 @@ import skyboxVertGLSL100 from "../../../src/core/materials/shaders/Skybox.vert.g
 // which the view transform neutralizes (camera maps to the origin), keeping the cube around the
 // viewer at all times.
 describe("skybox vertex shaders bind the cube to the camera", () => {
-  it("real WGSL vertex uses global.viewPos to re-center on the camera", () => {
-    expect(skyboxFragWGSL).toMatch(/global\.viewPos\.xyz/);
+  it("real WGSL vertex drops model translation (w = 0) and re-centers on the camera (w = 1)", () => {
+    expect(skyboxFragWGSL).toMatch(
+      /obj\.model\s*\*\s*vec4f\(pos,\s*0\.0\)\s*\+\s*vec4f\(global\.viewPos\.xyz,\s*1\.0\)/,
+    );
   });
 
-  it("WGSL reference shader uses global.viewPos to re-center on the camera", () => {
-    expect(skyboxVertWGSL).toMatch(/global\.viewPos\.xyz/);
+  it("WGSL reference shader drops model translation (w = 0) and re-centers on the camera (w = 1)", () => {
+    expect(skyboxVertWGSL).toMatch(
+      /obj\.model\s*\*\s*vec4f\(pos,\s*0\.0\)\s*\+\s*vec4f\(global\.viewPos\.xyz,\s*1\.0\)/,
+    );
   });
 
   it.each([

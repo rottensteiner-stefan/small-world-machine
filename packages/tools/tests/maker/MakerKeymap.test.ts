@@ -158,15 +158,19 @@ describe("MAKER_KEYMAP — table integrity", () => {
     for (const label of labels) expect(label.trim().length).toBeGreaterThan(0);
   });
 
-  it("exposes every binding with an action and a resolvable key source", () => {
+  it("exposes every binding with an action and a valid key or range definition", () => {
     for (const binding of MAKER_KEYMAP) {
       expect(typeof binding.action).toBe("function");
       expect(binding.key.length).toBeGreaterThan(0);
-      const hasSource =
-        binding.numericRange !== undefined ||
-        binding.matchAnyKey === true ||
-        binding.key.length > 0;
-      expect(hasSource).toBe(true);
+      if (binding.numericRange !== undefined) {
+        const [min, max] = binding.numericRange;
+        expect(min).toBeGreaterThanOrEqual(0);
+        expect(max).toBeLessThanOrEqual(9);
+        expect(min).toBeLessThanOrEqual(max);
+      }
+      if (binding.matchAnyKey === true) {
+        expect(binding.when).toBeDefined();
+      }
     }
   });
 });

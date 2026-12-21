@@ -51,4 +51,50 @@ describe("MapGenerator Tool & Universal IO Ingest", () => {
     mapGen.dispose();
     vi.useRealTimers();
   });
+
+  it("caps oversized resize dimensions and clears pending disarm timer on dispose", () => {
+    vi.useFakeTimers();
+    const mapGen = new MapGenerator({ parent: container });
+    const wInput = container.querySelector<HTMLInputElement>("#mapgen-w")!;
+    const hInput = container.querySelector<HTMLInputElement>("#mapgen-h")!;
+    const resizeBtn = container.querySelector<HTMLButtonElement>("#mapgen-btn-resize")!;
+    const clearBtn = container.querySelector<HTMLButtonElement>("#mapgen-btn-clear")!;
+
+    wInput.value = "9999";
+    hInput.value = "5000";
+    resizeBtn.click();
+    expect(wInput.value).toBe("256");
+    expect(hInput.value).toBe("256");
+
+    clearBtn.click();
+    expect(clearBtn.textContent).toContain("nochmal");
+    mapGen.dispose();
+    vi.advanceTimersByTime(5000);
+    // Timer was cleared on dispose, so button text stayed armed instead of mutating disposed DOM.
+    expect(clearBtn.textContent).toContain("nochmal");
+    vi.useRealTimers();
+  });
+
+  it("restores the original export label after rapid double-clicks and clears the timer on unmount/dispose", () => {
+    vi.useFakeTimers();
+    const mapGen = new MapGenerator({ parent: container });
+    const exportBtn = container.querySelector<HTMLButtonElement>("#mapgen-btn-export")!;
+    const originalLabel = exportBtn.textContent;
+
+    exportBtn.click();
+    expect(exportBtn.textContent).toContain("kopiert");
+    vi.advanceTimersByTime(500);
+    exportBtn.click();
+    vi.advanceTimersByTime(1600);
+    expect(exportBtn.textContent).toBe(originalLabel);
+
+    exportBtn.click();
+    expect(exportBtn.textContent).toContain("kopiert");
+    mapGen.unmount();
+    vi.advanceTimersByTime(2000);
+    expect(exportBtn.textContent).toContain("kopiert");
+
+    mapGen.dispose();
+    vi.useRealTimers();
+  });
 });

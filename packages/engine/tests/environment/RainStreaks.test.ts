@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RainStreaks, Matrix4, Vector3D, Object3D } from "../../src/index.js";
+import {
+  RainStreaks,
+  Matrix4,
+  Vector3D,
+  Object3D,
+  type StandardMaterial,
+} from "../../src/index.js";
 
 /** jsdom has no working 2D canvas backing store (the `canvas` npm package is not installed),
  *  and `RainStreaks` builds its streak texture procedurally, so stub the canvas context. */
@@ -117,12 +123,15 @@ describe("RainStreaks", () => {
     rain.update(0.01, 0, camera);
     const range = 10 - 5 * 1.5 * 0.01; // drops that cannot wrap within one step
 
+    let checked = 0;
     for (let i = 0; i < rain.mesh.instanceCount; i++) {
       const bx = before[i]!;
       if (Math.abs(bx) < range) {
+        checked++;
         expect(readPosition(rain, i).x).toBeGreaterThan(bx);
       }
     }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("orients every streak along the gusting wind", () => {
@@ -147,6 +156,9 @@ describe("RainStreaks", () => {
   it("fails fast on invalid options", () => {
     expect(() => new RainStreaks({ count: 0 })).toThrow(RangeError);
     expect(() => new RainStreaks({ dropSizeRange: [0.003, 0.001] })).toThrow(RangeError);
+    expect(() => new RainStreaks({ halfExtent: 0 })).toThrow(RangeError);
+    expect(() => new RainStreaks({ height: -1 })).toThrow(RangeError);
+    expect(() => new RainStreaks({ exposure: NaN })).toThrow(RangeError);
   });
 
   it("keeps every matrix finite for zero-fall-speed drizzle without wind", () => {
@@ -188,9 +200,13 @@ describe("RainStreaks", () => {
     const rain = new RainStreaks({ count: 2 });
     const parent = new Object3D("root");
     parent.add(rain.mesh);
+    const diffuseMap = (rain.mesh.material as StandardMaterial).diffuseMap!;
+    expect(diffuseMap.isLoaded).toBe(true);
     rain.dispose();
     expect(rain.mesh.parent).toBeUndefined();
     expect(parent.children).not.toContain(rain.mesh);
+    expect(diffuseMap.isLoaded).toBe(false);
+    expect(diffuseMap.image).toBeUndefined();
     rain.dispose();
   });
 });

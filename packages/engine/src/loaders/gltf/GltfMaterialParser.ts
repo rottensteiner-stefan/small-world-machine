@@ -663,6 +663,9 @@ export class GltfMaterialParser {
     const buffer = bv ? buffers[bv.buffer] : undefined;
     if (!bv || !buffer) return null;
     const byteOffset = bv.byteOffset || 0;
+    if (byteOffset < 0 || bv.byteLength < 0 || byteOffset + bv.byteLength > buffer.byteLength) {
+      return null;
+    }
     const chunk = buffer.slice(byteOffset, byteOffset + bv.byteLength);
     const blob = new Blob([chunk], { type: imageDef.mimeType || defaultMimeType });
     try {

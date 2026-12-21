@@ -213,6 +213,9 @@ export class DracoWasmDecoder {
         ? module.DT_UINT16
         : module.DT_FLOAT32;
     const ptr = module._malloc(byteLength);
+    if (byteLength > 0 && ptr === 0) {
+      throw new Error("[DracoWasmDecoder] WASM memory allocation failed");
+    }
     try {
       if (!decoder.GetAttributeDataArrayForAllPoints(mesh, attribute, dataType, byteLength, ptr)) {
         throw new Error(`[DracoWasmDecoder] Failed to read attribute with unique id ${uniqueId}`);
@@ -233,6 +236,9 @@ export class DracoWasmDecoder {
     const numIndices = mesh.num_faces() * 3;
     const byteLength = numIndices * Uint32Array.BYTES_PER_ELEMENT;
     const ptr = module._malloc(byteLength);
+    if (byteLength > 0 && ptr === 0) {
+      throw new Error("[DracoWasmDecoder] WASM memory allocation failed");
+    }
     try {
       if (!decoder.GetTrianglesUInt32Array(mesh, byteLength, ptr)) {
         throw new Error("[DracoWasmDecoder] Failed to read triangle indices");

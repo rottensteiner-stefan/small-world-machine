@@ -47,7 +47,7 @@ describe("Lane-Contract-Registry (T3)", () => {
   let registry: LaneRegistryDoc;
 
   beforeAll(() => {
-    registry = JSON.parse(fs.readFileSync(REGISTRY_JSON, "utf8"));
+    registry = JSON.parse(fs.readFileSync(REGISTRY_JSON, "utf8")) as LaneRegistryDoc;
   });
 
   it("scans the real engine + extension sources without violations (exit 0)", async () => {
@@ -80,9 +80,18 @@ describe("Lane-Contract-Registry (T3)", () => {
   it("keeps the u_styleA.w triple-meaning explicitly collision-registered", () => {
     const wLanes = registry.lanes.filter((l) => l.lane === "u_styleA.w");
     expect(wLanes.length).toBe(3);
+    const seenMaterials = new Set<string>();
     for (const lane of wLanes) {
-      expect(lane.styleIds).toContain(lane.materialTypes.includes("StylizedWaterMaterial") ? 0 : 3);
-      if (!lane.materialTypes.includes("StylizedWaterMaterial")) {
+      for (const mat of lane.materialTypes) {
+        expect(seenMaterials.has(mat)).toBe(false);
+        seenMaterials.add(mat);
+      }
+      if (lane.materialTypes.includes("StylizedWaterMaterial")) {
+        expect(lane.styleIds).toContain(0);
+        expect(lane.styleIds).not.toContain(3);
+        expect(lane.collision).toBeUndefined();
+      } else {
+        expect(lane.styleIds).toEqual([3]);
         expect(lane.collision).toBeDefined();
       }
     }
@@ -120,7 +129,12 @@ describe("Lane-Contract-Registry (T3)", () => {
       expect(typeof lane.evictionPolicy).toBe("string");
       const p = lane.evictionPolicy;
       expect(p.length).toBeGreaterThan(0);
-      expect(p.includes("never silent delete") || p.includes("never evicted")).toBe(true);
+      if (lane.lane === "u_styleB.w") {
+        expect(p).toContain("never evicted");
+      } else {
+        expect(p).toContain("rehome-to-per-style-constant");
+        expect(p).toContain("never silent delete");
+      }
     }
   });
 });

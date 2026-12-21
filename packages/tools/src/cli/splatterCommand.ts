@@ -64,6 +64,8 @@ function parseArgs(args: readonly string[]): ParsedArgs | string {
       const value = args[++i];
       if (value === undefined) return `${arg} needs a value`;
       values.set(arg.slice(2), value);
+    } else if (arg.startsWith("-")) {
+      return `unknown option ${arg}`;
     } else if (output === undefined) {
       output = arg;
     } else {

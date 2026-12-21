@@ -150,4 +150,57 @@ describe("BC7 boundary levels (height not a multiple of 4)", () => {
       expect(m2.length).toBe(plane.length);
     }
   });
+
+  it("never mixes foreign-block selectors with dominant-block endpoints on height=5 (AS04)", () => {
+    const encodeMode6 = (
+      endpoints: readonly [number, number, number, number, number, number, number, number],
+      p0: number,
+      p1: number,
+      selectors: readonly number[],
+    ): Uint8Array => {
+      const b = new Uint8Array(BC7_BLOCK_BYTES);
+      let pos = 0;
+      const write = (count: number, value: number): void => {
+        for (let i = 0; i < count; i++) {
+          const bp = pos + i;
+          if ((value >> i) & 1) b[bp >> 3] = b[bp >> 3]! | (1 << (bp & 7));
+        }
+        pos += count;
+      };
+      write(7, 1 << 6);
+      for (const ep of endpoints) write(7, ep);
+      write(1, p0);
+      write(1, p1);
+      for (let t = 0; t < 16; t++) write(t === 0 ? 3 : 4, selectors[t]!);
+      return b;
+    };
+
+    // Block 0 (3 mapped rows in output block 0): pure green gradient with distinct row selectors.
+    const block0 = encodeMode6(
+      [0, 0, 0, 127, 0, 0, 127, 127],
+      0,
+      0,
+      [0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12],
+    );
+    // Block 1 (1 mapped row in output block 0): pure red sentinel.
+    const block1 = encodeMode6(
+      [127, 127, 0, 0, 0, 0, 127, 127],
+      1,
+      1,
+      new Array<number>(16).fill(0),
+    );
+    const plane = new Uint8Array(2 * BC7_BLOCK_BYTES);
+    plane.set(block0, 0);
+    plane.set(block1, BC7_BLOCK_BYTES);
+
+    const mirrored = mirrorCompressedPlane(plane, 4, 5, BC7);
+    const out0 = decodeBc7(mirrored, 0);
+    const src0 = decodeBc7(block0, 0);
+    // Majority dominant block is block 0: red stays 0 and row 0 clamps to row 3 of block 0.
+    for (let t = 0; t < 16; t++) expect(out0[t]![0]).toBe(0);
+    expect(out0[0]!).toEqual(src0[12]!);
+    expect(out0[4]!).toEqual(src0[12]!);
+    expect(out0[8]!).toEqual(src0[8]!);
+    expect(out0[12]!).toEqual(src0[4]!);
+  });
 });

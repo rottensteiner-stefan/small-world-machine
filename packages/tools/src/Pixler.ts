@@ -160,6 +160,7 @@ export class Pixler extends ForgeTool {
   private _dropzone!: UniversalIngestDropzone;
 
   private _events: EventDispatcherImpl | undefined = undefined;
+  private _loadBase64Listener?: ((e: Record<string, unknown>) => void) | undefined;
 
   constructor(eventsOrOptions?: EventDispatcherImpl | PixlerOptions, options?: PixlerOptions) {
     let events: EventDispatcherImpl | undefined;
@@ -453,12 +454,13 @@ export class Pixler extends ForgeTool {
     this._bindEvents();
 
     if (this._events) {
-      this._events.addEventListener(ToolEvents.Pixler.LOAD_BASE64, (e: Record<string, unknown>) => {
+      this._loadBase64Listener = (e: Record<string, unknown>): void => {
         const base64 = e["base64"] as string;
         if (base64) {
           this.loadFromBase64(base64).catch((err) => console.error(err));
         }
-      });
+      };
+      this._events.addEventListener(ToolEvents.Pixler.LOAD_BASE64, this._loadBase64Listener);
     }
   }
 
@@ -505,11 +507,14 @@ export class Pixler extends ForgeTool {
   }
 
   private _resize(w: number, h: number): void {
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+    const nextW = Math.floor(w);
+    const nextH = Math.floor(h);
     const oldData = this._ctx.getImageData(0, 0, this._width, this._height);
-    this._width = w;
-    this._height = h;
-    this._canvas.width = w;
-    this._canvas.height = h;
+    this._width = nextW;
+    this._height = nextH;
+    this._canvas.width = nextW;
+    this._canvas.height = nextH;
     this._ctx.putImageData(oldData, 0, 0);
     this._updateGrid();
     this._saveHistory();
@@ -977,6 +982,7 @@ export class Pixler extends ForgeTool {
     const bounds = computeTrimBounds(this._width, this._height, isBackground);
     if (!bounds) {
       this._ctx.clearRect(0, 0, this._width, this._height);
+      this._saveHistory();
       return;
     }
 
@@ -995,6 +1001,9 @@ export class Pixler extends ForgeTool {
   }
 
   public pan(dx: number, dy: number): void {
+    if (this._width <= 0 || this._height <= 0 || !Number.isFinite(dx) || !Number.isFinite(dy)) {
+      return;
+    }
     const oldData = this._ctx.getImageData(0, 0, this._width, this._height);
     this._ctx.clearRect(0, 0, this._width, this._height);
 
@@ -1072,10 +1081,20 @@ export class Pixler extends ForgeTool {
       img.onerror = (): void => reject(new Error("Pixler: image data could not be decoded"));
       img.src = base64;
       img.onload = (): void => {
-        this.width = img.width;
-        this.height = img.height;
+        if (img.width <= 0 || img.height <= 0) {
+          reject(new Error("Pixler: image dimensions must be positive"));
+          return;
+        }
+        this._width = img.width;
+        this._height = img.height;
+        if (this._inputs["W"]) this._inputs["W"].value = img.width.toString();
+        if (this._inputs["H"]) this._inputs["H"].value = img.height.toString();
+        this._canvas.width = img.width;
+        this._canvas.height = img.height;
+        this._updateGrid();
         this._ctx.clearRect(0, 0, img.width, img.height);
         this._ctx.drawImage(img, 0, 0);
+        this._saveHistory();
         resolve();
       };
     });
@@ -1098,6 +1117,10 @@ export class Pixler extends ForgeTool {
     this._abortController.abort();
     this._abortController = new AbortController();
     this._dropzone?.dispose();
+    if (this._events && this._loadBase64Listener) {
+      this._events.removeEventListener(ToolEvents.Pixler.LOAD_BASE64, this._loadBase64Listener);
+      this._loadBase64Listener = undefined;
+    }
   }
 
   private async _handleIngestResult(result: IngestResult): Promise<void> {

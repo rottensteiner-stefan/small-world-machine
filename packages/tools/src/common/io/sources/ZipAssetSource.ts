@@ -133,7 +133,7 @@ export class ZipAssetSource implements IAssetSource {
     const prefix = mountPrefix ?? `sw-asset://${this.id}/`;
     return async (url: string, init?: RequestInit): Promise<Response> => {
       if (url.startsWith(prefix)) {
-        const relPath = url.substring(prefix.length);
+        const relPath = url.substring(prefix.length).split(/[?#]/)[0] ?? "";
         const cleanPath = this._security.sanitizePath(relPath);
         const data = this._files.get(cleanPath);
 

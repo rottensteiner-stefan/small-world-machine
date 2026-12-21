@@ -47,4 +47,22 @@ describe("Xtractor mount", () => {
     expect(sidebar.style.width).toBe("");
     addSpy.mockRestore();
   });
+
+  it("disposes its UniversalIngestDropzone window drop and paste listeners on unmount", () => {
+    const addWinSpy = vi.spyOn(window, "addEventListener");
+    const removeWinSpy = vi.spyOn(window, "removeEventListener");
+    const tool = new Xtractor(new EventDispatcherImpl());
+
+    const dropzoneWindowAdds = addWinSpy.mock.calls.filter(
+      ([type]) => type === "dragover" || type === "drop" || type === "paste",
+    );
+    expect(dropzoneWindowAdds.length).toBeGreaterThanOrEqual(2);
+
+    tool.unmount();
+    for (const [type, handler] of dropzoneWindowAdds) {
+      expect(removeWinSpy).toHaveBeenCalledWith(type, handler);
+    }
+    addWinSpy.mockRestore();
+    removeWinSpy.mockRestore();
+  });
 });

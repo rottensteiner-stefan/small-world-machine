@@ -53,12 +53,15 @@ describe("Geometry Winding Order (Analytical)", () => {
   it("Sphere triangles should point outward", () => {
     const geo = new Sphere().getGeometryData();
     const indices = geo.indices!;
+    let checked = 0;
     for (let i = 0; i < indices.length / 3; i++) {
       const { normal, centroid } = getTriangleNormal(geo.vertices, indices, i);
       if (normal.lengthSq() < 0.0001) continue;
       // For sphere, normal should point away from origin
       expect(normal.dot(centroid)).toBeGreaterThan(0);
+      checked++;
     }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("Cylinder side triangles should point outward", () => {
@@ -157,6 +160,7 @@ describe("Geometry Winding Order (Analytical)", () => {
     const radius = 1;
     const geo = new Torus({ radius }).getGeometryData();
     const indices = geo.indices!;
+    let checked = 0;
     for (let i = 0; i < indices.length / 3; i++) {
       const { normal, centroid } = getTriangleNormal(geo.vertices, indices, i);
       if (normal.lengthSq() < 0.0001) continue;
@@ -171,19 +175,24 @@ describe("Geometry Winding Order (Analytical)", () => {
 
       const outwardVec = centroid.clone().sub(tubeCenter);
       expect(normal.dot(outwardVec)).toBeGreaterThan(0);
+      checked++;
     }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("Capsule side triangles should point outward", () => {
     const geo = new Capsule().getGeometryData();
     const indices = geo.indices!;
+    let checked = 0;
     for (let i = 0; i < indices.length / 3; i++) {
       const { normal, centroid } = getTriangleNormal(geo.vertices, indices, i);
       if (normal.lengthSq() < 0.0001) continue;
       // Normal XZ should point away from origin XZ (or full 3D if it's on the cap)
       // Actually, centroid from origin should dot positively with normal
       expect(normal.dot(centroid)).toBeGreaterThan(0);
+      checked++;
     }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("Circle should point to +Y", () => {

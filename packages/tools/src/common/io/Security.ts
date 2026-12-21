@@ -110,6 +110,14 @@ export class SecurityValidator {
    * Asserts single file and total payload size against configured thresholds, throwing if limits are exceeded.
    */
   public assertSize(fileBytes: number, totalBytesAccumulator: number = 0): void {
+    if (
+      !Number.isFinite(fileBytes) ||
+      fileBytes < 0 ||
+      !Number.isFinite(totalBytesAccumulator) ||
+      totalBytesAccumulator < 0
+    ) {
+      throw new Error(`Invalid file size values (${fileBytes}, ${totalBytesAccumulator})`);
+    }
     if (fileBytes > this._maxFileBytes) {
       const mb = (this._maxFileBytes / (1024 * 1024)).toFixed(0);
       throw new Error(
@@ -134,8 +142,8 @@ export class SecurityValidator {
    * Checks if the file extension is on the whitelist.
    */
   public isExtensionAllowed(path: string): boolean {
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
-    return this._allowedExtensions.has(ext);
+    const ext = SecurityValidator._getExtension(path);
+    return ext.length > 0 && this._allowedExtensions.has(ext);
   }
 
   public static sanitizePath(rawPath: string): string {
@@ -153,7 +161,7 @@ export class SecurityValidator {
     fileBytes: number,
     maxBytes: number = SecurityValidator.DEFAULT_MAX_FILE_BYTES,
   ): boolean {
-    return fileBytes <= maxBytes;
+    return Number.isFinite(fileBytes) && fileBytes >= 0 && fileBytes <= maxBytes;
   }
 
   public static validateSize(
@@ -170,8 +178,14 @@ export class SecurityValidator {
     return validator.isExtensionAllowed(path);
   }
 
+  private static _getExtension(path: string): string {
+    const base = path.replace(/\\/g, "/").split("/").pop() ?? "";
+    const dot = base.lastIndexOf(".");
+    return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+  }
+
   public static getMimeType(path: string): string {
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    const ext = SecurityValidator._getExtension(path);
     switch (ext) {
       case "json":
         return "application/json";

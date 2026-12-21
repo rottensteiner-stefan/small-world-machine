@@ -18,12 +18,24 @@ describe("VoronoiShardGeometry", () => {
     expect((data.indices?.length ?? 0) % 3).toBe(0);
 
     for (let i = 0; i < data.vertices.length; i++) {
-      expect(Number.isNaN(data.vertices[i])).toBe(false);
+      expect(Number.isFinite(data.vertices[i])).toBe(true);
+    }
+    expect(data.normals).toBeDefined();
+    if (!data.normals) return;
+    const normals = data.normals;
+    for (let i = 0; i < normals.length; i++) {
+      expect(Number.isFinite(normals[i])).toBe(true);
     }
 
-    // Half of a 2x2x2 box clipped at x=0: no vertex should cross the bisector.
+    // Half of a 2x2x2 box clipped at x=0: no vertex should cross the bisector,
+    // and every face normal points away from the cell centroid (-0.5, 0, 0).
     for (let i = 0; i < data.vertices.length; i += 3) {
       expect(data.vertices[i]!).toBeLessThanOrEqual(0.001);
+      const dx = data.vertices[i]! + 0.5;
+      const dy = data.vertices[i + 1]!;
+      const dz = data.vertices[i + 2]!;
+      const dot = dx * normals[i]! + dy * normals[i + 1]! + dz * normals[i + 2]!;
+      expect(dot).toBeGreaterThan(0);
     }
   });
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { zipSync } from "fflate";
 import { SecurityValidator } from "../../src/common/io/Security.js";
 import { ZipAssetSink } from "../../src/common/io/sinks/ZipAssetSink.js";
@@ -71,8 +71,15 @@ describe("ZipAssetSink & ZipAssetSource roundtrip", () => {
   });
 
   it("skips Zip-Slip entries when loading", async () => {
-    const zip = zipSync({ "../evil.bin": new Uint8Array([1]), "ok.bin": new Uint8Array([2]) });
-    const source = await ZipAssetSource.fromBytes(zip);
-    expect(await source.list()).toEqual(["ok.bin"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const zip = zipSync({ "../evil.bin": new Uint8Array([1]), "ok.bin": new Uint8Array([2]) });
+      const source = await ZipAssetSource.fromBytes(zip);
+      expect(await source.list()).toEqual(["ok.bin"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("Zip-Slip");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

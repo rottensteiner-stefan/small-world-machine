@@ -143,8 +143,13 @@ export function mergeVegetationParts(
   let indexCount = 0;
   for (const part of parts) {
     const geo = part.geometry;
+    if (!geo.indices || geo.indices.length === 0) {
+      throw new Error(
+        `[VegetationSpecies] merge needs indexed geometry for every part (missing on "${part.name}").`,
+      );
+    }
     vertexCount += geo.vertices.length / 3;
-    indexCount += geo.indices?.length ?? 0;
+    indexCount += geo.indices.length;
   }
   if (vertexCount === 0 || indexCount === 0) {
     throw new Error("[VegetationSpecies] merge needs non-empty indexed geometry.");

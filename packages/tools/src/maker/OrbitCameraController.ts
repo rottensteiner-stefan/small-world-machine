@@ -50,12 +50,14 @@ export class OrbitCameraController {
 
   /** Rotates the camera around its target by delta pixels/units. */
   public rotate(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     this._yaw -= dx * 0.005;
     this._pitch = Math.min(this._maxPitch, Math.max(this._minPitch, this._pitch - dy * 0.005));
   }
 
   /** Zooms the camera closer or further from its target. */
   public zoom(delta: number): void {
+    if (!Number.isFinite(delta)) return;
     this._distance = Math.min(
       this._maxDistance,
       Math.max(this._minDistance, this._distance + delta * 0.01 * this._distance),
@@ -94,9 +96,21 @@ export class OrbitCameraController {
 
   /** Restores a previously saved view. Takes effect on the next `update()` call. */
   public setView(view: OrbitCameraView): void {
-    this.target.copyFrom(view.target);
-    this._distance = view.distance;
-    this._yaw = view.yaw;
-    this._pitch = view.pitch;
+    if (
+      Number.isFinite(view.target.x) &&
+      Number.isFinite(view.target.y) &&
+      Number.isFinite(view.target.z)
+    ) {
+      this.target.copyFrom(view.target);
+    }
+    if (Number.isFinite(view.distance)) {
+      this._distance = Math.min(this._maxDistance, Math.max(this._minDistance, view.distance));
+    }
+    if (Number.isFinite(view.yaw)) {
+      this._yaw = view.yaw;
+    }
+    if (Number.isFinite(view.pitch)) {
+      this._pitch = Math.min(this._maxPitch, Math.max(this._minPitch, view.pitch));
+    }
   }
 }

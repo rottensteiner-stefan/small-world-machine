@@ -5,7 +5,7 @@
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { GlbWriter } from "@small-world-machine/engine/loaders/GlbWriter.js";
 import type { GltfJson } from "@small-world-machine/engine/loaders/gltf/types.js";
 import type { CliIo } from "./index.js";
@@ -83,7 +83,8 @@ export async function runGlbCommand(args: readonly string[], io: CliIo): Promise
       resolveUri: async (uri: string): Promise<Uint8Array> => {
         const cleanUri = decodeURIComponent(uri);
         const abs = resolve(baseDir, cleanUri);
-        if (!abs.startsWith(baseDir + "/") && !abs.startsWith(baseDir + "\\") && abs !== baseDir) {
+        const prefix = baseDir.endsWith(sep) ? baseDir : `${baseDir}${sep}`;
+        if (!abs.startsWith(prefix)) {
           throw new Error(`Refusing external URI outside input directory: ${uri}`);
         }
         return readFile(abs);

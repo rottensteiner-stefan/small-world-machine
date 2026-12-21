@@ -53,5 +53,15 @@ describe("buildCanopyCoverage", () => {
 
   it("rejects a non-positive crown radius", () => {
     expect(() => buildCanopyCoverage(records([[0, 0, 1]]), 1, { crownRadius: 0 })).toThrow();
+    expect(() => buildCanopyCoverage(records([[0, 0, 1]]), 1, { crownRadius: Infinity })).toThrow();
+    expect(() =>
+      buildCanopyCoverage(records([[0, 0, 1]]), 1, { crownRadius: 4, cellSize: Infinity }),
+    ).toThrow();
+    expect(() => buildCanopyCoverage(records([[0, 0, 1]]), -1, { crownRadius: 4 })).toThrow();
+    expect(() => buildCanopyCoverage(records([[0, 0, 1]]), 2, { crownRadius: 4 })).toThrow();
+    const empty = buildCanopyCoverage(new Float32Array(0), 0, { crownRadius: 4 });
+    expect(empty.width).toBe(1);
+    expect(empty.height).toBe(1);
+    expect(empty.data[0]).toBe(0);
   });
 });

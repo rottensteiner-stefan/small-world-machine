@@ -24,13 +24,14 @@
     let scatterAlbedo = obj.matParam10.xyz;
 
     let p = i.wp.xz;
+    let safeTilePeriod = select(asphaltTilePeriod, vec2f(1.0), abs(asphaltTilePeriod) < vec2f(1.0e-4));
     // Sampled in uniform control flow (before any discard) so implicit mip selection stays valid.
-    let asphalt = textureSample(u_diffuseMap, s, p / asphaltTilePeriod).rgb;
+    let asphalt = textureSample(u_diffuseMap, s, p / safeTilePeriod).rgb;
     let asphaltLuma = dot(asphalt, vec3f(0.2126, 0.7152, 0.0722));
     let waterDepthMm = rpWaterDepthMm(p, asphaltLuma, obj.matParam4, obj.matParam5, obj.matParam6, obj.matParam7,
                                       basinDepthMm, heightContrastMm, edgeNoise);
     let waterMask = smoothstep(0.0, 0.3, waterDepthMm);
-    let dampMask = smoothstep(-dampWidthMm, 0.0, waterDepthMm) * (1.0 - waterMask);
+    let dampMask = select(0.0, smoothstep(-max(dampWidthMm, 1.0e-5), 0.0, waterDepthMm) * (1.0 - waterMask), dampWidthMm > 1.0e-5);
     if (waterMask + dampMask < 0.002) {
         discard;
     }

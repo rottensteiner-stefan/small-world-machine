@@ -131,14 +131,24 @@ describe("Camera effects", () => {
     const camera = makeCamera();
     camera.position.set(0, 0, 10);
     camera.target.set(0, 0, 0);
+    camera.update(camera.target, 0, 0, 0);
 
     const before = camera.position.clone();
+    const baselineView = Array.from(camera.viewMatrix);
     camera.applyEffect(CameraEffectType.SHAKE, 0.9, 1.0);
-    camera.update(camera.target, 0, 0, 0.016);
 
-    // Position is untouched by rotation-only shake (unlike the old positional jolt).
-    expect(camera.position.x).toBe(before.x);
-    expect(camera.position.y).toBe(before.y);
-    expect(camera.position.z).toBe(before.z);
+    let maxViewDelta = 0;
+    for (let i = 0; i < 10; i++) {
+      camera.update(camera.target, 0, 0, 0.016);
+      for (let j = 0; j < 16; j++) {
+        maxViewDelta = Math.max(maxViewDelta, Math.abs(camera.viewMatrix[j]! - baselineView[j]!));
+      }
+      // Position is untouched by rotation-only shake (unlike the old positional jolt).
+      expect(camera.position.x).toBe(before.x);
+      expect(camera.position.y).toBe(before.y);
+      expect(camera.position.z).toBe(before.z);
+    }
+
+    expect(maxViewDelta).toBeGreaterThan(0);
   });
 });

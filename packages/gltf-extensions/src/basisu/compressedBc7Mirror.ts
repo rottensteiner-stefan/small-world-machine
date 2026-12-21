@@ -435,30 +435,51 @@ export function mirrorBc7Plane(data: Uint8Array, width: number, height: number):
         continue;
       }
 
-      // Boundary block: dominant input block codewords + row-sourced selectors.
-      // Each distinct source block is parsed exactly once (cached by index).
-      const blkByIndex = new Map<number, Bc7Block>();
-      const sourceOfRow = (r: number): Bc7Block | null => {
-        const sbY = srcBys[r]!;
-        if (sbY === -1) return null;
-        const sb = bx + sbY * blocksX;
-        let parsed = blkByIndex.get(sb);
-        if (parsed === undefined) {
-          parsed = parseBlock(data, sb * BC7_BLOCK_BYTES);
-          blkByIndex.set(sb, parsed);
+      // Boundary block: majority dominant input block codewords + clamped in-block selectors
+      // so selectors are never mismatched against foreign endpoints (AS04).
+      const firstBlock = srcBys[0]!;
+      let firstCount = 0;
+      let otherBlock = -1;
+      let otherCount = 0;
+      for (let r = 0; r < 4; r++) {
+        const sb = srcBys[r]!;
+        if (sb === -1) continue;
+        if (sb === firstBlock) firstCount++;
+        else {
+          otherBlock = sb;
+          otherCount++;
         }
-        return parsed;
-      };
-      const blk = sourceOfRow(0)!;
+      }
+      const majorityDominant = otherCount > firstCount ? otherBlock : firstBlock;
+      const dominantJs = [0, 0, 0, 0];
+      for (let r = 0; r < 4; r++) {
+        if (srcBys[r] === majorityDominant) {
+          dominantJs[r] = srcJs[r]!;
+          continue;
+        }
+        let bestDist = 8;
+        let bestJ = 0;
+        for (let k = 0; k < 4; k++) {
+          if (srcBys[k] !== majorityDominant) continue;
+          const dist = Math.abs(k - r);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestJ = srcJs[k]!;
+          }
+        }
+        dominantJs[r] = bestJ;
+      }
+
+      const blk = parseBlock(data, (bx + majorityDominant * blocksX) * BC7_BLOCK_BYTES);
       const newColor = new Array<number>(16).fill(0);
       const newAlpha = new Array<number>(16).fill(0);
       for (let r = 0; r < 4; r++) {
-        const sd = sourceOfRow(r);
-        if (sd === null) continue;
+        if (srcBys[r] === -1) continue;
+        const j = dominantJs[r]!;
         for (let x = 0; x < 4; x++) {
-          const srcIndex = x + srcJs[r]! * 4;
-          newColor[x + r * 4] = sd.colorSelectors[srcIndex]!;
-          newAlpha[x + r * 4] = sd.alphaSelectors[srcIndex]!;
+          const srcIndex = x + j * 4;
+          newColor[x + r * 4] = blk.colorSelectors[srcIndex]!;
+          newAlpha[x + r * 4] = blk.alphaSelectors[srcIndex]!;
         }
       }
       blk.colorSelectors = newColor;

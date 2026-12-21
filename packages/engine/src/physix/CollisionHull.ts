@@ -227,6 +227,8 @@ export class CollisionHullSolver {
       }
     }
 
+    if (!Number.isFinite(this._hullSatMinOverlap)) return null;
+
     const res = this._satResult;
     res.overlap = this._hullSatMinOverlap;
     res.x = this._hullSatBestX;
@@ -316,6 +318,8 @@ export class CollisionHullSolver {
     );
     MathPool.releaseVector(closest);
     if (!ok) return null;
+
+    if (!Number.isFinite(this._hullSatMinOverlap)) return null;
 
     const res = this._satResult;
     res.overlap = this._hullSatMinOverlap;

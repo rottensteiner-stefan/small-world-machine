@@ -168,7 +168,8 @@ export class Color {
       r = parseInt((hex[0] || "0") + (hex[0] || "0"), 16) / 255 || 0;
       g = parseInt((hex[1] || "0") + (hex[1] || "0"), 16) / 255 || 0;
       b = parseInt((hex[2] || "0") + (hex[2] || "0"), 16) / 255 || 0;
-      a = parseInt((hex[3] || "F") + (hex[3] || "F"), 16) / 255 || 1.0;
+      const aHex = parseInt((hex[3] || "F") + (hex[3] || "F"), 16);
+      a = Number.isNaN(aHex) ? 1.0 : aHex / 255;
     } else if (hex.length === 6) {
       r = parseInt(hex.substring(0, 2), 16) / 255 || 0;
       g = parseInt(hex.substring(2, 4), 16) / 255 || 0;
@@ -177,7 +178,8 @@ export class Color {
       r = parseInt(hex.substring(0, 2), 16) / 255 || 0;
       g = parseInt(hex.substring(2, 4), 16) / 255 || 0;
       b = parseInt(hex.substring(4, 6), 16) / 255 || 0;
-      a = parseInt(hex.substring(6, 8), 16) / 255 || 1.0;
+      const aHex = parseInt(hex.substring(6, 8), 16);
+      a = Number.isNaN(aHex) ? 1.0 : aHex / 255;
     } else {
       console.warn(`[Color] Invalid hex color string: ${hex}`);
     }
@@ -351,7 +353,8 @@ export class Color {
    */
   public toHex(includeAlpha: boolean = false): string {
     const toHexStr = (c: number): string => {
-      const hex = Math.round(c * 255).toString(16);
+      const clamped = Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : 0;
+      const hex = Math.round(clamped * 255).toString(16);
       return hex.length === 1 ? "0" + hex : hex;
     };
 

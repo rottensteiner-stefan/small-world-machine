@@ -2,10 +2,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// J01: the cluster slice math divides by `log(far/near)` in five places. On a degenerate
+// J01: the cluster slice math divides by `log(far/near)` in three shared places. On a degenerate
 // `near == far` camera that divisor is log(1) = 0, producing 0/0 NaN slice values, wrong cluster
 // cells and light bleed/removal. The fix guards every divisor with `max(..., 1e-6)` (the same
-// guard froxel_inject/froxel_reproject already used). This test pins the guard at all five sites
+// guard froxel_inject/froxel_reproject already used). This test pins the guard at all three sites
 // and rejects any future unguarded `log(A / B)` divisor in the clustered-lighting code.
 
 const ROOT = join(__dirname, "..", "..", "..", "..");
@@ -27,7 +27,8 @@ const sites: Array<{ file: string; pattern: RegExp }> = [
   },
 ];
 
-const UNGUARDED_DIVISOR = /(?:=|return)\s*(?:let\s+|float\s+|var\s+)?log\([^);\n]*\/[^);\n]*\)\s*;/;
+const UNGUARDED_DIVISOR =
+  /(?:(?:=|return)\s*(?:let\s+|float\s+|var\s+)?|\/\s*)log\([^);\n]*\/[^);\n]*\)/;
 
 describe("J01: every log(far/near) cluster divisor is guarded", () => {
   for (const site of sites) {
@@ -50,7 +51,6 @@ describe("J01: every log(far/near) cluster divisor is guarded", () => {
         const src = readFileSync(file, "utf8");
         for (const line of src.split("\n")) {
           if (/max\(\s*log\(/.test(line)) continue; // guarded definition
-          if (/\/\s*log\s*\(/.test(line)) continue; // division BY log(…) is safe post-guard
           if (UNGUARDED_DIVISOR.test(line)) {
             violations.push(`${relative(file)}: ${line.trim()}`);
           }

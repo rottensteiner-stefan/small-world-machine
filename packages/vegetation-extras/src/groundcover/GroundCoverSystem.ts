@@ -151,6 +151,7 @@ export class GroundCoverSystem {
 
   /** Rebuilds + uploads the rings when the camera moved `updateStep` m. Returns true on rebuild. */
   public update(cameraX: number, cameraZ: number): boolean {
+    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return false;
     const dx = cameraX - this._lastX;
     const dz = cameraZ - this._lastZ;
     if (dx * dx + dz * dz < this._updateStep * this._updateStep) return false;

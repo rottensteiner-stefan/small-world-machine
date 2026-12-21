@@ -294,7 +294,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: false,
     copyPublicDir: false,
-    chunkSizeWarningLimit: 1500,
+    // Matches the ~1.9 MB monolithic `dist/js/core.js` bundle (consistent with `build:lib`'s 2.1 MB).
+    chunkSizeWarningLimit: 2200,
     minify: "esbuild",
     esbuild: {
       drop: ["debugger"],

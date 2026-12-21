@@ -138,9 +138,10 @@ export class OpenWaterMaterial extends LiquidWaveMaterial {
     styleA[3] = this._splat[3];
     this._matParam2Array[3] = this.poolHalfExtent;
     // R5/E4-B: world-meter depth constants in the owned lane, ÷ domainScale (identity at 1.0).
+    const ds = Number.isFinite(this.domainScale) && this.domainScale > 0 ? this.domainScale : 1.0;
     const p7 = this._matParam7Array;
-    p7[0] = 0.3 / this.domainScale; // screen-space refraction damping depth (m)
-    p7[1] = 3.0 / this.domainScale; // caustics max projection depth (m)
+    p7[0] = 0.3 / ds; // screen-space refraction damping depth (m)
+    p7[1] = 3.0 / ds; // caustics max projection depth (m)
     p7[2] = 0;
     p7[3] = 0;
     // Runs at the end of the base getRenderManifest, after the manifest has been created.

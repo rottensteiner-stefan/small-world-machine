@@ -545,22 +545,24 @@ export class PropertyPanel {
         redo: () => {
           point[key] = to;
           binding.refresh();
+          before = to;
           this._notifyZoneChanged();
         },
         undo: () => {
           point[key] = from;
           binding.refresh();
+          before = from;
           this._notifyZoneChanged();
         },
       });
-      before = to;
     });
     this._blades.push(binding);
   }
 
   private _addZonePoint(marker: StageZoneMarker): void {
     const points = marker.zone.points;
-    const last = points[points.length - 1]!;
+    const last = points[points.length - 1];
+    if (!last) return;
     const secondLast = points[points.length - 2] ?? last;
     const newPoint = {
       u: (last.u + secondLast.u) / 2,

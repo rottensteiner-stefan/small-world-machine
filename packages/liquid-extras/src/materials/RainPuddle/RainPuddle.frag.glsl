@@ -45,12 +45,18 @@ void main() {
     vec3 scatterAlbedo = u_matParam10.rgb;
 
     vec2 p = v_worldPos.xz;
-    vec3 asphalt = texture(u_diffuseMap, p / asphaltTilePeriod).rgb;
+    vec2 safeTilePeriod = vec2(
+        abs(asphaltTilePeriod.x) < 1.0e-4 ? 1.0 : asphaltTilePeriod.x,
+        abs(asphaltTilePeriod.y) < 1.0e-4 ? 1.0 : asphaltTilePeriod.y
+    );
+    vec3 asphalt = texture(u_diffuseMap, p / safeTilePeriod).rgb;
     float asphaltLuma = dot(asphalt, vec3(0.2126, 0.7152, 0.0722));
     float waterDepthMm = rpWaterDepthMm(p, asphaltLuma, u_matParam4, u_matParam5, u_matParam6, u_matParam7,
                                         basinDepthMm, heightContrastMm, edgeNoise);
     float waterMask = smoothstep(0.0, 0.3, waterDepthMm);
-    float dampMask = smoothstep(-dampWidthMm, 0.0, waterDepthMm) * (1.0 - waterMask);
+    float dampMask = dampWidthMm > 1.0e-5
+        ? smoothstep(-dampWidthMm, 0.0, waterDepthMm) * (1.0 - waterMask)
+        : 0.0;
     if (waterMask + dampMask < 0.002) {
         discard;
     }
@@ -82,11 +88,11 @@ void main() {
     vec2 lo = vec2(0.001);
     vec2 hi = vec2(0.999);
     vec3 reflectionSrgb = (
-        2.0 * texture(u_reflectionMap, clamp(uv, lo, hi)).rgb +
-        texture(u_reflectionMap, clamp(uv + o, lo, hi)).rgb +
-        texture(u_reflectionMap, clamp(uv - o, lo, hi)).rgb +
-        texture(u_reflectionMap, clamp(uv + vec2(-o.y, o.x), lo, hi)).rgb +
-        texture(u_reflectionMap, clamp(uv + vec2(o.y, -o.x), lo, hi)).rgb) / 6.0;
+        2.0 * textureLod(u_reflectionMap, clamp(uv, lo, hi), 0.0).rgb +
+        textureLod(u_reflectionMap, clamp(uv + o, lo, hi), 0.0).rgb +
+        textureLod(u_reflectionMap, clamp(uv - o, lo, hi), 0.0).rgb +
+        textureLod(u_reflectionMap, clamp(uv + vec2(-o.y, o.x), lo, hi), 0.0).rgb +
+        textureLod(u_reflectionMap, clamp(uv + vec2(o.y, -o.x), lo, hi), 0.0).rgb) / 6.0;
     // The mirror pass renders the final, already exposed scene: only the light glints need exposure.
     vec3 reflection = targetToLinear(reflectionSrgb);
     vec3 glints = specular * fresnel * specularStrength * u_exposure;

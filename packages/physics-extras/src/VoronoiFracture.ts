@@ -140,6 +140,14 @@ export function fractureObject(target: Object3D, options: VoronoiFractureOptions
   const massPerShard = totalMass / cells.length;
   const shards: Object3D[] = [];
 
+  // Update from the root ancestor once so both `target.localMatrix` and `target.worldMatrix`
+  // reflect any transformed parent chain before placing shards or computing world impact vectors.
+  let root: Object3D = target;
+  while (root.parent) {
+    root = root.parent;
+  }
+  root.updateMatrixWorld();
+
   for (const cell of cells) {
     // Shrunk towards the cell's own centroid (cellPadding) AND re-centered on
     // it (the `- c.*` term), so the shard's local origin is its own center of
@@ -163,10 +171,11 @@ export function fractureObject(target: Object3D, options: VoronoiFractureOptions
     if (target.quaternion) shard.quaternion = target.quaternion.clone();
     shard.scale.copyFrom(target.scale);
 
-    const worldCentroid = new Vector3D(c.x, c.y, c.z);
-    target.updateMatrixWorld();
-    target.worldMatrix.transformVector(worldCentroid);
-    shard.position.copyFrom(worldCentroid);
+    // Place each shard in `target`'s parent space (matching copied local rotation/scale) so
+    // re-parenting under a transformed parent does not double-apply the parent's transform.
+    const localCentroid = new Vector3D(c.x, c.y, c.z);
+    target.localMatrix.transformVector(localCentroid);
+    shard.position.copyFrom(localCentroid);
 
     shard.rigidBody = new RigidBody(massPerShard);
     shard.rigidBody.restitution = restitution;
@@ -175,10 +184,10 @@ export function fractureObject(target: Object3D, options: VoronoiFractureOptions
     shard.bounds = ConvexHull.fromFaceLoops(
       localFaces.map((face) => face.map((p) => new Vector3D(p.x, p.y, p.z))),
     );
-    shard.updateMatrixWorld();
-    shard.computeBounds();
 
     if (impactPoint) {
+      const worldCentroid = new Vector3D(c.x, c.y, c.z);
+      target.worldMatrix.transformVector(worldCentroid);
       const dir = new Vector3D(
         worldCentroid.x - impactPoint.x,
         worldCentroid.y - impactPoint.y,
@@ -197,6 +206,11 @@ export function fractureObject(target: Object3D, options: VoronoiFractureOptions
   if (target.parent) {
     target.parent.add(...shards);
     target.parent.remove(target);
+  }
+
+  for (const shard of shards) {
+    shard.updateMatrixWorld();
+    shard.computeBounds();
   }
 
   return shards;

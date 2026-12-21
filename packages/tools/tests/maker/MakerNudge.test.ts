@@ -26,8 +26,9 @@ describe("MakerNudge", () => {
     expect(nudgeTranslateDelta("PageUp", 0.5, 0, -1)).toEqual({ x: 0, y: 0.5, z: 0 });
   });
 
-  it("a degenerate (straight-down) camera falls back to -Z forward", () => {
+  it("a degenerate (straight-down) or NaN camera forward falls back to -Z forward", () => {
     expect(nudgeTranslateDelta("ArrowUp", 1, 0, 0)).toEqual({ x: 0, y: 0, z: -1 });
+    expect(nudgeTranslateDelta("ArrowUp", 1, Number.NaN, 0)).toEqual({ x: 0, y: 0, z: -1 });
   });
 
   it("rotate and scale map keys to axes; unknown keys are zero", () => {

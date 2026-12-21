@@ -85,14 +85,14 @@ export class TransformGizmo {
 
   /** Snaps a scalar value according to the current mode's snap setting, if snapping is enabled. */
   public snapValue(mode: GizmoMode, value: number): number {
-    if (!this.snap.enabled) return value;
+    if (!this.snap.enabled || !Number.isFinite(value)) return value;
     const step =
       "translate" === mode
         ? this.snap.translate
         : "rotate" === mode
           ? this.snap.rotate
           : this.snap.scale;
-    if (step <= 0) return value;
+    if (!Number.isFinite(step) || step <= 0) return value;
     const snapped = Math.round(value / step) * step;
     return "scale" === mode ? Math.max(0.01, snapped) : snapped;
   }

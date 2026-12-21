@@ -93,6 +93,27 @@ describe("WeatherEmitter", () => {
     expect(after.x - before.x).toBeCloseTo(5, 5);
   });
 
+  it("wraps particles back inside the spawn box across multi-period horizontal wind steps", () => {
+    const center = new Vector3D(2, 10, -3);
+    const emitter = new WeatherEmitter("WrapTest", {
+      count: 16,
+      center,
+      spawnArea: { width: 4, depth: 6, height: 10 },
+      fallSpeed: [0, 0],
+      wind: new Vector3D(50, 0, -75),
+      windGustiness: 0,
+      seed: 11,
+    });
+    emitter.update(1.5);
+    for (let i = 0; i < emitter.mesh.instanceCount; i++) {
+      const p = readPosition(emitter, i);
+      expect(p.x).toBeGreaterThanOrEqual(center.x - 2);
+      expect(p.x).toBeLessThanOrEqual(center.x + 2);
+      expect(p.z).toBeGreaterThanOrEqual(center.z - 3);
+      expect(p.z).toBeLessThanOrEqual(center.z + 3);
+    }
+  });
+
   it("flags instanceMatrixNeedsUpdate after every update()", () => {
     const emitter = new WeatherEmitter("Test", {
       count: 5,

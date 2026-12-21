@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -276,6 +277,7 @@ describe("swm splatter", () => {
     [["splatter", "--size", "big", "x.png"], 'needs a number, got "big"'],
     [["splatter", "--seed"], "--seed needs a value"],
     [["splatter", "--color", "red", "x.png"], "#rrggbb"],
+    [["splatter", "-z", "x.png"], "unknown option -z"],
   ])("rejects %j with exit 1", async (argv, message) => {
     const { io, stderrText } = makeCapturingIo();
     expect(await runSwm(argv, io)).toBe(1);
@@ -405,6 +407,9 @@ describe("swm material", () => {
     [["material", "--normal-format", "vulkan", "in.png", "out"], "--normal-format must be"],
     [["material", "--normal-strength", "abc", "in.png", "out"], 'needs a number, got "abc"'],
     [["material", "--unknown", "1", "in.png", "out"], "unknown option --unknown"],
+    [["material", "--toString", "1", "in.png", "out"], "unknown option --toString"],
+    [["material", "--no-constructor", "in.png", "out"], "unknown option --no-constructor"],
+    [["material", "-z", "in.png", "out"], "unknown option -z"],
   ])("rejects %j with exit 1", async (argv, message) => {
     const { io, stderrText } = makeCapturingIo();
     expect(await runSwm(argv, io)).toBe(1);
@@ -501,9 +506,12 @@ describe("swm ibl", () => {
       expect(stdoutText()).toContain("24x12 (baked 5 maps)");
 
       const manifest = JSON.parse(await readFile(join(outDir, "manifest.json"), "utf8")) as {
+        inputSha256: string;
         options: { width: number; height: number; prefilterMips: number };
         outputs: Array<{ name: string; bytes: number; sha256: string }>;
       };
+      const expectedHash = createHash("sha256").update(panoBytes).digest("hex");
+      expect(manifest.inputSha256).toBe(expectedHash);
       expect(manifest.options.width).toBe(24);
       expect(manifest.options.height).toBe(12);
       expect(manifest.outputs.map((o) => o.name)).toEqual([
@@ -513,6 +521,10 @@ describe("swm ibl", () => {
         "prefilter/mip0.png",
         "prefilter/mip1.png",
       ]);
+      for (const entry of manifest.outputs) {
+        expect(entry.bytes).toBe(panoBytes.length);
+        expect(entry.sha256).toBe(expectedHash);
+      }
       expect((await readFile(join(outDir, "prefilter", "mip1.png"))).equals(panoBytes)).toBe(true);
     });
   });
@@ -522,6 +534,8 @@ describe("swm ibl", () => {
     [["ibl", "--seed", "1.5", "out"], "--seed needs an integer"],
     [["ibl", "--width", "0", "--panorama-only", "out"], "width must be a positive integer"],
     [["ibl", "--bogus", "1", "out"], "unknown option --bogus"],
+    [["ibl", "--toString", "1", "out"], "unknown option --toString"],
+    [["ibl", "-z", "out"], "unknown option -z"],
   ])("rejects %j with exit 1", async (argv, message) => {
     const { io, stderrText } = makeCapturingIo();
     expect(await runSwm(argv, io)).toBe(1);
@@ -591,5 +605,29 @@ describe("swm lod", () => {
     } else {
       expect(stdoutText()).toContain("swm lod");
     }
+  });
+});
+
+describe("swm species", () => {
+  it("prints usage for --help and exits 0", async () => {
+    const { io, stdoutText } = makeCapturingIo();
+    expect(await runSwm(["species", "--help"], io)).toBe(0);
+    expect(stdoutText()).toContain("swm species <input.gltf> <out-dir>");
+  });
+
+  it("rejects unknown flags instead of treating them as positional paths", async () => {
+    const { io, stderrText } = makeCapturingIo();
+    expect(await runSwm(["species", "--bogus", "in.gltf", "out"], io)).toBe(1);
+    expect(stderrText()).toContain('unknown option "--bogus"');
+  });
+
+  it("rejects missing --stem value and missing positional args", async () => {
+    const a = makeCapturingIo();
+    expect(await runSwm(["species", "--stem"], a.io)).toBe(1);
+    expect(a.stderrText()).toContain("--stem needs a value");
+
+    const b = makeCapturingIo();
+    expect(await runSwm(["species", "only-input.gltf"], b.io)).toBe(1);
+    expect(b.stderrText()).toContain("expected <input.gltf> <out-dir>");
   });
 });

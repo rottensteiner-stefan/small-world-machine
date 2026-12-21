@@ -32,7 +32,7 @@ import { PhysicsSystem } from "../physix/PhysicsSystem.js";
 let _bannerPrinted: boolean = false;
 
 /** The current engine version. */
-export const ENGINE_VERSION = "0.132.0";
+export const ENGINE_VERSION = "0.132.1";
 
 /**
  * Halton low-discrepancy sequence, used for TAA's per-frame sub-pixel camera jitter -- covers
@@ -149,7 +149,8 @@ export abstract class SmallWorldMachine {
       this.physics.gravity.set(...this.config.gravity);
     }
 
-    const initialAspect: number = window.innerWidth / window.innerHeight;
+    const initialAspect: number =
+      0 < window.innerWidth && 0 < window.innerHeight ? window.innerWidth / window.innerHeight : 1;
     const projection: AbstractProjection =
       this.config.projectionInstance ??
       ((): AbstractProjection => {
@@ -373,8 +374,10 @@ export abstract class SmallWorldMachine {
         });
       }
 
-      this.camera.aspect = this.canvas.clientWidth / this.canvas.clientHeight;
-      this.camera.updateProjectionMatrix();
+      if (0 < this.canvas.clientWidth && 0 < this.canvas.clientHeight) {
+        this.camera.aspect = this.canvas.clientWidth / this.canvas.clientHeight;
+        this.camera.updateProjectionMatrix();
+      }
 
       this.interactionManager = new InteractionManager(
         this.scene,
@@ -620,6 +623,7 @@ export abstract class SmallWorldMachine {
    * Destroys the engine instance, freeing memory and removing all global event listeners.
    */
   public destroy(): void {
+    if (this._isDestroyed) return;
     this.stop();
     this._isInitialized = false;
     this._isDestroyed = true;
@@ -627,6 +631,7 @@ export abstract class SmallWorldMachine {
     window.removeEventListener("resize", this._onResize);
     window.removeEventListener("pagehide", this._onPageHide);
 
+    this.interactionManager?.destroy();
     if (this.input && this.input.destroy) {
       this.input.destroy();
     }
@@ -647,8 +652,10 @@ export abstract class SmallWorldMachine {
     const height = window.innerHeight;
     this.canvas.width = width;
     this.canvas.height = height;
-    this.camera.aspect = this.canvas.clientWidth / this.canvas.clientHeight;
-    this.camera.updateProjectionMatrix();
+    if (0 < this.canvas.clientWidth && 0 < this.canvas.clientHeight) {
+      this.camera.aspect = this.canvas.clientWidth / this.canvas.clientHeight;
+      this.camera.updateProjectionMatrix();
+    }
     if (this.renderer) {
       this.renderer.setSize(width, height);
     }
@@ -693,7 +700,7 @@ export abstract class SmallWorldMachine {
       // Real frame clamp 0.1 s (S3 m2): any wall-clock time beyond it is swallowed, not deferred.
       // Make that drop observable via `realtimeClampedDropSeconds` (distinct from
       // `physics.droppedSteps`, which can never fire here -- 0.1 s < 10 x 1/60).
-      if (rawDelta > 0.1) {
+      if (Number.isFinite(rawDelta) && rawDelta > 0.1) {
         this.realtimeClampedDropSeconds += rawDelta - 0.1;
       }
       deltaTime = 0 <= rawDelta ? Math.min(rawDelta, 0.1) : 0;

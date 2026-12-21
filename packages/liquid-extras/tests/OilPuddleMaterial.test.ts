@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Color } from "@small-world-machine/engine";
 import { OilPuddleMaterial } from "../src/materials/OilPuddle/OilPuddleMaterial.js";
+import { THIN_FILM_GLSL_DECL, THIN_FILM_WGSL_DECL } from "../src/shading/thinFilm/thinFilm.js";
 
 describe("OilPuddleMaterial First-Class Floor-Oil Material", () => {
   it("instantiates cleanly with the mutedSheen default look", () => {
@@ -24,7 +25,8 @@ describe("OilPuddleMaterial First-Class Floor-Oil Material", () => {
       expect(src).toContain("oilFilmThinFilm");
       expect(src).not.toContain("vec3 thinFilm(");
       // canonical module is single-sourced, never forked inline
-      expect(src).toContain("oilFilmRainbow");
+      expect(src).toContain("oilFilmRainbow(fract(bandPos), 0.45)");
+      expect(src).not.toContain("fract(bandPos) * 6.2831853");
     }
   });
 
@@ -63,5 +65,45 @@ describe("OilPuddleMaterial First-Class Floor-Oil Material", () => {
     expect(new OilPuddleMaterial({ fluidType: "diesel" }).timeScale).toBeCloseTo(0.85);
     // explicit timeScale wins
     expect(new OilPuddleMaterial({ fluidType: "petrol", timeScale: 1 }).timeScale).toBe(1);
+  });
+
+  it("reuses manifest lane arrays, isolates clones, and preserves explicit zero style weights", () => {
+    const mat = new OilPuddleMaterial({
+      outlineAlpha: 0,
+      meniscusStrength: 0,
+      rimDarkening: 0,
+    });
+    const m1 = mat.getRenderManifest();
+    const p0Ref = m1.properties["u_matParam0"];
+    const p5Ref = m1.properties["u_matParam5"];
+    const specRef = m1.properties["u_specColor"];
+    expect((m1.properties["u_matParam2"] as number[])[3]).toBe(0);
+    expect((m1.properties["u_matParam3"] as number[])[0]).toBe(0);
+    expect((m1.properties["u_matParam3"] as number[])[1]).toBe(0);
+
+    mat.time = 2;
+    const m2 = mat.getRenderManifest();
+    expect(m2.properties["u_matParam0"]).toBe(p0Ref);
+    expect(m2.properties["u_matParam5"]).toBe(p5Ref);
+    expect(m2.properties["u_specColor"]).toBe(specRef);
+    expect((m2.properties["u_matParam0"] as number[])[0]).toBe(2);
+
+    const copy = mat.clone() as OilPuddleMaterial;
+    copy.highlightPoint.x = 0.99;
+    copy.color.r = 0.99;
+    copy.envColor.r = 0.99;
+    expect(mat.highlightPoint.x).toBe(0.5);
+    expect(mat.color.r).not.toBe(0.99);
+    expect(mat.envColor.r).not.toBe(0.99);
+    expect(copy.getRenderManifest()).not.toBe(m2);
+
+    const sources = mat.getShaderDefinition().sources;
+    for (const src of [sources.glsl300?.fs, sources.glsl100?.fs, sources.wgsl]) {
+      expect(src).not.toContain(": 0.85");
+      expect(src).not.toContain("select(0.85");
+      expect(src).not.toContain("pow(1.0 - NdotV");
+    }
+    expect(THIN_FILM_GLSL_DECL).not.toContain("pow(");
+    expect(THIN_FILM_WGSL_DECL).not.toContain("pow(");
   });
 });

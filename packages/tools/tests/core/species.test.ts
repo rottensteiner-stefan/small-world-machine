@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
+import { GltfBinaryParser } from "@small-world-machine/engine/loaders/gltf/GltfBinaryParser.js";
+import { verifyLodGlb } from "../../src/core/lod.js";
 import { bakeSpecies, mergeAlphaPng } from "../../src/core/species.js";
 
 function png(w: number, h: number, fill: (i: number) => [number, number, number, number]): Buffer {
@@ -106,43 +108,88 @@ function writeFixture(dir: string): string {
 describe("bakeSpecies", () => {
   it("writes a thinned LOD chain, albedo layers and the sidecar", async () => {
     const dir = mkdtempSync(join(tmpdir(), "species-"));
-    const out = join(dir, "out");
-    const result = await bakeSpecies(writeFixture(dir), out, "tree", [
-      { leafKeep: 0.5, twigKeep: 1, woodTris: 1000 },
-      { leafKeep: 0.1, twigKeep: 1, woodTris: 1000 },
-    ]);
-    expect(result.levels).toHaveLength(2);
-    expect(result.levels[0]!["leaves"]).toBeLessThan(400);
-    expect(result.levels[1]!["leaves"]).toBeLessThan(result.levels[0]!["leaves"]!);
-    expect(result.levels[0]!["bark"]).toBe(8);
-    const sidecar = JSON.parse(readFileSync(join(out, "tree.species.json"), "utf8"));
-    expect(
-      sidecar.layers.map((l: { foliage: number; cutout: boolean }) => [l.foliage, l.cutout]),
-    ).toEqual([
-      [0, false],
-      [1, true],
-    ]);
-    const leaf = PNG.sync.read(readFileSync(join(out, "tree_albedo_1.png")));
-    expect([leaf.data[3], leaf.data[7]]).toEqual([0, 255]);
-    expect(readFileSync(join(out, "tree_LOD0.glb")).readUInt32LE(0)).toBe(0x46546c67);
+    try {
+      const out = join(dir, "out");
+      const result = await bakeSpecies(writeFixture(dir), out, "tree", [
+        { leafKeep: 0.5, twigKeep: 1, woodTris: 1000 },
+        { leafKeep: 0.1, twigKeep: 1, woodTris: 1000 },
+      ]);
+      expect(result.levels).toHaveLength(2);
+      expect(result.levels[0]!["leaves"]).toBeLessThan(400);
+      expect(result.levels[1]!["leaves"]).toBeLessThan(result.levels[0]!["leaves"]!);
+      expect(result.levels[0]!["bark"]).toBe(8);
+      const sidecar = JSON.parse(readFileSync(join(out, "tree.species.json"), "utf8"));
+      expect(
+        sidecar.layers.map((l: { foliage: number; cutout: boolean }) => [l.foliage, l.cutout]),
+      ).toEqual([
+        [0, false],
+        [1, true],
+      ]);
+      const leaf = PNG.sync.read(readFileSync(join(out, "tree_albedo_1.png")));
+      expect([leaf.data[3], leaf.data[7]]).toEqual([0, 255]);
+      const lod0 = readFileSync(join(out, "tree_LOD0.glb"));
+      expect(lod0.readUInt32LE(0)).toBe(0x46546c67);
+      expect(verifyLodGlb("tree_LOD0.glb", lod0)).toEqual([]);
+      expect(verifyLodGlb("tree_LOD1.glb", readFileSync(join(out, "tree_LOD1.glb")))).toEqual([]);
+      const view = lod0.buffer.slice(
+        lod0.byteOffset,
+        lod0.byteOffset + lod0.byteLength,
+      ) as ArrayBuffer;
+      const gltf = GltfBinaryParser.parseGlb(view);
+      const prims = gltf.json.meshes![0]!.primitives;
+      const barkColors = GltfBinaryParser.getBufferData(
+        gltf.json.accessors?.[prims[0]!.attributes["COLOR_0"]!],
+        gltf.json,
+        gltf.buffers,
+      ) as Float32Array;
+      const leafColors = GltfBinaryParser.getBufferData(
+        gltf.json.accessors?.[prims[1]!.attributes["COLOR_0"]!],
+        gltf.json,
+        gltf.buffers,
+      ) as Float32Array;
+      expect(barkColors[3]).toBe(0);
+      expect(leafColors[3]).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("is deterministic (identical input -> identical GLB bytes)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "species-"));
-    const input = writeFixture(dir);
-    await bakeSpecies(input, join(dir, "a"), "tree");
-    await bakeSpecies(input, join(dir, "b"), "tree");
-    expect(
-      readFileSync(join(dir, "a/tree_LOD1.glb")).equals(readFileSync(join(dir, "b/tree_LOD1.glb"))),
-    ).toBe(true);
+    try {
+      const input = writeFixture(dir);
+      await bakeSpecies(input, join(dir, "a"), "tree");
+      await bakeSpecies(input, join(dir, "b"), "tree");
+      expect(
+        readFileSync(join(dir, "a/tree_LOD0.glb")).equals(
+          readFileSync(join(dir, "b/tree_LOD0.glb")),
+        ),
+      ).toBe(true);
+      expect(
+        readFileSync(join(dir, "a/tree_LOD1.glb")).equals(
+          readFileSync(join(dir, "b/tree_LOD1.glb")),
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  it("rejects a cutout layer without a PNG diffuse and mismatched alpha sizes", () => {
+  it("rejects a cutout layer without a PNG diffuse and mismatched alpha sizes", async () => {
     expect(() =>
       mergeAlphaPng(
         png(2, 2, () => [0, 0, 0, 255]),
         png(4, 4, () => [0, 0, 0, 255]),
       ),
     ).toThrow();
+
+    const dir = mkdtempSync(join(tmpdir(), "species-cutout-"));
+    try {
+      const input = writeFixture(dir);
+      rmSync(join(dir, "textures/leaves_diff_1k.png"));
+      await expect(bakeSpecies(input, join(dir, "out"), "tree")).rejects.toThrow(/PNG diffuse/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

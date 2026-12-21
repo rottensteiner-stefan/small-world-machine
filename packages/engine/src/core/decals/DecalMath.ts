@@ -42,7 +42,7 @@ export function computeClipToBox(world: Matrix4, invViewProj: Matrix4, out: Matr
 /** Shortest-arc rotation taking the decal's up axis (+Y) onto `normal`. */
 export function quaternionFromNormal(normal: Vector3D): Quaternion {
   const len = normal.length();
-  if (len < 1e-9) return new Quaternion(0, 0, 0, 1);
+  if (!(len >= 1e-9)) return new Quaternion(0, 0, 0, 1);
   const nx = normal.x / len;
   const ny = normal.y / len;
   const nz = normal.z / len;

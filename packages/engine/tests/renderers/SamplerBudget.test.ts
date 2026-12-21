@@ -264,6 +264,7 @@ describe("the budget check on the real GLSL 300 Standard program", () => {
   });
 
   it("the shared metallic/roughness sampler is what lets helmet + EVSM + both specular maps fit 16 units", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const withSpecular = [
       ...pbrBase,
       "USE_EVSM",
@@ -276,10 +277,13 @@ describe("the budget check on the real GLSL 300 Standard program", () => {
       ...withSpecular,
       ShaderFlag.METALLIC_ROUGHNESS_SHARED,
     ]);
+    expect(warn).not.toHaveBeenCalled();
     expect(fit(withSpecular, 16)).not.toContain(ShaderFlag.SPECULAR_COLOR_MAP);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("packed specular maps share one sampler: the anisotropy map fits next to them on 16 units", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const helmet = [
       ...pbrBase,
       "USE_EVSM",
@@ -293,7 +297,9 @@ describe("the budget check on the real GLSL 300 Standard program", () => {
     const shared = [...helmet, ShaderFlag.SPECULAR_MAPS_SHARED];
 
     expect(fit(shared, 16)).toEqual(shared);
+    expect(warn).not.toHaveBeenCalled();
     expect(fit(helmet, 16)).not.toContain(ShaderFlag.SPECULAR_COLOR_MAP);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("dropping the specular group takes its sharing flag along", () => {

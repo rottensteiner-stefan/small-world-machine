@@ -241,6 +241,8 @@ describe("ClusterGrid", () => {
       expect(zSliceFromViewDepth(near, near, far, numSlices)).toBe(0);
       expect(zSliceFromViewDepth(far, near, far, numSlices)).toBe(numSlices - 1);
       expect(zSliceFromViewDepth(0, near, far, numSlices)).toBe(0);
+      expect(zSliceFromViewDepth(10, near, far, 0)).toBe(0);
+      expect(zSliceFromViewDepth(10, near, far, 0, true)).toBe(0);
     });
   });
 });

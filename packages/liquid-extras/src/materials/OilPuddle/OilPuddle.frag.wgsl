@@ -31,9 +31,9 @@ fn noise(p: vec2f) -> f32 {
     let splatterBaseRadius = obj.matParam2.x;
     let splatterNoiseAmp = obj.matParam2.y;
     let outlineWidth = max(obj.matParam2.z, 0.0);
-    let outlineAlpha = select(0.85, obj.matParam2.w, obj.matParam2.w > 0.0);
-    let meniscusStrength = select(0.65, obj.matParam3.x, obj.matParam3.x > 0.0);
-    let rimDarkening = select(0.95, obj.matParam3.y, obj.matParam3.y > 0.0);
+    let outlineAlpha = clamp(obj.matParam2.w, 0.0, 1.0);
+    let meniscusStrength = max(obj.matParam3.x, 0.0);
+    let rimDarkening = clamp(obj.matParam3.y, 0.0, 1.0);
     let floorVisibility = clamp(obj.matParam3.z, 0.0, 1.0);
     let wrinkleStrength = obj.matParam3.w;
     let ringCount = obj.matParam4.x;
@@ -97,7 +97,7 @@ fn noise(p: vec2f) -> f32 {
 
     let viewDir = normalize(global.viewPos.xyz - i.wp);
     let nDir = localNormal;
-    let NdotV = max(dot(nDir, viewDir), 0.0);
+    let NdotV = clamp(dot(nDir, viewDir), 0.0, 1.0);
 
     // 3. Base colour gradient: warm amber-brown core -> deep noir tar-black edge
     let coreColor = sRGBToLinear(obj.color.rgb);
@@ -128,7 +128,9 @@ fn noise(p: vec2f) -> f32 {
     let swirl = noise(waveUvA) * 0.5 + noise(waveUvB) * 0.5;
     let thickness = 0.5 + swirl * 0.5;
     let iridescence = oilFilmThinFilm(NdotV, thickness, iridescenceStrength);
-    let fresnel = pow(1.0 - NdotV, 4.0);
+    let omv = 1.0 - NdotV;
+    let omvSq = omv * omv;
+    let fresnel = omvSq * omvSq;
     let colorWithSheen = mix(baseColor, iridescence, fresnel * iridescenceStrength);
 
     // 4. Localised warm glow pooling near the drip point under the barrel
@@ -141,7 +143,7 @@ fn noise(p: vec2f) -> f32 {
     // default, so the "reflected surroundings" are approximated as a dim ambient tone weighted by
     // Schlick Fresnel. F0 = Khronos KHR_materials_ior for IOR=1.333 (oil/water), 0.0204.
     let envF0 = 0.0204;
-    let envFresnel = envF0 + (1.0 - envF0) * pow(1.0 - NdotV, 5.0);
+    let envFresnel = envF0 + (1.0 - envF0) * (fresnel * omv);
     let envReflection = envColor * envFresnel * envReflectivity;
 
     var litOilColor = colorWithSheen * fL + spec * tint + tint * glow + envReflection;
@@ -157,7 +159,7 @@ fn noise(p: vec2f) -> f32 {
         let bandBand = 1.0 - smoothstep(0.0, max(ringSoftness, 0.0001), bandVal);
         let reachFade = 1.0 - smoothstep(ringReachSafe - 0.01, ringReachSafe, rgDist);
         let ringMask = bandBand * reachFade * 0.45;
-        let ringColor = oilFilmRainbow(fract(bandPos) * 6.2831853, 0.45);
+        let ringColor = oilFilmRainbow(fract(bandPos), 0.45);
         litOilColor = mix(litOilColor, ringColor, clamp(ringMask, 0.0, 1.0));
     }
 

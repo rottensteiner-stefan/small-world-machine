@@ -77,7 +77,7 @@ export function evaluateStatelessParticle(
   time: number,
   params: StatelessEvalParams,
 ): StatelessParticleState {
-  const period = Math.max(params.period, 0.001);
+  const period = Number.isFinite(params.period) && params.period > 0.001 ? params.period : 0.001;
   const rawAge = time - spec.emissionOffset;
   const age = rawAge - period * Math.floor(rawAge / period);
   const life = Math.max(spec.lifetime, 0.001);
@@ -113,11 +113,14 @@ export function evaluateStatelessParticle(
  * 0.21 Hz / 14 s dual-wave shoreline surge in `FortressMaterials.ts`.
  */
 export function buildPerimeterBurstSpecs(options: PerimeterBurstOptions): StatelessParticleSpec[] {
-  const count = Math.max(0, Math.min(Math.floor(options.count), STATELESS_MAX_PARTICLES_U16));
+  const count = Number.isFinite(options.count)
+    ? Math.max(0, Math.min(Math.floor(options.count), STATELESS_MAX_PARTICLES_U16))
+    : 0;
   const center = options.center ?? [0, 0, 0];
   const innerRadius = Math.max(0, options.innerRadius);
   const outerRadius = Math.max(innerRadius, options.outerRadius);
-  const period = Math.max(options.period ?? 14.0, 0.001);
+  const rawPeriod = options.period ?? 14.0;
+  const period = Number.isFinite(rawPeriod) ? Math.max(rawPeriod, 0.001) : 14.0;
   const wind = options.windDir ?? [0.84, 0.54];
   const windwardBias = Math.min(1, Math.max(0, options.windwardBias ?? 0.55));
   const upRange = options.upSpeedRange ?? [8.0, 18.0];
@@ -125,7 +128,8 @@ export function buildPerimeterBurstSpecs(options: PerimeterBurstOptions): Statel
   const lifeRange = options.lifeRange ?? [1.0, 2.4];
   const sizeRange = options.sizeRange ?? [1.0, 3.0];
   const minorFraction = Math.min(1, Math.max(0, options.minorFraction ?? 0.35));
-  const plumeCount = Math.max(0, Math.floor(options.plumeCount ?? 0));
+  const rawPlumeCount = options.plumeCount ?? 0;
+  const plumeCount = Number.isFinite(rawPlumeCount) ? Math.max(0, Math.floor(rawPlumeCount)) : 0;
   const rand = mulberry32(options.seed ?? 1337);
   const windwardAngle = Math.atan2(-wind[1], -wind[0]);
 

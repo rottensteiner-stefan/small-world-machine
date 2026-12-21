@@ -28,12 +28,13 @@ function tileRecords(
 ): { x: number; y: number; z: number; pose: number }[] {
   const loX = tileX * cell;
   const loZ = tileZ * cell;
+  const bits = new Uint32Array(records.buffer, records.byteOffset, records.length);
   const out: { x: number; y: number; z: number; pose: number }[] = [];
   for (let i = 0; i < count; i++) {
     const x = records[i * 4]!;
     const z = records[i * 4 + 2]!;
     if (x >= loX && x < loX + cell && z >= loZ && z < loZ + cell) {
-      out.push({ x, y: records[i * 4 + 1]!, z, pose: records[i * 4 + 3]! });
+      out.push({ x, y: records[i * 4 + 1]!, z, pose: bits[i * 4 + 3]! });
     }
   }
   return out;
@@ -43,12 +44,11 @@ describe("GroundCover", () => {
   it("is deterministic: identical ring centres yield byte-identical records", () => {
     const cover = new GroundCover({ radius: 40, cellSize: 5, bladesPerTile: 8, seed: 7 });
     const n1 = cover.update(0, 0);
-    const first = new Float32Array(cover.records);
+    const firstBits = new Uint32Array(cover.records.slice(0, n1 * 4).buffer);
     const n2 = cover.update(0, 0);
+    const secondBits = new Uint32Array(cover.records.buffer, 0, n2 * 4);
     expect(n2).toBe(n1);
-    expect(Array.from(cover.records.subarray(0, n1 * 4))).toEqual(
-      Array.from(first.subarray(0, n1 * 4)),
-    );
+    expect(Array.from(secondBits)).toEqual(Array.from(firstBits));
   });
 
   it("keeps blade positions glued to the world: same tiles, different ring centres, same blades", () => {
@@ -110,7 +110,14 @@ describe("GroundCover", () => {
       const z = cover.records[i * 4 + 2]!;
       const d2 = x * x + z * z;
       expect(d2).toBeGreaterThanOrEqual(4 * 4);
+      expect(d2).toBeLessThanOrEqual(30 * 30);
     }
+  });
+
+  it("rejects non-positive/non-finite cellSize and non-finite radius", () => {
+    expect(() => new GroundCover({ cellSize: 0 })).toThrow();
+    expect(() => new GroundCover({ cellSize: Number.NaN })).toThrow();
+    expect(() => new GroundCover({ radius: Number.POSITIVE_INFINITY })).toThrow();
   });
 });
 

@@ -110,7 +110,7 @@ export class AccretionDiskEmitter {
       const posX = this.center.x + Math.cos(angle) * r;
       const posZ = this.center.z + Math.sin(angle) * r;
 
-      const orbitalSpeed = Math.sqrt(this.mass / r) * this.driftFactor;
+      const orbitalSpeed = r > 0 && this.mass > 0 ? Math.sqrt(this.mass / r) * this.driftFactor : 0;
       const velX = -Math.sin(angle) * orbitalSpeed;
       const velZ = Math.cos(angle) * orbitalSpeed;
 
@@ -135,10 +135,13 @@ export class AccretionDiskEmitter {
     arrays.positions[o + 1] = y;
     arrays.positions[o + 2] = this.center.z + Math.sin(angle) * r;
 
-    const orbitalSpeed = Math.sqrt(this.mass / r) * this.driftFactor;
+    const orbitalSpeed = r > 0 && this.mass > 0 ? Math.sqrt(this.mass / r) * this.driftFactor : 0;
     arrays.velocities[o] = -Math.sin(angle) * orbitalSpeed;
     arrays.velocities[o + 1] = 0;
     arrays.velocities[o + 2] = Math.cos(angle) * orbitalSpeed;
+    arrays.accelerations[o] = 0;
+    arrays.accelerations[o + 1] = 0;
+    arrays.accelerations[o + 2] = 0;
 
     arrays.heats[index] = 2.0;
     arrays.sizes[index] = 0.1;

@@ -40,7 +40,16 @@ export function mipChainFromImages(images: BasisDecodedImage[]): Uint8Array[] {
       `[BasisTranscoder] Only single-image (2D) KTX2 payloads map to a compressed texture chain (found ${base.length} base images)`,
     );
   }
+  const minLevel = Math.min(...images.map((image) => image.mipLevel));
+  if (minLevel < 0) {
+    throw new Error(`[BasisTranscoder] Compressed mip chain contains negative level ${minLevel}`);
+  }
   const levelCount = Math.max(...images.map((image) => image.mipLevel)) + 1;
+  if (images.length !== levelCount) {
+    throw new Error(
+      `[BasisTranscoder] Compressed mip chain expected ${levelCount} levels, found ${images.length}`,
+    );
+  }
   const mipData: Uint8Array[] = [];
   for (let level = 0; level < levelCount; level++) {
     const plane = images.find((image) => image.mipLevel === level);
@@ -95,6 +104,16 @@ export function detectBestBlockFormat(
   return cachedBlockFormat;
 }
 
+/** Detects whether a supplied WebGL context is WebGL2 (works with mocks exposing `texImage3D`). */
+function isWebGl2Context(
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+): gl is WebGL2RenderingContext {
+  return (
+    (typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext) ||
+    typeof (gl as Partial<WebGL2RenderingContext>).texImage3D === "function"
+  );
+}
+
 /** Resolves the highest-quality block format supported by an explicit renderer tier/device. */
 function detectBestBlockFormatForCapabilities(
   capabilities: BlockFormatCapabilities,
@@ -108,7 +127,11 @@ function detectBestBlockFormatForCapabilities(
     return null;
   }
 
-  if (capabilities.tier === "webgl2") {
+  const tier =
+    capabilities.tier ??
+    (capabilities.gl ? (isWebGl2Context(capabilities.gl) ? "webgl2" : "webgl1") : undefined);
+
+  if (tier === "webgl2") {
     const gl = capabilities.gl ?? tryHiddenWebGl2();
     if (!gl) return null;
     const ownsContext = !capabilities.gl;
@@ -121,7 +144,7 @@ function detectBestBlockFormatForCapabilities(
     }
   }
 
-  if (capabilities.tier === "webgl1") {
+  if (tier === "webgl1") {
     const gl = capabilities.gl ?? tryHiddenWebGl1();
     if (!gl) return null;
     const ownsContext = !capabilities.gl;

@@ -189,4 +189,19 @@ describe("Stateless analytical particles", () => {
     expect(def.sources.glsl100?.vs).toContain("u_matParam4");
     expect(def.sources.glsl100?.fs).toContain("u_matParam4");
   });
+
+  it("guards NaN count and period without throwing RangeError or returning NaN", () => {
+    expect(
+      buildPerimeterBurstSpecs({
+        count: Number.NaN,
+        innerRadius: 1,
+        outerRadius: 2,
+        waterY: 0,
+      }),
+    ).toEqual([]);
+
+    const state = evaluateStatelessParticle(sampleSpec, 2.5, { ...params, period: Number.NaN });
+    expect(Number.isFinite(state.age)).toBe(true);
+    expect(Number.isFinite(state.x)).toBe(true);
+  });
 });

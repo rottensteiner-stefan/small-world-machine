@@ -29,7 +29,11 @@ export class GltfVariants {
 
     let targetIndex: number | null = null;
     if (typeof variant === "number") {
-      if (variant < 0 || (variantNames.length > 0 && variant >= variantNames.length)) {
+      if (
+        !Number.isInteger(variant) ||
+        variant < 0 ||
+        (variantNames.length > 0 && variant >= variantNames.length)
+      ) {
         return false;
       }
       targetIndex = variant;

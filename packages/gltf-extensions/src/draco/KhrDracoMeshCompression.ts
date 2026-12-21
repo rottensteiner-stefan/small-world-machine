@@ -42,7 +42,17 @@ export function createKhrDracoMeshCompressionPlugin(
       if (!buffer) return null;
 
       const byteOffset = bv.byteOffset ?? 0;
-      const chunk = buffer.slice(byteOffset, byteOffset + bv.byteLength);
+      const byteLength = bv.byteLength;
+      if (
+        !Number.isInteger(byteOffset) ||
+        !Number.isInteger(byteLength) ||
+        byteOffset < 0 ||
+        byteLength < 0 ||
+        byteOffset + byteLength > buffer.byteLength
+      ) {
+        return null;
+      }
+      const chunk = buffer.slice(byteOffset, byteOffset + byteLength);
 
       return DracoDecoder.decode(chunk, dracoDef.attributes ?? {}, options);
     },

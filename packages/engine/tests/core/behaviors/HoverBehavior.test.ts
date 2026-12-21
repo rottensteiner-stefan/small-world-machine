@@ -154,17 +154,38 @@ describe("HoverBehavior", () => {
     expect(behavior.isHovered).toBe(false);
 
     behavior.enabled = true;
-    a.removeBehavior(behavior); // isActive false path: re-wire handlers manually
+    behavior.isActive = false;
+    a.onPointerEnter?.();
+    a.onPointerLeave?.();
+    expect(a.material).toBe(shared);
+    expect(behavior.isHovered).toBe(false);
+
+    a.removeBehavior(behavior);
     const b = new Object3D("b");
     b.material = shared;
-    const inactive = new HoverBehavior(1.5);
-    b.addBehavior(inactive);
+    const detached = new HoverBehavior(1.5);
+    b.addBehavior(detached);
     const enter = b.onPointerEnter;
     const leave = b.onPointerLeave;
-    b.removeBehavior(inactive);
+    b.removeBehavior(detached);
     enter?.();
     leave?.();
+    expect(b.material).toBe(shared);
+    expect(detached.isHovered).toBe(false);
     expect(shared.emissiveColor.r).toBeCloseTo(0.4);
     expect(shared.emissiveIntensity).toBe(3.0);
+  });
+
+  it("clamps scale damping on large frame hitches without overshooting or exploding", () => {
+    const obj = new Object3D("test");
+    obj.material = new StandardMaterial();
+    obj.setScale(1);
+    const behavior = new HoverBehavior(2.0);
+    obj.addBehavior(behavior);
+
+    obj.onPointerEnter?.();
+    behavior.update(0.5);
+    expect(obj.scale.x).toBeCloseTo(2.0, 5);
+    expect(Number.isFinite(obj.scale.x)).toBe(true);
   });
 });

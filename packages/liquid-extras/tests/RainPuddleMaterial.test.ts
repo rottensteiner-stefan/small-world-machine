@@ -119,5 +119,37 @@ describe("RainPuddleMaterial", () => {
     const mat = new RainPuddleMaterial();
     mat.setCameraFootprint(Math.PI / 2, 1000);
     expect(mat.pixelAngle).toBeCloseTo(0.002, 6);
+    mat.setCameraFootprint(Math.PI / 2, 0);
+    expect(mat.pixelAngle).toBeCloseTo(2, 6);
+    mat.setCameraFootprint(Math.PI / 2, Number.NaN);
+    expect(mat.pixelAngle).toBeCloseTo(2, 6);
+  });
+
+  it("deep-clones basins and DropSurfaceParams and reuses manifest lane arrays", () => {
+    const mat = new RainPuddleMaterial({
+      basins: [{ x: 1, z: 2, radiusX: 3, radiusZ: 4 }],
+    });
+    const m1 = mat.getRenderManifest();
+    const p0Ref = m1.properties["u_matParam0"];
+    const p4Ref = m1.properties["u_matParam4"];
+    mat.time = 3;
+    const m2 = mat.getRenderManifest();
+    expect(m2.properties["u_matParam0"]).toBe(p0Ref);
+    expect(m2.properties["u_matParam4"]).toBe(p4Ref);
+
+    const copy = mat.clone();
+    copy.basins[0]!.x = 99;
+    (copy.dropSurfaceParams.absorptionPerMm as number[])[0] = 99;
+    (copy.dropSurfaceParams.rain as { slopeScale: number }).slopeScale = 99;
+    expect(mat.basins[0]!.x).toBe(1);
+    expect(mat.dropSurfaceParams.absorptionPerMm[0]).not.toBe(99);
+    expect(mat.dropSurfaceParams.rain.slopeScale).not.toBe(99);
+    expect(copy.getRenderManifest().properties["u_matParam4"]).not.toBe(p4Ref);
+
+    const sources = mat.getShaderDefinition().sources;
+    expect(sources.glsl300?.fs).toContain("textureLod(u_reflectionMap,");
+    expect(sources.glsl300?.fs).toContain("dampWidthMm > 1.0e-5");
+    expect(sources.glsl100?.fs).toContain("dampWidthMm > 1.0e-5");
+    expect(sources.wgsl).toContain("dampWidthMm > 1.0e-5");
   });
 });

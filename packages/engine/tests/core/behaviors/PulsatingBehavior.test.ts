@@ -34,4 +34,23 @@ describe("PulsatingBehavior", () => {
     expect(hasMin).toBe(true);
     expect(hasMax).toBe(true);
   });
+
+  it("stays finite when minDuration and maxDuration are zero", () => {
+    let lastValue = NaN;
+    const target = new Object3D("testTarget");
+    const behavior = new PulsatingBehavior({
+      min: 0,
+      max: 1,
+      minDuration: 0,
+      maxDuration: 0,
+      onUpdate: (val): void => {
+        lastValue = val;
+      },
+    });
+    behavior.onAttach(target);
+    behavior.update(0.016);
+    expect(Number.isFinite(lastValue)).toBe(true);
+    expect(lastValue).toBeGreaterThanOrEqual(0);
+    expect(lastValue).toBeLessThanOrEqual(1);
+  });
 });

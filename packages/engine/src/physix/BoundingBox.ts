@@ -39,7 +39,11 @@ export class BoundingBox implements BoundingVolumeShape {
       this.min.y > this.max.y ||
       this.min.z > this.max.z ||
       !Number.isFinite(this.min.x) ||
-      !Number.isFinite(this.max.x)
+      !Number.isFinite(this.min.y) ||
+      !Number.isFinite(this.min.z) ||
+      !Number.isFinite(this.max.x) ||
+      !Number.isFinite(this.max.y) ||
+      !Number.isFinite(this.max.z)
     );
   }
 

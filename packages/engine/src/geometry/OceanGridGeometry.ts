@@ -110,6 +110,9 @@ export class OceanGridGeometry extends AbstractGeometry {
 
   /** @inheritdoc */
   public override getBoundingVolume(): BoundingVolume {
+    if (this._hasAppliedTransform) {
+      return super.getBoundingVolume();
+    }
     if (!this._cachedBoundingVolume) {
       this._cachedBoundingVolume = new BoundingBox(
         new Vector3D(-this.radius, -DEFAULT_VERTICAL_BOUND_PADDING, -this.radius),

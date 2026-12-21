@@ -47,6 +47,12 @@ describe("froxel grid math", () => {
       expect(Number.isFinite(sliceCenterViewDepth(0, 1, 0.5, 8))).toBe(true);
       expect(Number.isFinite(sliceCenterViewDepth(0, 1, 1, 8))).toBe(true);
     });
+
+    it("handles non-positive slice counts without producing NaN/Infinity", () => {
+      const centre = sliceCenterViewDepth(0, 0.1, 100, 0);
+      expect(Number.isFinite(centre)).toBe(true);
+      expect(centre).toBeGreaterThan(0);
+    });
   });
 
   describe("depth slice spacing", () => {

@@ -40,7 +40,7 @@ void main() {
     vec3 n = normalize(v_normal);
     vec3 viewDir = normalize(u_viewPos - v_worldPos);
     // Crossed cards seen edge-on collapse to a bright line; fade each card by its facing ratio.
-    float edgeFade = smoothstep(0.0, u_matParam2.w, abs(dot(n, viewDir)));
+    float edgeFade = smoothstep(0.0, max(u_matParam2.w, 1e-4), abs(dot(n, viewDir)));
 
     float y = v_uv.y;
     float x = v_uv.x - 0.5;
@@ -54,7 +54,7 @@ void main() {
     float wobble = (nA - 0.5) * 0.3 * turbulence * y;
     float body = 1.0 - abs(x + wobble) / max(halfWidth, 1e-3);
     // Erosion grows with height: the base stays solid, the tip tears into tongues.
-    float heat = clamp(body - (1.0 - nB) * 1.1 * pow(y, 0.8) + 0.25 * (1.0 - y), 0.0, 1.0);
+    float heat = clamp(body - (1.0 - nB) * 1.1 * pow(max(y, 0.0), 0.8) + 0.25 * (1.0 - y), 0.0, 1.0);
 
     // Each column burns out at its own slowly wandering height: tongues end staggered, not on one line.
     float tip = 0.68 + 0.27 * fireNoise(vec2(x * 7.0 + seed * 3.1, time * 1.7));

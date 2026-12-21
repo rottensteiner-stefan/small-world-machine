@@ -129,9 +129,25 @@ describe("Liquid Materials Zero-Allocation Guarantees", () => {
         const shaderDef = registry.get(mat.type)!;
         expect(shaderDef).toBeDefined();
 
+        const m0 = mat.getRenderManifest();
+        const props0 = m0.properties as Record<string, unknown>;
+        const refs0 = new Map<string, unknown>();
+        for (const [key, val] of Object.entries(props0)) {
+          if (typeof val === "object" && val !== null) {
+            refs0.set(key, val);
+          }
+        }
+
         for (let frame = 0; frame < 500; frame++) {
           mat.time += 0.016;
           const m = mat.getRenderManifest();
+          expect(m).toBe(m0);
+          expect(m.flags).toBe(m0.flags);
+          expect(m.state).toBe(m0.state);
+          const propsN = m.properties as Record<string, unknown>;
+          for (const [key, ref0] of refs0) {
+            expect(propsN[key]).toBe(ref0);
+          }
 
           scratchModelMatrix.set(obj.worldMatrix.data);
 
@@ -157,6 +173,11 @@ describe("Liquid Materials Zero-Allocation Guarantees", () => {
           }
 
           UniformPacker.packInto(shaderDef.layout, scratchUniformValues, scratchObjBufferData);
+          if (frame === 0 || frame === 499) {
+            for (let i = 0; i < scratchObjBufferData.length; i++) {
+              expect(Number.isFinite(scratchObjBufferData[i]!)).toBe(true);
+            }
+          }
         }
       }
     });

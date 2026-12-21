@@ -333,6 +333,7 @@ export class SynthSFX {
     volume: number = 0.5,
     type: OscillatorType = "sine",
   ): void {
+    if (!Number.isFinite(duration) || duration <= 0) return;
     this._resume();
     const osc = this._context.createOscillator();
     osc.type = type;
@@ -371,6 +372,7 @@ export class SynthSFX {
     centerFreq: number = 1800,
     q: number = 1.0,
   ): void {
+    if (!Number.isFinite(duration) || duration <= 0) return;
     this._resume();
 
     const start = this._context.currentTime;

@@ -212,27 +212,36 @@ describe("Winding & Outward-Facing Normal Verification", () => {
       // At y = -hh (y=0 in loop), vCoord should be 1 - 0 = 1
       // At y = +hh (y=heightSegments in loop), vCoord should be 1 - 1 = 0
       const hh = 2.0;
+      let checkedMantleTop = 0;
       for (let i = 0; i < v.length; i += 3) {
         const y = v[i + 1]!;
         const vCoord = uv[(i / 3) * 2 + 1]!;
         if (Math.abs(y - hh) < 1e-4 && (Math.abs(n[i]!) > 0.1 || Math.abs(n[i + 2]!) > 0.1)) {
+          checkedMantleTop++;
           // Mantle vertex at top should have V = 0
           expect(vCoord).toBeCloseTo(0);
         }
       }
+      expect(checkedMantleTop).toBeGreaterThan(0);
 
       // Check cap normals:
       // Vertices on the top cap (y = hh) that have ny > 0.5 must have ny close to 1.0 (not tilted by mantle)
+      let checkedCapUp = 0;
+      let checkedCapDown = 0;
       for (let i = 0; i < v.length; i += 3) {
         const ny = n[i + 1]!;
         if (ny > 0.5) {
+          checkedCapUp++;
           expect(ny).toBeCloseTo(1.0, 3);
           expect(Math.hypot(n[i]!, n[i + 2]!)).toBeCloseTo(0, 3);
         } else if (ny < -0.5) {
+          checkedCapDown++;
           expect(ny).toBeCloseTo(-1.0, 3);
           expect(Math.hypot(n[i]!, n[i + 2]!)).toBeCloseTo(0, 3);
         }
       }
+      expect(checkedCapUp).toBeGreaterThan(0);
+      expect(checkedCapDown).toBeGreaterThan(0);
     });
 
     it("CutCylinder side cap axis top point equals avgH - yCenterOffset (eliminating wedge gap)", () => {

@@ -341,4 +341,45 @@ describe("InteractionManager click threshold and pointer lock", () => {
 
     manager.destroy();
   });
+
+  it("treats a zero-sized canvas rect as outside without NaN NDC division", () => {
+    const scene = new Scene();
+    const camera = new Camera(new PerspectiveProjection());
+    camera.position.set(0, 0, 5);
+    camera.target.set(0, 0, 0);
+    camera.updateProjectionMatrix();
+    camera.updateViewMatrix();
+
+    const zeroCanvas = {
+      clientWidth: 0,
+      clientHeight: 0,
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        right: 0,
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: (): void => {},
+      }),
+    } as unknown as HTMLCanvasElement;
+
+    const cube = new Object3D("cube");
+    cube.geometry = new Cube({ size: 2.0 }).getGeometryData();
+    cube.isPickable = true;
+    cube.computeBounds();
+    scene.add(cube);
+
+    const input = new MockInput();
+    input.mouse.x = 0;
+    input.mouse.y = 0;
+    const manager = new InteractionManager(scene, camera, zeroCanvas, input);
+
+    expect(() => manager.update()).not.toThrow();
+    expect(manager.hoveredObject).toBeNull();
+    expect(manager.lastIntersectCount).toBe(0);
+    manager.destroy();
+  });
 });

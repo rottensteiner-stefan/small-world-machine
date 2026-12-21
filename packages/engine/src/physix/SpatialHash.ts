@@ -106,6 +106,14 @@ export class SpatialHash {
   ): void {
     // Step size roughly half a cell to not miss any cells
     const stepSize = this.cellSize * 0.5;
+    if (
+      !(stepSize > 0) ||
+      !Number.isFinite(stepSize) ||
+      !(maxDistance >= 0) ||
+      !Number.isFinite(maxDistance)
+    ) {
+      return;
+    }
     const epoch = ++this._queryEpoch;
     for (let d = 0; d <= maxDistance; d += stepSize) {
       const px = ray.origin.x + ray.direction.x * d;

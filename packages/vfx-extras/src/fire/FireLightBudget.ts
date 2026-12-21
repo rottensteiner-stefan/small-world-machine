@@ -135,7 +135,12 @@ export class FireLightBudget extends Behavior<CameraInterfaceData> {
       selected[best] = 1;
     }
 
-    const step = this.fadeTime > 0 ? deltaTime / this.fadeTime : 1;
+    const step =
+      !Number.isFinite(deltaTime) || deltaTime <= 0
+        ? 0
+        : this.fadeTime > 0
+          ? deltaTime / this.fadeTime
+          : 1;
     for (let i = 0; i < count; i++) {
       const fire = fires[i]!;
       const fade =

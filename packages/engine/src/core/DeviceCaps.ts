@@ -167,11 +167,14 @@ export class DeviceCaps {
     this._hasDeviceMotion = typeof window !== "undefined" && "DeviceMotionEvent" in window;
     this._hasGenericSensors = typeof window !== "undefined" && "Sensor" in window;
 
-    const connection = (
-      navigator as unknown as {
-        connection?: { effectiveType: string; downlink: number; saveData: boolean };
-      }
-    ).connection;
+    const connection =
+      typeof navigator !== "undefined"
+        ? (
+            navigator as unknown as {
+              connection?: { effectiveType: string; downlink: number; saveData: boolean };
+            }
+          ).connection
+        : undefined;
     this._hasNetworkInfo = !!connection;
     if (connection) {
       this._networkInfo = {
@@ -221,14 +224,22 @@ export class DeviceCaps {
         // Check GPU Model & Vendor
         const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
         if (debugInfo) {
-          this._gpuModel = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
-          this._gpuVendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+          const rawRenderer: unknown = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+          const rawVendor: unknown = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+          if (typeof rawRenderer === "string" && rawRenderer.length > 0) {
+            this._gpuModel = rawRenderer;
+          }
+          if (typeof rawVendor === "string" && rawVendor.length > 0) {
+            this._gpuVendor = rawVendor;
+          }
         }
       }
     } catch {
       this._hasWebGL1 = false;
     } finally {
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      if (typeof gl?.getExtension === "function") {
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
     }
 
     // WebGL 2 -- same throwaway-probe-context concern as WebGL 1 above.
@@ -264,19 +275,28 @@ export class DeviceCaps {
         if (this._gpuModel === "Unknown") {
           const debugInfo = gl2.getExtension("WEBGL_debug_renderer_info");
           if (debugInfo) {
-            this._gpuModel = gl2.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
-            this._gpuVendor = gl2.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+            const rawRenderer: unknown = gl2.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+            const rawVendor: unknown = gl2.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+            if (typeof rawRenderer === "string" && rawRenderer.length > 0) {
+              this._gpuModel = rawRenderer;
+            }
+            if (typeof rawVendor === "string" && rawVendor.length > 0) {
+              this._gpuVendor = rawVendor;
+            }
           }
         }
       }
     } catch {
       this._hasWebGL2 = false;
     } finally {
-      gl2?.getExtension("WEBGL_lose_context")?.loseContext();
+      if (typeof gl2?.getExtension === "function") {
+        gl2.getExtension("WEBGL_lose_context")?.loseContext();
+      }
     }
 
     // 3. Initial WebGPU check (Limits will be updated by Renderer asynchronously)
-    this._hasWebGPU = !!(navigator as unknown as { gpu: unknown }).gpu;
+    this._hasWebGPU =
+      typeof navigator !== "undefined" && !!(navigator as unknown as { gpu?: unknown }).gpu;
 
     this._isInitialized = true;
   }
@@ -566,8 +586,10 @@ export class DeviceCaps {
     }
 
     // Physical screen, not the window: a touch laptop with a narrow browser window is not a phone.
-    const hasTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
-    if (hasTouch && Math.min(window.screen.width, window.screen.height) <= 1024) {
+    const hasTouch =
+      "ontouchstart" in window ||
+      (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0);
+    if (hasTouch && window.screen && Math.min(window.screen.width, window.screen.height) <= 1024) {
       return true;
     }
 
@@ -609,12 +631,12 @@ export class DeviceCaps {
   }
 
   public get screenWidth(): number {
-    if (typeof window === "undefined") return 1920;
+    if (typeof window === "undefined" || !window.screen) return 1920;
     return window.screen.width;
   }
 
   public get screenHeight(): number {
-    if (typeof window === "undefined") return 1080;
+    if (typeof window === "undefined" || !window.screen) return 1080;
     return window.screen.height;
   }
 

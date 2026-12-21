@@ -368,6 +368,16 @@ export function mirrorCompressedPlane(
   height: number,
   format: CompressedTextureFormat,
 ): Uint8Array {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
+    throw new Error(`[compressedMirror] Invalid plane dimensions ${width}x${height}`);
+  }
+  const bytesPerBlock = format === CompressedTextureFormat.BC1_RGB ? 8 : 16;
+  const expectedBytes = Math.ceil(width / 4) * Math.ceil(height / 4) * bytesPerBlock;
+  if (data.byteLength < expectedBytes) {
+    throw new Error(
+      `[compressedMirror] Truncated ${format} plane: expected ${expectedBytes} bytes for ${width}x${height}, got ${data.byteLength}`,
+    );
+  }
   switch (format) {
     case CompressedTextureFormat.BC1_RGB:
       return mirrorBc1Plane(data, width, height);
@@ -405,7 +415,16 @@ export function flippedCompressedMipChain(
       `[BasisTranscoder] Only single-image (2D) KTX2 payloads map to a compressed texture chain (found ${base.length} base images)`,
     );
   }
+  const minLevel = Math.min(...images.map((image) => image.mipLevel));
+  if (minLevel < 0) {
+    throw new Error(`[BasisTranscoder] Compressed mip chain contains negative level ${minLevel}`);
+  }
   const levelCount = Math.max(...images.map((image) => image.mipLevel)) + 1;
+  if (images.length !== levelCount) {
+    throw new Error(
+      `[BasisTranscoder] Compressed mip chain expected ${levelCount} levels, found ${images.length}`,
+    );
+  }
   const mipData: Uint8Array[] = [];
   for (let level = 0; level < levelCount; level++) {
     const plane = images.find((image) => image.mipLevel === level);

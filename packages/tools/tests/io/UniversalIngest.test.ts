@@ -130,6 +130,13 @@ describe("Universal Ingestion Engine", () => {
         /exceeds limit/,
       );
     });
+
+    it("rejects empty GZIP input instead of returning zero bytes", async () => {
+      const decompressor = new ArchiveDecompressor();
+      await expect(decompressor.decompressGzip(new Uint8Array(0), "empty.json.gz")).rejects.toThrow(
+        /empty input/,
+      );
+    });
   });
 
   describe("UniversalIngestRouter", () => {
@@ -203,6 +210,33 @@ describe("Universal Ingestion Engine", () => {
         expect(res.pbrSet.albedo?.size).toBe(1);
         expect(res.pbrSet.normal?.size).toBe(1);
         expect(res.pbrSet.height).toBeUndefined();
+      }
+    });
+
+    it("prefers glTF bundle over PBR set when both are dropped together", async () => {
+      const gltf = new File(['{"asset":{"version":"2.0"}}'], "hero.gltf", {
+        type: "model/gltf+json",
+      });
+      const albedo = new File([new Uint8Array([0])], "hero_albedo.png", { type: "image/png" });
+      const normal = new File([new Uint8Array([0])], "hero_normal.png", { type: "image/png" });
+
+      const res = await router.routeFiles([albedo, normal, gltf]);
+      expect(res.kind).toBe("gltf");
+      if (res.kind === "gltf") {
+        expect(res.mainFile).toBe("hero.gltf");
+      }
+    });
+
+    it("strips query and hash fragments when routing URLs", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
+      try {
+        const res = await router.routeUrl("https://example.com/config.json?v=1#section");
+        expect(res.kind).toBe("json");
+        expect(res.name).toBe("config.json");
+      } finally {
+        fetchSpy.mockRestore();
       }
     });
   });

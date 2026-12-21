@@ -48,8 +48,8 @@ export class CubeLutParser {
         continue;
       }
 
-      // Handle keywords before data reading
-      if (data === undefined) {
+      // Handle keywords before table data starts (Adobe .cube allows DOMAIN_MIN/MAX after LUT_3D_SIZE)
+      if (readCount === 0) {
         const upper = trimmed.toUpperCase();
         if (upper.startsWith("TITLE")) {
           const match = trimmed.match(/^TITLE\s+"?([^"]+)"?/i);
@@ -60,9 +60,12 @@ export class CubeLutParser {
         }
 
         if (upper.startsWith("LUT_3D_SIZE")) {
+          if (size !== undefined) {
+            throw new Error(`CubeLutParser: duplicate LUT_3D_SIZE at line ${i + 1}`);
+          }
           const parts = trimmed.split(/\s+/);
           const parsedSize = parseInt(parts[1] ?? "", 10);
-          if (isNaN(parsedSize) || parsedSize < 2) {
+          if (!Number.isFinite(parsedSize) || parsedSize < 2 || parsedSize > 256) {
             throw new Error(`CubeLutParser: invalid LUT_3D_SIZE '${parts[1]}' at line ${i + 1}`);
           }
           size = parsedSize;
@@ -80,9 +83,15 @@ export class CubeLutParser {
         if (upper.startsWith("DOMAIN_MIN")) {
           const parts = trimmed.split(/\s+/);
           if (parts.length >= 4) {
-            domainMin[0] = parseFloat(parts[1]!);
-            domainMin[1] = parseFloat(parts[2]!);
-            domainMin[2] = parseFloat(parts[3]!);
+            const min0 = parseFloat(parts[1]!);
+            const min1 = parseFloat(parts[2]!);
+            const min2 = parseFloat(parts[3]!);
+            if (!Number.isFinite(min0) || !Number.isFinite(min1) || !Number.isFinite(min2)) {
+              throw new Error(`CubeLutParser: non-finite DOMAIN_MIN at line ${i + 1}`);
+            }
+            domainMin[0] = min0;
+            domainMin[1] = min1;
+            domainMin[2] = min2;
           }
           continue;
         }
@@ -90,9 +99,15 @@ export class CubeLutParser {
         if (upper.startsWith("DOMAIN_MAX")) {
           const parts = trimmed.split(/\s+/);
           if (parts.length >= 4) {
-            domainMax[0] = parseFloat(parts[1]!);
-            domainMax[1] = parseFloat(parts[2]!);
-            domainMax[2] = parseFloat(parts[3]!);
+            const max0 = parseFloat(parts[1]!);
+            const max1 = parseFloat(parts[2]!);
+            const max2 = parseFloat(parts[3]!);
+            if (!Number.isFinite(max0) || !Number.isFinite(max1) || !Number.isFinite(max2)) {
+              throw new Error(`CubeLutParser: non-finite DOMAIN_MAX at line ${i + 1}`);
+            }
+            domainMax[0] = max0;
+            domainMax[1] = max1;
+            domainMax[2] = max2;
           }
           continue;
         }
@@ -106,15 +121,16 @@ export class CubeLutParser {
           const g = parseFloat(parts[1]!);
           const b = parseFloat(parts[2]!);
 
-          if (!isNaN(r) && !isNaN(g) && !isNaN(b)) {
-            if (readCount < expectedCount) {
-              const idx = readCount * 4;
-              data[idx] = r;
-              data[idx + 1] = g;
-              data[idx + 2] = b;
-              data[idx + 3] = 1.0;
-              readCount++;
-            }
+          if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+            throw new Error(`CubeLutParser: invalid RGB entry '${trimmed}' at line ${i + 1}`);
+          }
+          if (readCount < expectedCount) {
+            const idx = readCount * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 1.0;
+            readCount++;
           }
         }
       }

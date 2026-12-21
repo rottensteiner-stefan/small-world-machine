@@ -135,6 +135,54 @@ describe("ProjectBinding", () => {
     expect(dirtyStates).toEqual([true, true, true, false]);
   });
 
+  it("keeps dirty=true when a newer autosave is scheduled while an older write is still in flight", async () => {
+    let releaseFirstWrite: (() => void) | undefined;
+    let markFirstClosed: (() => void) | undefined;
+    const firstClosed = new Promise<void>((resolve) => {
+      markFirstClosed = resolve;
+    });
+    let writeCount = 0;
+    const directory: FileSystemDirectoryHandleLike = {
+      getFileHandle: async () => ({
+        createWritable: async () => ({
+          write: async (): Promise<void> => {
+            writeCount++;
+            if (writeCount === 1) {
+              await new Promise<void>((resolve) => {
+                releaseFirstWrite = resolve;
+              });
+            }
+          },
+          close: async (): Promise<void> => {
+            if (writeCount === 1) markFirstClosed?.();
+          },
+        }),
+        getFile: async () => ({ text: async () => "{}" }),
+      }),
+    };
+
+    const binding = new ProjectBinding();
+    binding.bindTo(directory);
+    const dirtyStates: boolean[] = [];
+    binding.onDirtyChange((dirty) => dirtyStates.push(dirty));
+
+    const root = new Object3D("Root");
+    binding.scheduleAutosave(() => root);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(writeCount).toBe(1);
+
+    // Schedule a second save before the first write resolves.
+    binding.scheduleAutosave(() => root);
+    releaseFirstWrite?.();
+    await firstClosed;
+    await Promise.resolve();
+    expect(dirtyStates[dirtyStates.length - 1]).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(writeCount).toBe(2);
+    expect(dirtyStates[dirtyStates.length - 1]).toBe(false);
+  });
+
   it("returns undefined from load() when the scene file doesn't exist yet", async () => {
     const directory: FileSystemDirectoryHandleLike = {
       getFileHandle: async () => {

@@ -16,6 +16,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const SCREENSHOT_DIR = path.join(__dirname, "..", "..", ".agents", "scratches", "screenshots");
+const MAC_CHROME_FALLBACK = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+async function resolveBrowserExecutablePath() {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return undefined;
+  try {
+    const cached = await puppeteer.executablePath();
+    if (typeof cached === "string" && cached.length > 0 && fs.existsSync(cached)) return undefined;
+  } catch {
+    // Fall through to system browser check.
+  }
+  if (fs.existsSync(MAC_CHROME_FALLBACK)) return MAC_CHROME_FALLBACK;
+  return undefined;
+}
 // Below this per-pixel luminance standard deviation, we treat the canvas as
 // "effectively a single flat color" -- i.e. nothing was actually rendered,
 // even though no console/page error was thrown (this is exactly the kind of
@@ -351,8 +364,10 @@ async function run() {
 
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
+    const executablePath = await resolveBrowserExecutablePath();
     browser = await puppeteer.launch({
       headless: true,
+      ...(executablePath ? { executablePath } : {}),
       userDataDir: tmpDir,
       acceptInsecureCerts: true,
       protocolTimeout: 60000,

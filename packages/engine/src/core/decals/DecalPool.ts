@@ -100,6 +100,9 @@ export class DecalPool {
    * @returns The decal that was placed (owned by the pool, do not remove it from the scene).
    */
   public spawn(point: Vector3D, normal: Vector3D, options: DecalSpawnOptions = {}): Decal {
+    if (this._slots.length === 0) {
+      throw new Error("DecalPool: cannot spawn on a disposed pool.");
+    }
     const slot = this._acquire();
     const decal = slot.decal;
     const [w, h, depth] = options.size ?? this._size;

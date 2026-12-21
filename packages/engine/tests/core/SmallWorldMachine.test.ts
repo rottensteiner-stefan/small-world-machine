@@ -179,4 +179,61 @@ describe("SmallWorldMachine public step(deltaTime) hook", () => {
       factorySpy.mockRestore();
     }
   });
+
+  it("keeps camera.aspect finite on 0x0 canvas and makes destroy() idempotent with interactionManager cleanup", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.id = "SmallWorldMachine";
+    document.body.appendChild(canvas);
+    attachedCanvases.push(canvas);
+
+    const { ShaderBootstrap } = await import("../../src/renderers/shaders/index.js");
+    const { RendererFactory } = await import("../../src/renderers/index.js");
+    const { vi } = await import("vitest");
+
+    const w = window as unknown as {
+      requestAnimationFrame?: (cb: FrameRequestCallback) => number;
+      cancelAnimationFrame?: (id: number) => void;
+    };
+    const origRaf = w.requestAnimationFrame;
+    const origCancelRaf = w.cancelAnimationFrame;
+    w.requestAnimationFrame = (): number => 1;
+    w.cancelAnimationFrame = (): void => {};
+
+    const destroySpy = vi.fn();
+    const shaderSpy = vi.spyOn(ShaderBootstrap, "init").mockResolvedValue(undefined);
+    const factorySpy = vi.spyOn(RendererFactory, "create").mockResolvedValue({
+      type: RendererType.WEB_GL2,
+      postProcessing: new PostProcessingGroup(),
+      frameInfo: createFrameInfo(),
+      render: (): void => {},
+      setSize: (): void => {},
+      destroy: destroySpy,
+    } as unknown as Renderer);
+
+    try {
+      const app = new TestSmallWorldMachine();
+      await app.start();
+
+      expect(Number.isFinite(app.camera.aspect)).toBe(true);
+      expect(app.camera.aspect).toBeGreaterThan(0);
+
+      window.dispatchEvent(new Event("resize"));
+      expect(Number.isFinite(app.camera.aspect)).toBe(true);
+      expect(app.camera.aspect).toBeGreaterThan(0);
+
+      const interactionDestroySpy = vi.spyOn(app.interactionManager, "destroy");
+      app.destroy();
+      app.destroy();
+
+      expect(interactionDestroySpy).toHaveBeenCalledTimes(1);
+      expect(destroySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      shaderSpy.mockRestore();
+      factorySpy.mockRestore();
+      if (origRaf === undefined) delete w.requestAnimationFrame;
+      else w.requestAnimationFrame = origRaf;
+      if (origCancelRaf === undefined) delete w.cancelAnimationFrame;
+      else w.cancelAnimationFrame = origCancelRaf;
+    }
+  });
 });

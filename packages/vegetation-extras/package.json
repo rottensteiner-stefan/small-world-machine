@@ -1,6 +1,6 @@
 {
   "name": "@small-world-machine/vegetation-extras",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Vegetation building blocks for Small World Machine: wind field, ground cover (grass varieties, camera-centred rings), canopy coverage and foliage look presets.",
   "type": "module",
   "license": "MIT",

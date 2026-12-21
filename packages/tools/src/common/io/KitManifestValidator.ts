@@ -301,7 +301,20 @@ export async function validateKitManifest(source: IAssetSource): Promise<{
     };
   }
   const { dir, manifestPath } = found;
-  const parsed: unknown = await source.readJson(manifestPath);
+  let parsed: unknown;
+  try {
+    parsed = await source.readJson(manifestPath);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      report: {
+        valid: false,
+        issues: [error(`Failed to parse '${manifestPath}': ${message}`)],
+      },
+      manifest: null,
+      dir,
+    };
+  }
   const report = validateKitManifestStructure(parsed);
   if (!report.valid || !isRecord(parsed)) {
     return { report, manifest: isRecord(parsed) ? parsed : null, dir };

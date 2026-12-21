@@ -5,6 +5,7 @@ import { FrustumCuller } from "../../src/core/culling/FrustumCuller.js";
 import { Cube } from "../../src/geometry/index.js";
 import { StandardMaterial } from "../../src/core/materials/index.js";
 import { Matrix4, Vector3D } from "../../src/math/index.js";
+import { BoundingSphere } from "../../src/physix/index.js";
 
 function makeDrawable(name: string): Object3D {
   const obj = new Object3D(name);
@@ -33,7 +34,7 @@ describe("Scene._collectVisible: Hierarchical-Z occlusion gate", () => {
     const scene = new Scene();
     const frustumCulled = makeDrawable("FrustumCulled");
     frustumCulled.frustumCulled = true;
-    frustumCulled.bounds = { getBroadRadius: () => 1 } as never; // presence is what matters here
+    frustumCulled.bounds = new BoundingSphere(new Vector3D(), 1); // presence is what matters here
     frustumCulled.inFrustum = false;
     frustumCulled.occlusionCulled = false;
     scene.add(frustumCulled);
@@ -79,7 +80,7 @@ describe("Scene.lastFrustumVisibleObjects", () => {
     const invisible = makeDrawable("Invisible");
     invisible.isVisible = false;
     const frustumCulled = makeDrawable("FrustumCulled");
-    frustumCulled.bounds = { getBroadRadius: () => 1 } as never;
+    frustumCulled.bounds = new BoundingSphere(new Vector3D(), 1);
     frustumCulled.inFrustum = false;
     scene.add(invisible, frustumCulled);
 

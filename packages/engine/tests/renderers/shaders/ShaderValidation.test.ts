@@ -146,11 +146,12 @@ describe("ShaderValidation & Contract Suite", () => {
       expect(lightDefs).toBeDefined();
 
       const extractUboFields = (source: string): string[] => {
-        const match = source.match(/uniform\s+GlobalUniforms\s*\{([\s\S]*?)\};/);
+        const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+        const match = stripped.match(/uniform\s+GlobalUniforms\s*\{([\s\S]*?)\};/);
         if (!match || !match[1]) return [];
         return match[1]
           .split(";")
-          .map((line) => line.replace(/\/\/.*$/gm, "").trim())
+          .map((line) => line.trim())
           .filter((line) => line.length > 0);
       };
 
@@ -171,6 +172,25 @@ describe("ShaderValidation & Contract Suite", () => {
 
       for (const rawLine of lines) {
         const line = rawLine.trim();
+
+        if (line.startsWith("#if ")) {
+          // Conservative: keep #if branches active while tracking the frame so its #endif
+          // never pops an enclosing #ifdef/#ifndef frame.
+          const parentActive =
+            conditionStack.length === 0 || conditionStack[conditionStack.length - 1];
+          conditionStack.push(Boolean(parentActive));
+          continue;
+        }
+
+        if (line.startsWith("#elif ")) {
+          if (conditionStack.length > 0) {
+            conditionStack.pop();
+            const parentActive =
+              conditionStack.length === 0 || conditionStack[conditionStack.length - 1];
+            conditionStack.push(Boolean(parentActive));
+          }
+          continue;
+        }
 
         if (line.startsWith("#ifdef ")) {
           const flag = line.replace("#ifdef ", "").trim();
@@ -227,9 +247,9 @@ describe("ShaderValidation & Contract Suite", () => {
         const activeFlags = new Set<string>(instance.getRenderManifest().flags ?? []);
         const preprocessedFs = preprocessGlsl(fs, activeFlags);
 
-        // Count active sampler declarations: uniform (sampler2D|samplerCube|sampler2DShadow|usampler2D) name;
+        // Count active sampler declarations (including optional precision qualifier and array size).
         const samplerMatches = preprocessedFs.match(
-          /uniform\s+(sampler2D|samplerCube|sampler2DShadow|usampler2D|sampler2DArray)\s+([a-zA-Z0-9_]+)(\[\d+\])?;/g,
+          /uniform\s+(?:(?:lowp|mediump|highp)\s+)?(?:sampler2D|sampler3D|samplerCube|sampler2DShadow|samplerCubeShadow|usampler2D|isampler2D|sampler2DArray|sampler2DArrayShadow)\s+[a-zA-Z0-9_]+(?:\[\d+\])?\s*;/g,
         );
         let samplerCount = 0;
         if (samplerMatches) {
@@ -252,17 +272,23 @@ describe("ShaderValidation & Contract Suite", () => {
   describe("DepthPrePass Clip-Position Invariance (WGSL)", () => {
     it("marks @builtin(position) as @invariant in WGSL vertex Out structs so DepthPrePassGPU matches MainRenderPass", () => {
       const registry = testShaderRegistry;
+      let checked = 0;
       for (const { name, instance } of materials) {
         const wgslRef = instance.getShaderDefinition().sources.wgsl;
         if (!wgslRef) continue;
-        const wgsl = registry.assemble(wgslRef, "wgsl");
+        const wgsl = registry
+          .assemble(wgslRef, "wgsl")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/\/\/.*$/gm, "");
         const outStruct = wgsl.match(/struct\s+Out\s*\{([\s\S]*?)\}/);
         if (!outStruct) continue;
+        checked++;
         expect(
           outStruct[1],
           `${name} WGSL struct Out must declare @invariant on @builtin(position)`,
         ).toMatch(/@builtin\(position\)\s*@invariant\b|@invariant\s*@builtin\(position\)/);
       }
+      expect(checked).toBeGreaterThan(0);
     });
   });
 });

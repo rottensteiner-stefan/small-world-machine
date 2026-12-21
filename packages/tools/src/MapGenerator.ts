@@ -41,10 +41,21 @@ export class MapGenerator extends ForgeTool {
 
   /** Ends the window-level listeners when the tool's window is torn down. */
   private readonly _abortController = new AbortController();
+  private _disarmTimer: ReturnType<typeof setTimeout> | undefined;
+  private _exportTimer: ReturnType<typeof setTimeout> | undefined;
+  private _exportLabel: string | null = null;
 
   public override unmount(): void {
     super.unmount();
     this._abortController.abort();
+    if (this._disarmTimer !== undefined) {
+      clearTimeout(this._disarmTimer);
+      this._disarmTimer = undefined;
+    }
+    if (this._exportTimer !== undefined) {
+      clearTimeout(this._exportTimer);
+      this._exportTimer = undefined;
+    }
   }
 
   constructor(options: ForgeToolOptions = {}) {
@@ -288,10 +299,14 @@ export class MapGenerator extends ForgeTool {
       }
       const btn = this._container.querySelector("#mapgen-btn-export") as HTMLButtonElement;
       if (btn) {
-        const oldText = btn.textContent;
+        this._exportLabel ??= btn.textContent ?? "";
+        if (this._exportTimer !== undefined) {
+          clearTimeout(this._exportTimer);
+        }
         btn.textContent = "✓ In Zwischenablage kopiert!";
-        setTimeout(() => {
-          if (btn) btn.textContent = oldText;
+        this._exportTimer = setTimeout(() => {
+          btn.textContent = this._exportLabel;
+          this._exportTimer = undefined;
         }, 1500);
       }
     });
@@ -299,19 +314,18 @@ export class MapGenerator extends ForgeTool {
     // Clearing needs a second click within a few seconds instead of a blocking confirm() dialog
     // (which would also freeze the scene underneath a Forge window).
     const clearBtn = this._container.querySelector<HTMLButtonElement>("#mapgen-btn-clear");
-    let disarm: ReturnType<typeof setTimeout> | undefined;
     clearBtn?.addEventListener("click", () => {
-      if (undefined === disarm) {
+      if (undefined === this._disarmTimer) {
         const label = clearBtn.textContent;
         clearBtn.textContent = "Wirklich löschen? (nochmal klicken)";
-        disarm = setTimeout(() => {
+        this._disarmTimer = setTimeout(() => {
           clearBtn.textContent = label;
-          disarm = undefined;
+          this._disarmTimer = undefined;
         }, 3000);
         return;
       }
-      clearTimeout(disarm);
-      disarm = undefined;
+      clearTimeout(this._disarmTimer);
+      this._disarmTimer = undefined;
       clearBtn.textContent = "Clear Map";
       this._initGrid();
       this._render();
@@ -320,8 +334,12 @@ export class MapGenerator extends ForgeTool {
     this._container.querySelector("#mapgen-btn-resize")?.addEventListener("click", () => {
       const w = parseInt(this._inputW.value, 10);
       const h = parseInt(this._inputH.value, 10);
-      if (w > 0 && h > 0) {
-        this._resizeGrid(w, h);
+      if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+        const clampedW = Math.min(w, 256);
+        const clampedH = Math.min(h, 256);
+        this._inputW.value = clampedW.toString();
+        this._inputH.value = clampedH.toString();
+        this._resizeGrid(clampedW, clampedH);
       }
     });
 
@@ -345,6 +363,7 @@ export class MapGenerator extends ForgeTool {
 
   private _onPointerMove(e: MouseEvent): void {
     const rect = this._canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const scaleX = this._canvas.width / rect.width;
     const scaleY = this._canvas.height / rect.height;
 
@@ -370,6 +389,7 @@ export class MapGenerator extends ForgeTool {
 
   private _paint(e: MouseEvent): void {
     const rect = this._canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const scaleX = this._canvas.width / rect.width;
     const scaleY = this._canvas.height / rect.height;
 
@@ -601,6 +621,15 @@ export class MapGenerator extends ForgeTool {
   }
 
   public dispose(): void {
+    this._abortController.abort();
+    if (this._disarmTimer !== undefined) {
+      clearTimeout(this._disarmTimer);
+      this._disarmTimer = undefined;
+    }
+    if (this._exportTimer !== undefined) {
+      clearTimeout(this._exportTimer);
+      this._exportTimer = undefined;
+    }
     this._dropzone?.dispose();
   }
 }

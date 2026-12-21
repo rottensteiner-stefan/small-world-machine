@@ -60,11 +60,12 @@ describe("core/sprite cropRgba", () => {
     expect(Array.from(coreOut.data.subarray(0, 4))).toEqual([255, 0, 0, 255]);
   });
 
-  it("is deterministic: equal input yields equal output", () => {
+  it("is deterministic: equal input yields equal output and rejects NaN geometry", () => {
     const src = fixture(5, 5, [10, 20, 30, 200]);
     const a = cropRgba(src, 1, 1, 3, 3);
     const b = cropRgba(src, 1, 1, 3, 3);
     expect(Array.from(a.data)).toEqual(Array.from(b.data));
+    expect(() => cropRgba(src, Number.NaN, 0, 2, 2)).toThrow(/finite/);
   });
 });
 
@@ -115,11 +116,15 @@ describe("core/sprite flipRgba", () => {
 
   it("flips vertically deterministically", () => {
     const src = fixture(2, 3, [5, 6, 7, 255]);
-    const h = flipRgba(src, false, true);
-    const h2 = flipRgba(src, false, true);
-    expect(Array.from(h.data)).toEqual(Array.from(h2.data));
-    expect(h.width).toBe(2);
-    expect(h.height).toBe(3);
+    setRgba(src, 1, 0, [255, 0, 0, 255]);
+    const v = flipRgba(src, false, true);
+    const v2 = flipRgba(src, false, true);
+    expect(Array.from(v.data)).toEqual(Array.from(v2.data));
+    expect(v.width).toBe(2);
+    expect(v.height).toBe(3);
+    // (1,0) moves to bottom-right (1,2) and original (1,0) is restored to fill
+    expect(v.data[(2 * 2 + 1) * 4]).toBe(255);
+    expect(v.data[(0 * 2 + 1) * 4]).toBe(5);
   });
 });
 
@@ -134,6 +139,17 @@ describe("core/sprite padToPowerOfTwoRgba", () => {
     expect(coreOut.width).toBe(64);
     expect(coreOut.height).toBe(128);
     expect(Array.from(coreOut.data)).toEqual(Array.from(legacyOut.data));
+    // Centered offset: (64-50)/2 = 7, (128-70)/2 = 29
+    expect(coreOut.data[(29 * 64 + 7) * 4 + 3]).toBe(255);
+    expect(coreOut.data[(29 * 64 + 6) * 4 + 3]).toBe(0);
+    expect(coreOut.data[(28 * 64 + 7) * 4 + 3]).toBe(0);
+  });
+
+  it("handles zero-size images safely without hanging", () => {
+    const out = padToPowerOfTwoRgba({ width: 0, height: 0, data: new Uint8ClampedArray(0) });
+    expect(out.width).toBe(1);
+    expect(out.height).toBe(1);
+    expect(out.data.length).toBe(4);
   });
 
   it("keeps an already-power-of-two image untouched (copy)", () => {
@@ -161,7 +177,29 @@ describe("core/sprite detectSpriteBoundsRgba", () => {
 
     expect(coreOut.length).toBe(1);
     expect(coreOut).toEqual(legacyOut);
-    expect(coreOut[0]).toEqual({ x: 0, y: 0, w: 12, h: 14 });
+    expect(coreOut[0]).toEqual({ x: 0, y: 0, w: 11, h: 13 });
+  });
+
+  it("handles unclipped interior padding and right/bottom-edge clipping accurately", () => {
+    const interior = fixture(20, 20, [0, 0, 0, 0]);
+    for (let y = 5; y <= 12; y++) {
+      for (let x = 5; x <= 12; x++) {
+        setRgba(interior, x, y, [255, 255, 255, 255]);
+      }
+    }
+    expect(detectSpriteBoundsRgba(interior, { minWidth: 8, minHeight: 8, padding: 2 })).toEqual([
+      { x: 3, y: 3, w: 12, h: 12 },
+    ]);
+
+    const edge = fixture(16, 16, [0, 0, 0, 0]);
+    for (let y = 7; y <= 14; y++) {
+      for (let x = 7; x <= 14; x++) {
+        setRgba(edge, x, y, [255, 255, 255, 255]);
+      }
+    }
+    expect(detectSpriteBoundsRgba(edge, { minWidth: 8, minHeight: 8, padding: 3 })).toEqual([
+      { x: 4, y: 4, w: 12, h: 12 },
+    ]);
   });
 
   it("is deterministic and filters sprites below the minimum size", () => {

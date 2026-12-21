@@ -31,8 +31,14 @@ export function mirrorRgba(src: RgbaImage, horizontal = true, vertical = false):
 export function panRgba(src: RgbaImage, dx: number, dy: number): RgbaImage {
   const w = src.width;
   const h = src.height;
-  const ox = ((dx % w) + w) % w;
-  const oy = ((dy % h) + h) % h;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    throw new Error(`panRgba: dx and dy must be finite numbers, got (${dx}, ${dy})`);
+  }
+  if (w === 0 || h === 0) {
+    return { width: w, height: h, data: new Uint8ClampedArray(0) };
+  }
+  const ox = ((Math.trunc(dx) % w) + w) % w;
+  const oy = ((Math.trunc(dy) % h) + h) % h;
   const out = new Uint8ClampedArray(w * h * 4);
   const sData = src.data;
 

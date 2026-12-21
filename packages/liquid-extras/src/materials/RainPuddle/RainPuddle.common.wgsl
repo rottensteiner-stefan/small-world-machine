@@ -52,7 +52,7 @@ fn rpOmega(k: f32, depth: f32, sigmaRho: f32) -> f32 {
 // Drops the d(tanh)/dk term: at the visible ripple wavenumbers (k*depth >~ 1) it changes c_g by a
 // few percent, not worth the extra work per iteration.
 fn rpGroupVelocity(k: f32, depth: f32, sigmaRho: f32) -> f32 {
-    return (RP_G + 3.0 * sigmaRho * k * k) * tanh(k * depth) / (2.0 * rpOmega(k, depth, sigmaRho));
+    return (RP_G + 3.0 * sigmaRho * k * k) * tanh(k * depth) / max(2.0 * rpOmega(k, depth, sigmaRho), 1.0e-6);
 }
 
 // Stationary phase: the wavenumber seen at radius r and age t is the one whose group velocity is r/t.
@@ -90,14 +90,15 @@ fn rpRipple(r: f32, age: f32, dropDiameter: f32, strength: f32, depth: f32, foot
 // instead of aliasing.
 const RP_CROWN_LIFE: f32 = 0.12;
 fn rpCrown(r: f32, age: f32, diameter: f32, strength: f32, footprint: f32) -> vec2f {
-    let craterRadius = 1.5 * diameter;
+    let dSafe = max(diameter, 1.0e-5);
+    let craterRadius = 1.5 * dSafe;
     let t = age / RP_CROWN_LIFE;
     let alive = step(0.0, age) * (1.0 - smoothstep(0.55, 1.0, t));
     let rimRadius = craterRadius * (1.0 + 1.4 * clamp(t, 0.0, 1.0));
     let x = (r - rimRadius) / (0.45 * craterRadius);
     let rim = exp(-x * x);
     let jetWindow = smoothstep(0.1, 0.25, t) * (1.0 - smoothstep(0.6, 1.0, t));
-    let jetR = r / (0.5 * diameter);
+    let jetR = r / (0.5 * dSafe);
     let jet = exp(-jetR * jetR) * jetWindow;
     let size = clamp(2.0 * craterRadius / max(footprint, 1.0e-5), 0.0, 1.0);
     return strength * vec2f(-2.4 * x * rim * alive * size * size, (0.8 * rim * alive + jet) * size);
@@ -169,17 +170,19 @@ fn rpWaterDepthMm(p: vec2f, asphaltLuma: f32, pud0: vec4f, pud1: vec4f, pud2: ve
 
 fn rpFresnelDielectric(cosI: f32, ior: f32) -> f32 {
     let c = clamp(cosI, 0.0, 1.0);
-    let sinT2 = (1.0 - c * c) / (ior * ior);
+    let eta = max(ior, 1.0e-3);
+    let sinT2 = (1.0 - c * c) / (eta * eta);
     let cosT = sqrt(max(1.0 - sinT2, 0.0));
-    let rs = (c - ior * cosT) / (c + ior * cosT);
-    let rp = (ior * c - cosT) / (ior * c + cosT);
+    let rs = (c - eta * cosT) / (c + eta * cosT);
+    let rp = (eta * c - cosT) / (eta * c + cosT);
     return 0.5 * (rs * rs + rp * rp);
 }
 
 // Beer-Lambert through the liquid column down to the ground and back up: path ~ 2*depth/cos(theta_t).
 fn rpColumnTransmission(cosI: f32, ior: f32, depthMm: f32, absorptionPerMm: vec3f) -> vec3f {
     let c = clamp(cosI, 0.0, 1.0);
-    let cosT = sqrt(max(1.0 - (1.0 - c * c) / (ior * ior), 0.0025));
+    let eta = max(ior, 1.0e-3);
+    let cosT = sqrt(max(1.0 - (1.0 - c * c) / (eta * eta), 0.0025));
     return exp(-absorptionPerMm * (2.0 * max(depthMm, 0.0) / cosT));
 }
 

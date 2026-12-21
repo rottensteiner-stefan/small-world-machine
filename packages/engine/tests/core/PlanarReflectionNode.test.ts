@@ -152,17 +152,28 @@ describe("PlanarReflectionNode", () => {
       const reflectionNode = new PlanarReflectionNode("Mirror", 512, 512);
       reflectionNode.updateMatrixWorld();
 
+      const visibleMirror = new Object3D("VisibleMirror");
+      visibleMirror.isVisible = true;
       const alreadyHidden = new Object3D("AlreadyHidden");
       alreadyHidden.isVisible = false;
-      reflectionNode.excludedObjects.push(alreadyHidden);
+      reflectionNode.excludedObjects.push(visibleMirror, alreadyHidden);
 
       const mainCamera = new Camera(new PerspectiveProjection());
       mainCamera.position.set(0, 5, 10);
       const scene = new Scene();
       const renderer = new MockRenderer();
+      let visibleDuringRender: boolean | undefined;
+      let hiddenDuringRender: boolean | undefined;
+      renderer.onRender = (): void => {
+        visibleDuringRender = visibleMirror.isVisible;
+        hiddenDuringRender = alreadyHidden.isVisible;
+      };
 
       reflectionNode.updateReflection(scene, mainCamera, renderer as unknown as Renderer);
 
+      expect(visibleDuringRender).toBe(false);
+      expect(hiddenDuringRender).toBe(false);
+      expect(visibleMirror.isVisible).toBe(true);
       expect(alreadyHidden.isVisible).toBe(false);
     });
 
@@ -405,6 +416,7 @@ describe("PlanarReflectionNode oblique clipping", () => {
     it("rounds fractional sizes and never produces a zero-width target", () => {
       const node = new PlanarReflectionNode({ width: 400, height: 3, resolutionScale: 0.5 });
       expect(node.renderTarget.width).toBe(200);
+      expect(node.renderTarget.height).toBe(2);
       const tiny = new PlanarReflectionNode({ width: 1, height: 1, resolutionScale: 0.5 });
       expect(tiny.renderTarget.width).toBe(1);
       expect(tiny.renderTarget.height).toBe(1);

@@ -110,17 +110,36 @@ export class GroundCover {
   constructor(options: GroundCoverOptions = {}) {
     const radius = options.radius ?? DEFAULT_RADIUS;
     const cellSize = options.cellSize ?? DEFAULT_CELL_SIZE;
-    const bladesPerTile = Math.max(1, Math.floor(options.bladesPerTile ?? DEFAULT_BLADES_PER_TILE));
+    if (!(cellSize > 0) || !Number.isFinite(cellSize)) {
+      throw new Error(`[GroundCover] cellSize must be finite and > 0 (got ${cellSize}).`);
+    }
+    if (!Number.isFinite(radius)) {
+      throw new Error(`[GroundCover] radius must be finite (got ${radius}).`);
+    }
+    const rawBlades = options.bladesPerTile ?? DEFAULT_BLADES_PER_TILE;
+    const bladesPerTile = Number.isFinite(rawBlades)
+      ? Math.max(1, Math.floor(rawBlades))
+      : DEFAULT_BLADES_PER_TILE;
     this.radius = Math.max(cellSize * 2, radius);
     this.cellSize = cellSize;
-    this.seed = Math.floor(options.seed ?? DEFAULT_SEED);
+    const rawSeed = options.seed ?? DEFAULT_SEED;
+    this.seed = Number.isFinite(rawSeed) ? Math.floor(rawSeed) : DEFAULT_SEED;
     this.bladesPerTile = bladesPerTile;
     const grid = Math.max(1, Math.ceil(Math.sqrt(bladesPerTile)));
     this.slotsPerTile = grid * grid;
     this._baseSlotCoverage = bladesPerTile / this.slotsPerTile;
-    this._fullDensityRadius = Math.max(0, options.fullDensityRadius ?? DEFAULT_FULL_DENSITY_RADIUS);
-    this._minDensity = Math.min(1, Math.max(0.05, options.minDensity ?? DEFAULT_MIN_DENSITY));
-    this._cameraClearRadius = Math.max(0, options.cameraClearRadius ?? DEFAULT_CAMERA_CLEAR_RADIUS);
+    const rawFullR = options.fullDensityRadius ?? DEFAULT_FULL_DENSITY_RADIUS;
+    this._fullDensityRadius = Number.isFinite(rawFullR)
+      ? Math.max(0, rawFullR)
+      : DEFAULT_FULL_DENSITY_RADIUS;
+    const rawMinD = options.minDensity ?? DEFAULT_MIN_DENSITY;
+    this._minDensity = Number.isFinite(rawMinD)
+      ? Math.min(1, Math.max(0.05, rawMinD))
+      : DEFAULT_MIN_DENSITY;
+    const rawClearR = options.cameraClearRadius ?? DEFAULT_CAMERA_CLEAR_RADIUS;
+    this._cameraClearRadius = Number.isFinite(rawClearR)
+      ? Math.max(0, rawClearR)
+      : DEFAULT_CAMERA_CLEAR_RADIUS;
     const scale = options.scaleRange ?? DEFAULT_SCALE_RANGE;
     this._scaleMin = scale[0];
     this._scaleSpan = Math.max(0, scale[1] - scale[0]);

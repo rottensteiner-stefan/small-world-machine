@@ -160,14 +160,28 @@ describe("ASTC weight-stream permutation (K02, raw wire oracle)", () => {
   const rawWeight = (block: Uint8Array, idx: number, bits: number): number =>
     getBits(block, 128 - (idx + 1) * bits, bits);
 
+  const sampleWeights = (
+    count: number,
+    bits: number,
+    salt: number,
+    dualPlane = false,
+  ): number[] => {
+    const mask = (1 << bits) - 1;
+    const rowShift = dualPlane ? 3 : 2;
+    const out = new Array<number>(count);
+    for (let i = 0; i < count; i++) out[i] = (i * 3 + salt + (i >> rowShift)) & mask;
+    return out;
+  };
+
   it("single-plane blocks: output slot g carries the raw bits of input slot flip(g)", () => {
     const seeds = [0, 1, 17, 42, 300, 999, 1023];
     for (const numParts of [1, 2, 3, 4]) {
       for (const seed of seeds) {
         for (const weightRange of [0, 2]) {
-          const b = buildAstc({ numParts, seed, dualPlane: false, weightRange });
-          const m = mirrorCompressedPlane(b, 4, 4, ASTC);
           const bits = ASTC_BISE_RANGE_TABLE[weightRange]![0]!;
+          const weights = sampleWeights(16, bits, seed + numParts);
+          const b = buildAstc({ numParts, seed, dualPlane: false, weightRange, weights });
+          const m = mirrorCompressedPlane(b, 4, 4, ASTC);
           for (let g = 0; g < 16; g++) {
             expect(rawWeight(m, g, bits)).toBe(rawWeight(b, FLIP[g]!, bits));
           }
@@ -179,7 +193,8 @@ describe("ASTC weight-stream permutation (K02, raw wire oracle)", () => {
   it("dual-plane blocks: both planes follow flip(g) independently", () => {
     for (const numParts of [1, 2, 3]) {
       for (const seed of [0, 7, 555]) {
-        const b = buildAstc({ numParts, seed, dualPlane: true, weightRange: 2 });
+        const weights = sampleWeights(32, 2, seed + numParts);
+        const b = buildAstc({ numParts, seed, dualPlane: true, weightRange: 2, weights });
         const m = mirrorCompressedPlane(b, 4, 4, ASTC);
         for (let g = 0; g < 16; g++) {
           for (let plane = 0; plane < 2; plane++) {
@@ -207,14 +222,29 @@ describe("ASTC weight-stream permutation (K02, raw wire oracle)", () => {
 });
 
 describe("ASTC surgical-patch structure (K02)", () => {
+  const sampleWeights = (
+    count: number,
+    bits: number,
+    salt: number,
+    dualPlane = false,
+  ): number[] => {
+    const mask = (1 << bits) - 1;
+    const rowShift = dualPlane ? 3 : 2;
+    const out = new Array<number>(count);
+    for (let i = 0; i < count; i++) out[i] = (i * 3 + salt + (i >> rowShift)) & mask;
+    return out;
+  };
+
   it("single-partition blocks change only the weight region; mirror is byte-involutive", () => {
     for (const dualPlane of [false, true]) {
       for (const weightRange of [0, 2]) {
-        const b = buildAstc({ numParts: 1, seed: 0, dualPlane, weightRange });
-        const m = mirrorCompressedPlane(b, 4, 4, ASTC);
-        const cfg = parseAstcConfig(b, 0);
         const bits = ASTC_BISE_RANGE_TABLE[weightRange]![0]!;
         const total = (dualPlane ? 2 : 1) * 16;
+        const weights = sampleWeights(total, bits, 5, dualPlane);
+        const b = buildAstc({ numParts: 1, seed: 0, dualPlane, weightRange, weights });
+        const m = mirrorCompressedPlane(b, 4, 4, ASTC);
+        // Non-trivial weights must actually change the encoded bytes under mirror.
+        expect(Buffer.from(m).equals(Buffer.from(b))).toBe(false);
         const weightStartBit = 128 - total * bits;
         for (let bit = 0; bit < 128; bit++) {
           const insideWeight = bit >= weightStartBit;
@@ -224,7 +254,6 @@ describe("ASTC surgical-patch structure (K02)", () => {
             );
           }
         }
-        void cfg;
         const m2 = mirrorCompressedPlane(m, 4, 4, ASTC);
         expect(Buffer.from(m2).equals(Buffer.from(b))).toBe(true);
       }
@@ -234,7 +263,8 @@ describe("ASTC surgical-patch structure (K02)", () => {
   it("multi-partition blocks change only weight bits and the 10-bit seed field", () => {
     for (const numParts of [2, 3, 4]) {
       for (const seed of [0, 7, 42, 300, 999]) {
-        const b = buildAstc({ numParts, seed, dualPlane: false, weightRange: 2 });
+        const weights = sampleWeights(16, 2, seed + numParts);
+        const b = buildAstc({ numParts, seed, dualPlane: false, weightRange: 2, weights });
         const m = mirrorCompressedPlane(b, 4, 4, ASTC);
         const bits = 2;
         const weightStartBit = 128 - 16 * bits;
@@ -252,7 +282,8 @@ describe("ASTC surgical-patch structure (K02)", () => {
   it("mirror output parses with the same config as the input", () => {
     for (const numParts of [1, 2, 3, 4]) {
       for (const seed of [0, 42, 555]) {
-        const b = buildAstc({ numParts, seed, dualPlane: false, weightRange: 2 });
+        const weights = sampleWeights(16, 2, seed + numParts);
+        const b = buildAstc({ numParts, seed, dualPlane: false, weightRange: 2, weights });
         const m = mirrorCompressedPlane(b, 4, 4, ASTC);
         const cb = parseAstcConfig(b, 0);
         const cm = parseAstcConfig(m, 0);

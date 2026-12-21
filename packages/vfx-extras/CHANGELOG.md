@@ -3,6 +3,11 @@
 All notable changes to this package will be documented in this file.
 This package adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-22
+
+- **Fixed:** Prevented NaN propagation and zero-distance/zero-denominator division across `AccretionDiskEmitter`, `ParticleLightPool`, `ParticleMeshRenderer`, `ParticleTrailRenderer`, `GPUParticleSystem`, `SubEmitter`, `ColorRamp`, `StatelessParticleGeometry`, and particle affectors (`FadeOutZone`, `PointAttractor`, `ThermalCooling`, `Turbulence`).
+- **Fixed:** Hardened `Fire` and `Smoke` fragment shaders across GLSL, GLSL100, and WGSL along with `FireLightBudget` clamping.
+
 ## [0.3.0] - 2026-12-20
 
 - **Added:** Zero-state, zero-CPU-loop analytical ballistic GPU particle pipeline (`StatelessParticleMaterial`, `buildStatelessParticleGeometry`, `buildPerimeterBurstSpecs`, `evaluateStatelessParticle`) running across WebGL1, WebGL2, and WebGPU.

@@ -97,10 +97,9 @@ export class ParticleMeshRenderer {
       options.billboard === undefined || options.billboard === "none"
         ? undefined
         : options.billboard;
-    this._stretchFactor = Math.max(
-      0,
-      options.stretchFactor ?? (this._billboard === "velocityStretched" ? 0.15 : 0),
-    );
+    const rawStretch =
+      options.stretchFactor ?? (this._billboard === "velocityStretched" ? 0.15 : 0);
+    this._stretchFactor = Number.isFinite(rawStretch) ? Math.max(0, rawStretch) : 0;
     if (this._enableColorBuffer) {
       this.mesh.initInstanceData(4); // r, g, b, a
       // The instance-data buffer carries RGBA color here, so the renderers compile an instance-color
@@ -137,7 +136,8 @@ export class ParticleMeshRenderer {
     for (let i = 0; i < capacity; i++) {
       if (arrays.aliveFlags[i] !== 1) continue;
       const alpha = arrays.alphas[i]!;
-      if (alpha <= 0.001) continue;
+      // Negated comparison also rejects NaN alphas so they cannot poison instance buffers.
+      if (!(alpha > 0.001)) continue;
 
       const offset16 = liveCount * 16;
       const o = i * 3;

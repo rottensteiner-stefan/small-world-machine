@@ -18,6 +18,7 @@ describe("ZipAssetSource & ZipAssetSink Roundtrip", () => {
 
     const files = await source.list();
     expect(files.sort()).toEqual(["data/binary.bin", "kit.json", "props/test.txt"]);
+    expect(await source.list("*.txt")).toEqual(["props/test.txt"]);
 
     expect(await source.has("kit.json")).toBe(true);
     expect(await source.has("nonexistent.gltf")).toBe(false);
@@ -32,9 +33,9 @@ describe("ZipAssetSource & ZipAssetSink Roundtrip", () => {
     const binary = await source.read("data/binary.bin");
     expect(Array.from(binary)).toEqual([1, 2, 3, 4, 5]);
 
-    // Test virtual fetch handler
+    // Test virtual fetch handler (including query/hash stripping)
     const virtualFetch = source.toFetch("sw-asset://test-source/");
-    const resp = await virtualFetch("sw-asset://test-source/kit.json");
+    const resp = await virtualFetch("sw-asset://test-source/kit.json?v=1#frag");
     expect(resp.status).toBe(200);
     expect(resp.headers.get("Content-Type")).toBe("application/json");
     const json = await resp.json();
@@ -42,5 +43,8 @@ describe("ZipAssetSource & ZipAssetSink Roundtrip", () => {
 
     const notFoundResp = await virtualFetch("sw-asset://test-source/unknown.png");
     expect(notFoundResp.status).toBe(404);
+
+    source.dispose();
+    expect(await source.list()).toEqual([]);
   });
 });

@@ -191,12 +191,15 @@ describe("Scene.update behavior lifecycle", () => {
 
     scene.update(1 / 60);
     expect(adder.calls).toBe(1);
-    const added = obj.behaviors.find((b) => b instanceof CountingBehavior && b !== undefined);
+    const added = obj.behaviors.find((b) => b instanceof CountingBehavior);
     expect(added).toBeDefined();
     expect(added!.target).toBe(obj);
+    const addedCounter = added as CountingBehavior;
+    const callsAfterAttach = addedCounter.calls;
     // No crash, and the new behavior is updated on the next frame like any other.
     scene.update(1 / 60);
     expect(obj.behaviors.length).toBe(2);
+    expect(addedCounter.calls).toBe(callsAfterAttach + 1);
   });
 });
 
@@ -254,6 +257,7 @@ describe("Scene.updateDynamicOctree fat-AABB hysteresis", () => {
       initialHits,
     );
     expect(initialHits.length).toBeGreaterThanOrEqual(10);
+    expect(initialHits.every((h) => !h.isStatic)).toBe(true);
 
     // Track calls to Octree.insert during stationary frames
     const insertSpy = vi.spyOn(scene.dynamicOctree!, "insert");
@@ -270,7 +274,37 @@ describe("Scene.updateDynamicOctree fat-AABB hysteresis", () => {
     scene.update(1 / 60);
 
     // Only the moved object is reinserted
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(insertSpy).toHaveBeenCalledTimes(1);
     expect(removeSpy).toHaveBeenCalledWith(dynamicObjects[0]);
     expect(insertSpy).toHaveBeenCalledWith(dynamicObjects[0]);
+  });
+
+  it("evicts a dynamic object from dynamicOctree when it loses geometry or becomes non-collidable", () => {
+    const scene = new Scene();
+    scene.initOctrees(new BoundingBox(new Vector3D(-50, -50, -50), new Vector3D(50, 50, 50)));
+    const cubeGeo = new Cube({ size: 1 }).getGeometryData();
+
+    const a = new Object3D("a");
+    a.geometry = cubeGeo;
+    const b = new Object3D("b");
+    b.geometry = cubeGeo;
+    scene.add(a, b);
+    scene.update(1 / 60);
+
+    const queryBox = new BoundingBox(new Vector3D(-2, -2, -2), new Vector3D(2, 2, 2));
+    const initialHits: Object3D[] = [];
+    scene.dynamicOctree!.queryVolume(queryBox, initialHits);
+    expect(initialHits).toContain(a);
+    expect(initialHits).toContain(b);
+
+    a.geometry = undefined;
+    b.isCollidable = false;
+    scene.update(1 / 60);
+
+    const afterHits: Object3D[] = [];
+    scene.dynamicOctree!.queryVolume(queryBox, afterHits);
+    expect(afterHits).not.toContain(a);
+    expect(afterHits).not.toContain(b);
   });
 });

@@ -151,13 +151,13 @@ function parseMaterialArgs(rawArgs: readonly string[]): ParsedMaterialArgs | str
       overrides.normalFormat = val;
     } else if (arg.startsWith("--no-")) {
       const flag = arg.slice(5);
-      const key = BOOLEAN_FLAGS[flag];
+      const key = Object.hasOwn(BOOLEAN_FLAGS, flag) ? BOOLEAN_FLAGS[flag] : undefined;
       if (key === undefined) return `unknown option ${arg}`;
       overrides[key] = false;
     } else if (arg.startsWith("--")) {
       const flag = arg.slice(2);
-      const numKey = NUMERIC_FLAGS[flag];
-      const boolKey = BOOLEAN_FLAGS[flag];
+      const numKey = Object.hasOwn(NUMERIC_FLAGS, flag) ? NUMERIC_FLAGS[flag] : undefined;
+      const boolKey = Object.hasOwn(BOOLEAN_FLAGS, flag) ? BOOLEAN_FLAGS[flag] : undefined;
       if (numKey !== undefined) {
         const raw = args[++i];
         if (raw === undefined) return `${arg} needs a value`;
@@ -177,6 +177,8 @@ function parseMaterialArgs(rawArgs: readonly string[]): ParsedMaterialArgs | str
       } else {
         return `unknown option ${arg}`;
       }
+    } else if (arg.startsWith("-")) {
+      return `unknown option ${arg}`;
     } else if (input === undefined) {
       input = arg;
     } else if (outDir === undefined) {

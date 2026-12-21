@@ -45,7 +45,7 @@ struct DynUniforms {
     singularityPos: vec4f, // [screenPosX, screenPosY, screenPosZ, eventHorizonRadius]
     lensingParams: vec4f, // [strength, spaghettification, relativisticBeaming, ringGlowIntensity]
     flashParams: vec4f, // [color.r, color.g, color.b, intensity]
-    shaftsParams: vec4f, // [intensity, density, 0, 0]
+    shaftsParams: vec4f, // [intensity, density, lutIntensity, lutSize]
     shaftsColor: vec4f, // [r, g, b, 1.0] RESERVED: unread (tint is baked into the shafts texture by the raymarch); kept for layout stability
 }
 @group(0) @binding(2) var<uniform> dyn: DynUniforms;

@@ -21,6 +21,9 @@ beforeAll(async () => {
  * would not exist in the flat-color branch. The glsl300/glsl100 variants are verified structurally
  * here and compile-tested by the production showcase gate (real GLSL preprocessor).
  */
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
 describe("USE_UNLIT shader variant", () => {
   const wgslDef = (): string => new StandardMaterial().getShaderDefinition().sources.wgsl!;
 
@@ -30,13 +33,15 @@ describe("USE_UNLIT shader variant", () => {
         reg.assemble(wgslDef(), "wgsl"),
         useUnlit ? ["USE_UNLIT"] : [],
       );
-      expect(out).not.toMatch(/^\s*#(ifdef|ifndef|else|endif)\b/gm);
+      expect(out).not.toMatch(/^\s*#(if|elif|ifdef|ifndef|else|endif)\b/gm);
     }
   });
 
   it("keeps the WGSL unlit variant disjoint from the lighting/transmission code", () => {
-    const lit = preprocessConditionals(reg.assemble(wgslDef(), "wgsl"), []);
-    const unlit = preprocessConditionals(reg.assemble(wgslDef(), "wgsl"), ["USE_UNLIT"]);
+    const lit = stripComments(preprocessConditionals(reg.assemble(wgslDef(), "wgsl"), []));
+    const unlit = stripComments(
+      preprocessConditionals(reg.assemble(wgslDef(), "wgsl"), ["USE_UNLIT"]),
+    );
     expect(lit).toContain("var color = ambient + Lo;");
     expect(unlit).toContain("var color = albedo;");
     // The transmission block is moved into the lit `#else`; excluding it under USE_UNLIT removes
@@ -46,9 +51,17 @@ describe("USE_UNLIT shader variant", () => {
   });
 
   it("guards the glsl300 fragment with a well-formed USE_UNLIT flat-color branch", () => {
-    const src = new StandardMaterial().getShaderDefinition().sources.glsl300!.fs;
-    expect(src).toContain("#ifdef USE_UNLIT");
-    expect(src).toContain("#else\n    [LIGHT_CALC_PBR]");
+    const src = stripComments(new StandardMaterial().getShaderDefinition().sources.glsl300!.fs);
+    const ifIdx = src.indexOf("#ifdef USE_UNLIT");
+    const elseIdx = src.indexOf("#else\n    [LIGHT_CALC_PBR]", ifIdx);
+    const endIdx = src.indexOf("#endif", elseIdx);
+    expect(ifIdx).toBeGreaterThan(-1);
+    expect(elseIdx).toBeGreaterThan(ifIdx);
+    expect(endIdx).toBeGreaterThan(elseIdx);
+    const unlitBranch = src.slice(ifIdx, elseIdx);
+    expect(unlitBranch).toContain("vec3 color = albedo * u_exposure;");
+    expect(unlitBranch).toContain("color = forwardToneMap(color);");
+    expect(unlitBranch).toContain("linearToSRGB(color)");
     // A02: the planar-reflection blend moved OUT of this material into the LIGHT_CALC_PBR chunk
     // (whose USE_REFLECTION_MAP block references chunk-local V/F0). The chunk sits inside the lit
     // `#else` branch, so the flat-color variant can no longer reach the blend -- assert both sides:
@@ -59,18 +72,25 @@ describe("USE_UNLIT shader variant", () => {
     expect(src).toContain("uniform float u_useReflectionMap;");
     const chunk = reg.getChunk("LIGHT_CALC_PBR", "glsl300");
     expect(chunk).toBeDefined();
-    expect(chunk).toContain("#ifdef USE_REFLECTION_MAP");
-    expect(chunk).toContain("if (u_useReflectionMap > 0.5)");
-    expect(src).toContain("vec3 color = albedo * u_exposure;");
+    const chunkCode = stripComments(chunk!);
+    expect(chunkCode).toContain("#ifdef USE_REFLECTION_MAP");
+    expect(chunkCode).toContain("if (u_useReflectionMap > 0.5)");
   });
 
   it("guards the glsl100 fragment with a well-formed USE_UNLIT flat-color branch", () => {
-    const src = new StandardMaterial().getShaderDefinition().sources.glsl100!.fs;
-    expect(src).toContain("#ifdef USE_UNLIT");
-    expect(src).toContain("#else\n    [LIGHT_CALC_PBR]");
-    // WebGL1 has no post-processing pass: the unlit branch applies the tier's hardcoded
-    // forward-path contract (Reinhard + sRGB encode) exactly like the lit chunk.
-    expect(src).toContain("color = linearToSRGB(color);");
-    expect(src).toContain("gl_FragColor = vec4(color, u_color.a * texColor.a);");
+    const src = stripComments(new StandardMaterial().getShaderDefinition().sources.glsl100!.fs);
+    const ifIdx = src.indexOf("#ifdef USE_UNLIT");
+    const elseIdx = src.indexOf("#else\n    [LIGHT_CALC_PBR]", ifIdx);
+    const endIdx = src.indexOf("#endif", elseIdx);
+    expect(ifIdx).toBeGreaterThan(-1);
+    expect(elseIdx).toBeGreaterThan(ifIdx);
+    expect(endIdx).toBeGreaterThan(elseIdx);
+    // WebGL1 has no post-processing pass: the unlit branch applies the forward-path contract
+    // (exposure + forwardToneMap + sRGB encode) exactly like the lit chunk.
+    const unlitBranch = src.slice(ifIdx, elseIdx);
+    expect(unlitBranch).toContain("color *= u_exposure;");
+    expect(unlitBranch).toContain("color = forwardToneMap(color);");
+    expect(unlitBranch).toContain("color = linearToSRGB(color);");
+    expect(unlitBranch).toContain("gl_FragColor = vec4(color, u_color.a * texColor.a);");
   });
 });

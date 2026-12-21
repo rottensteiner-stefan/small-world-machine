@@ -3,6 +3,11 @@
 All notable changes to this package will be documented in this file.
 This package adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-22
+
+- **Fixed:** Rejected invalid ETC1-to-ETC2_RGBA8 block coercion and incomplete/multi-base KTX2 RGBA8 mip chains in `BasisTranscoder`, and added buffer-view bounds validation in `KhrTextureBasisu` and `KhrDracoMeshCompression`.
+- **Fixed:** Restored `detectBestBlockFormat({ gl })` detection when `tier` is omitted, fixed majority-block selection and weight bit-width validation in `compressedAstcMirror`/`compressedBc7Mirror`, and hardened `DracoDecoder`/`DracoWasmDecoder` input validation.
+
 ## [0.1.1] - 2026-11-22
 
 - **Added:** Tier-aware and device-aware block-compression format selection (`BlockFormatCapabilities`, `detectBestBlockFormatForCapabilities`) covering WebGPU, WebGL2, and WebGL1 without cross-tier downgrade.

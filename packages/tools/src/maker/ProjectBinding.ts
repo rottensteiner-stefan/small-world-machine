@@ -54,6 +54,7 @@ export interface FileSystemWritableFileStreamLike {
 export class ProjectBinding {
   private _directory: FileSystemDirectoryHandleLike | undefined;
   private _debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private _saveGeneration = 0;
   private _dirtyListener: ((dirty: boolean) => void) | undefined;
   /** Top-level scene children that are editor-only (e.g. the decal stamp ghost) and must not end up in `scene.gltf`. */
   public excludeFromSave: (obj: Object3D) => boolean = () => false;
@@ -127,10 +128,12 @@ export class ProjectBinding {
    * A no-op while unbound (nothing to write to yet). */
   public scheduleAutosave(getRoot: () => Object3D): void {
     if (!this._directory) return;
+    const generation = ++this._saveGeneration;
     this._dirtyListener?.(true);
     if (undefined !== this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = setTimeout(() => {
-      void this._save(getRoot());
+      this._debounceTimer = undefined;
+      void this._save(getRoot(), generation);
     }, AUTOSAVE_DEBOUNCE_MS);
   }
 
@@ -139,7 +142,7 @@ export class ProjectBinding {
     return new WorldWriter().write(root, { exclude: this.excludeFromSave });
   }
 
-  private async _save(root: Object3D): Promise<void> {
+  private async _save(root: Object3D, generation: number): Promise<void> {
     if (!this._directory) return;
     const doc = this._writeWithout(root);
     const docRecord = doc as unknown as {
@@ -157,7 +160,9 @@ export class ProjectBinding {
     const writable = await fileHandle.createWritable();
     await writable.write(JSON.stringify(doc, null, 2));
     await writable.close();
-    this._dirtyListener?.(false);
+    if (generation === this._saveGeneration) {
+      this._dirtyListener?.(false);
+    }
   }
 
   /** Writes `root` (typically a single selected object, possibly with children) as a standalone

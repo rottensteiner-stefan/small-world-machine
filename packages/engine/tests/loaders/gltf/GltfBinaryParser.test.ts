@@ -623,4 +623,43 @@ describe("GltfBinaryParser.getBufferData edge branches", () => {
     expect(new TextDecoder().decode(plain)).toBe("Hello World");
     expect(() => GltfBinaryParser.decodeBase64("not-a-data-uri")).toThrow(/missing comma/);
   });
+
+  it("rejects negative accessor/bufferView offsets and negative sparse indices", () => {
+    const jsonNegOffset = {
+      bufferViews: [{ buffer: 0, byteOffset: -4, byteLength: 8 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 1, type: "SCALAR" }],
+    };
+    expect(() =>
+      GltfBinaryParser.getBufferData(jsonNegOffset.accessors[0], jsonNegOffset, [
+        new ArrayBuffer(16),
+      ]),
+    ).toThrow(/negative offset\/count/);
+
+    const bin = new Uint8Array(12 + 4 + 4);
+    new Int8Array(bin.buffer, 12, 1).set([-1]); // signed negative sparse index
+    new Float32Array(bin.buffer, 16, 1).set([42]);
+    const jsonNegSparse = {
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 12 },
+        { buffer: 0, byteOffset: 12, byteLength: 1 },
+        { buffer: 0, byteOffset: 16, byteLength: 4 },
+      ],
+      accessors: [
+        {
+          bufferView: 0,
+          componentType: 5126,
+          count: 3,
+          type: "SCALAR",
+          sparse: {
+            count: 1,
+            indices: { bufferView: 1, componentType: 5120 },
+            values: { bufferView: 2 },
+          },
+        },
+      ],
+    };
+    expect(() =>
+      GltfBinaryParser.getBufferData(jsonNegSparse.accessors[0], jsonNegSparse, [bin.buffer]),
+    ).toThrow(/outside count/);
+  });
 });

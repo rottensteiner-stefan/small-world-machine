@@ -141,4 +141,67 @@ describe("Fire light budget integration (review fixes)", () => {
     expect(fire.seed).toBeGreaterThanOrEqual(0);
     expect(fire.seed).toBeLessThan(4096);
   });
+
+  it("keeps ThermalCooling, PointAttractor, FadeOutZone, FireLightBudget, and AccretionDisk finite on boundary inputs", () => {
+    // ThermalCooling with maxHeat = 0 must not divide 0/0 into NaN colors.
+    const coldSys = new ParticleSystem({
+      capacity: 1,
+      affectors: [new ThermalCoolingAffector({ maxHeat: 0, updateColor: true })],
+    });
+    coldSys.emit({ heat: 5 });
+    coldSys.update(0.016);
+    expect(Number.isFinite(coldSys.arrays.colors[0]!)).toBe(true);
+    expect(Number.isFinite(coldSys.arrays.colors[1]!)).toBe(true);
+    expect(Number.isFinite(coldSys.arrays.colors[2]!)).toBe(true);
+
+    // PointAttractor at exact center with softening = 0 (Plummer and Newtonian) must stay finite.
+    for (const plummer of [true, false]) {
+      const sys = new ParticleSystem({
+        capacity: 1,
+        affectors: [
+          new PointAttractorAffector({ center: new Vector3D(0, 0, 0), softening: 0, plummer }),
+        ],
+      });
+      sys.emit({ position: new Vector3D(0, 0, 0) });
+      sys.update(0.016);
+      expect(sys.arrays.accelerations[0]).toBe(0);
+      expect(sys.arrays.accelerations[1]).toBe(0);
+      expect(sys.arrays.accelerations[2]).toBe(0);
+    }
+
+    // FadeOutZone with negative dt must not compute pow(0, negative) = Infinity.
+    const fadeSys = new ParticleSystem({
+      capacity: 1,
+      affectors: [
+        new FadeOutZoneAffector({ fadeStartRadius: 1.0, fadeEndRadius: 0.5, shrinkSize: true }),
+      ],
+    });
+    fadeSys.emit({ position: new Vector3D(0.2, 0, 0), alpha: 0.8, size: 1.0 });
+    fadeSys.update(-0.5);
+    expect(Number.isFinite(fadeSys.arrays.alphas[0]!)).toBe(true);
+    expect(Number.isFinite(fadeSys.arrays.sizes[0]!)).toBe(true);
+
+    // FireLightBudget ignores negative / NaN dt.
+    const light = new PointLight({ intensity: 2, distance: 8 });
+    const fire = new Fire({ preset: "torch", light });
+    const budget = new FireLightBudget({ maxActive: 1, fadeTime: 0.5 });
+    budget.register(fire.lightBehavior);
+    budget.onAttach(cam());
+    budget.update(0.1);
+    const fadeBefore = fire.lightBehavior.fade;
+    budget.update(-1);
+    budget.update(Number.NaN);
+    expect(fire.lightBehavior.fade).toBe(fadeBefore);
+    fire.dispose();
+
+    // AccretionDisk with negative mass keeps velocities finite; respawn resets accelerations.
+    const disk = new AccretionDiskEmitter({ particleCount: 4, mass: -10 });
+    for (let i = 0; i < 4; i++) {
+      expect(Number.isFinite(disk.system.arrays.velocities[i * 3]!)).toBe(true);
+      expect(Number.isFinite(disk.system.arrays.velocities[i * 3 + 2]!)).toBe(true);
+    }
+    disk.system.arrays.accelerations[0] = 42;
+    disk.respawnParticle(0);
+    expect(disk.system.arrays.accelerations[0]).toBe(0);
+  });
 });

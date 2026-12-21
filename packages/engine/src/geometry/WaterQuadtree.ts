@@ -435,41 +435,59 @@ export class WaterQuadtree {
     let changed = true;
     let balancePass = 0;
     let balanceAborted = 0;
+    const balanceEps = this._finestCellHalf() * 0.5;
     while (changed && balancePass < this.maxLevel) {
       changed = false;
       balancePass++;
       for (let i = 0; i < this._nodeCount; i++) {
         if (this._nodeIsLeaf[i] !== 1) continue;
         const level = this._nodeLevel[i]!;
-        if (level >= this.maxLevel) continue;
+        if (level >= this.maxLevel - 1) continue;
 
         const cx = this._nodeCx[i]!;
         const cz = this._nodeCz[i]!;
         const half = this._nodeSize[i]! * 0.5;
-        const probeDist = half + this._finestCellHalf() * 0.5;
-        const quarter = half * 0.5;
+        const minBadLevel = level + 2;
 
-        // Check both halves of each of the 4 cardinal edges (8 probe points total)
-        // North (cz - probeDist): (cx - quarter), (cx + quarter)
-        // East  (cx + probeDist): (cz - quarter), (cz + quarter)
-        // South (cz + probeDist): (cx - quarter), (cx + quarter)
-        // West  (cx - probeDist): (cz - quarter), (cz + quarter)
-        let needsSplit = false;
-        for (let edge = 0; edge < 4; edge++) {
-          for (let side = -1; side <= 1; side += 2) {
-            const px =
-              edge === 1 ? cx + probeDist : edge === 3 ? cx - probeDist : cx + side * quarter;
-            const pz =
-              edge === 0 ? cz - probeDist : edge === 2 ? cz + probeDist : cz + side * quarter;
-            if (px <= minX || px >= maxX || pz <= minZ || pz >= maxZ) continue;
-            const neighbor = this._findLeafAt(px, pz);
-            if (neighbor >= 0 && this._nodeLevel[neighbor]! > level + 1) {
-              needsSplit = true;
-              break;
-            }
-          }
-          if (needsSplit) break;
-        }
+        // Check full extent of all 4 cardinal edges against the quadtree (zero-GC) so deeper
+        // leaves anywhere along an edge are never missed on child-boundary midpoints.
+        const needsSplit =
+          (cz - half > minZ &&
+            this._hasDeeperLeafInBox(
+              0,
+              cx - half + balanceEps,
+              cx + half - balanceEps,
+              cz - half - balanceEps,
+              cz - half,
+              minBadLevel,
+            )) ||
+          (cx + half < maxX &&
+            this._hasDeeperLeafInBox(
+              0,
+              cx + half,
+              cx + half + balanceEps,
+              cz - half + balanceEps,
+              cz + half - balanceEps,
+              minBadLevel,
+            )) ||
+          (cz + half < maxZ &&
+            this._hasDeeperLeafInBox(
+              0,
+              cx - half + balanceEps,
+              cx + half - balanceEps,
+              cz + half,
+              cz + half + balanceEps,
+              minBadLevel,
+            )) ||
+          (cx - half > minX &&
+            this._hasDeeperLeafInBox(
+              0,
+              cx - half - balanceEps,
+              cx - half,
+              cz - half + balanceEps,
+              cz + half - balanceEps,
+              minBadLevel,
+            ));
 
         if (needsSplit) {
           if (this._nodeCount + 4 <= this._maxNodes) {
@@ -639,6 +657,52 @@ export class WaterQuadtree {
     this._nodeChild1[idx] = -1;
     this._nodeChild2[idx] = -1;
     this._nodeChild3[idx] = -1;
+  }
+
+  private _hasDeeperLeafInBox(
+    nodeIdx: number,
+    qMinX: number,
+    qMaxX: number,
+    qMinZ: number,
+    qMaxZ: number,
+    minBadLevel: number,
+  ): boolean {
+    const cx = this._nodeCx[nodeIdx]!;
+    const cz = this._nodeCz[nodeIdx]!;
+    const half = this._nodeSize[nodeIdx]! * 0.5;
+    if (cx + half <= qMinX || cx - half >= qMaxX || cz + half <= qMinZ || cz - half >= qMaxZ) {
+      return false;
+    }
+    if (this._nodeIsLeaf[nodeIdx] === 1) {
+      return this._nodeLevel[nodeIdx]! >= minBadLevel;
+    }
+    return (
+      this._hasDeeperLeafInBox(
+        this._nodeChild0[nodeIdx]!,
+        qMinX,
+        qMaxX,
+        qMinZ,
+        qMaxZ,
+        minBadLevel,
+      ) ||
+      this._hasDeeperLeafInBox(
+        this._nodeChild1[nodeIdx]!,
+        qMinX,
+        qMaxX,
+        qMinZ,
+        qMaxZ,
+        minBadLevel,
+      ) ||
+      this._hasDeeperLeafInBox(
+        this._nodeChild2[nodeIdx]!,
+        qMinX,
+        qMaxX,
+        qMinZ,
+        qMaxZ,
+        minBadLevel,
+      ) ||
+      this._hasDeeperLeafInBox(this._nodeChild3[nodeIdx]!, qMinX, qMaxX, qMinZ, qMaxZ, minBadLevel)
+    );
   }
 
   private _findLeafAt(px: number, pz: number): number {

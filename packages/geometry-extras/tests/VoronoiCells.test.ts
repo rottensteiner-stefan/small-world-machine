@@ -4,11 +4,16 @@ import { VoronoiCells, computeCellFaces } from "../src/VoronoiCells.js";
 function assertNoNaN(geom: VoronoiCells, name: string): void {
   const data = geom.getGeometryData();
   for (let i = 0; i < data.vertices.length; i++) {
-    expect(Number.isNaN(data.vertices[i]), `${name} vertex[${i}] is NaN`).toBe(false);
+    expect(Number.isFinite(data.vertices[i]), `${name} vertex[${i}] is not finite`).toBe(true);
   }
   if (data.normals) {
     for (let i = 0; i < data.normals.length; i++) {
-      expect(Number.isNaN(data.normals[i]), `${name} normal[${i}] is NaN`).toBe(false);
+      expect(Number.isFinite(data.normals[i]), `${name} normal[${i}] is not finite`).toBe(true);
+    }
+  }
+  if (data.indices) {
+    for (let i = 0; i < data.indices.length; i++) {
+      expect(Number.isInteger(data.indices[i]), `${name} index[${i}] is not an integer`).toBe(true);
     }
   }
 }
@@ -40,21 +45,31 @@ describe("VoronoiCells", () => {
   });
 
   it("splits a box into two half-space cells for two symmetric points", () => {
-    const cells = new VoronoiCells({
-      points: [
-        { x: -0.5, y: 0, z: 0 },
-        { x: 0.5, y: 0, z: 0 },
-      ],
-      bounds: { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } },
-      cellPadding: 1,
-    });
-    const data = cells.getGeometryData();
+    const points = [
+      { x: -0.5, y: 0, z: 0 },
+      { x: 0.5, y: 0, z: 0 },
+    ];
+    const bounds = { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } };
+    const cells = new VoronoiCells({ points, bounds, cellPadding: 1 });
     assertNoNaN(cells, "VoronoiCells(two points)");
 
-    // Each cell is half of a 2x2x2 box clipped at x=0, so no vertex should cross
-    // to the other seed's side of the bisector plane (x=0).
-    for (let i = 0; i < data.vertices.length; i += 3) {
-      expect(Math.abs(data.vertices[i]!)).toBeLessThan(1.001);
+    const leftFaces = computeCellFaces(points, 0, bounds)!;
+    const rightFaces = computeCellFaces(points, 1, bounds)!;
+    expect(leftFaces).not.toBeNull();
+    expect(rightFaces).not.toBeNull();
+
+    // Neither cell may cross the bisector plane x=0 into the other seed's half-space.
+    for (const face of leftFaces) {
+      for (const p of face) {
+        expect(p.x).toBeLessThanOrEqual(0.001);
+        expect(p.x).toBeGreaterThanOrEqual(-1.001);
+      }
+    }
+    for (const face of rightFaces) {
+      for (const p of face) {
+        expect(p.x).toBeGreaterThanOrEqual(-0.001);
+        expect(p.x).toBeLessThanOrEqual(1.001);
+      }
     }
   });
 
@@ -142,13 +157,23 @@ describe("VoronoiCells", () => {
     assertNoNaN(cells, "VoronoiCells(relaxed clustered)");
   });
 
-  it("guards against NaN when combining weights and relaxation on degenerate input", () => {
+  it("discards a completely dominated power-diagram cell instead of keeping the full box", () => {
+    const points = [
+      { x: 0, y: 0, z: 0 },
+      { x: 0.05, y: 0, z: 0 },
+    ];
+    const bounds = { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } };
+    const weights = [0, 5];
+
+    expect(computeCellFaces(points, 0, bounds, weights)).toBeNull();
+    const dominant = computeCellFaces(points, 1, bounds, weights);
+    expect(dominant).not.toBeNull();
+    expect(dominant!.length).toBe(6);
+
     const cells = new VoronoiCells({
-      points: [
-        { x: 0, y: 0, z: 0 },
-        { x: 0.05, y: 0, z: 0 },
-      ],
-      weights: [0, 5],
+      points,
+      bounds,
+      weights,
       relaxationIterations: 2,
       cellPadding: 0.05,
     });

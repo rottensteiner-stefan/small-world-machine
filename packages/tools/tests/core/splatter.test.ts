@@ -93,6 +93,17 @@ describe("core/splatter validation", () => {
     expect(() => generateSplatter(options("metaballs", { size: 0 }))).toThrow(/size/);
     expect(() => generateSplatter(options("metaballs", { size: 8192 }))).toThrow(/size/);
     expect(() => generateSplatter(options("metaballs", { seed: Number.NaN }))).toThrow(/seed/);
+    expect(() => generateSplatter(options("metaballs", { blur: Number.NaN }))).toThrow(/blur/);
+    expect(() =>
+      generateSplatter(options("metaballs", { blur: Number.POSITIVE_INFINITY })),
+    ).toThrow(/blur/);
+    expect(() =>
+      generateSplatter(options("metaballs", { blobCount: Number.POSITIVE_INFINITY })),
+    ).toThrow(/blobCount/);
+    expect(() =>
+      generateSplatter(options("noise-warp", { satellites: Number.POSITIVE_INFINITY })),
+    ).toThrow(/satellites/);
+    expect(() => generateSplatter(options("noise-warp", { radius: -5 }))).toThrow(/radius/);
   });
 
   it("parses #rrggbb with or without the hash", () => {

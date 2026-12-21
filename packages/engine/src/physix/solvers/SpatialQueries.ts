@@ -209,10 +209,19 @@ export class SpatialQueries {
     const sweepSphere = this._scratchSweepSphere;
     const delta = MathPool.acquireVector().copyFrom(direction);
     const dirLen = delta.length();
-    const distanceLimit = Number.isFinite(maxDistance) ? maxDistance : 100000;
-    if (dirLen > 1e-8) {
-      delta.scale(distanceLimit / dirLen);
+    if (
+      !(radius >= 0) ||
+      !Number.isFinite(radius) ||
+      !(maxDistance >= 0) ||
+      Number.isNaN(maxDistance) ||
+      !(dirLen > 1e-8) ||
+      !Number.isFinite(dirLen)
+    ) {
+      MathPool.releaseVector(delta);
+      return null;
     }
+    const distanceLimit = Number.isFinite(maxDistance) ? maxDistance : 100000;
+    delta.scale(distanceLimit / dirLen);
 
     const sweptMin = MathPool.acquireVector().set(
       Math.min(origin.x, origin.x + delta.x) - radius,
@@ -227,6 +236,7 @@ export class SpatialQueries {
 
     this._scratchSweptBox.min.copyFrom(sweptMin);
     this._scratchSweptBox.max.copyFrom(sweptMax);
+    this._scratchSweptBox.center.copyFrom(sweptMin).add(sweptMax).scale(0.5);
     this._queryHits.length = 0;
     this._broadphase.queryVolume(this._scratchSweptBox, this._queryHits, mask);
 

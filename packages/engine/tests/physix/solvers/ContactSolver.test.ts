@@ -6,6 +6,7 @@ import { Object3D } from "../../../src/core/Object3D.js";
 import { RigidBody } from "../../../src/physix/RigidBody.js";
 import { BoundingSphere } from "../../../src/physix/BoundingSphere.js";
 import { BoundingBox } from "../../../src/physix/BoundingBox.js";
+import { ConvexHull } from "../../../src/physix/ConvexHull.js";
 import { OBB } from "../../../src/physix/OBB.js";
 import { StaticCollider } from "../../../src/physix/StaticCollider.js";
 import { EventDispatcherImpl } from "../../../src/core/events/EventDispatcherImpl.js";
@@ -274,5 +275,48 @@ describe("ContactSolver (direct)", () => {
     tracker.releasePairs();
     expect(wakeups).toBe(1); // the wake check itself fired (the later impulse would wake A anyway)
     expect(a.rigidBody!.isSleeping).toBe(false);
+  });
+
+  it("uses only the awake body's effective mass when a sleeping partner stays asleep", () => {
+    const { solver, tracker, ctx } = harness();
+    ctx.gravityLength = 0;
+    const sleeper = sphereBody(1, new Vector3D(0, 0, 0), 0.5, { restitution: 0 });
+    const mover = sphereBody(2, new Vector3D(0, 0.95, 0), 0.5, { restitution: 0 });
+    sleeper.rigidBody!.putToSleep();
+    mover.rigidBody!.sleepLinearThreshold = 0.5;
+    mover.rigidBody!.velocity.set(0, -0.04, 0);
+
+    tracker.beginDiscovery();
+    tracker.acquirePair(sleeper, mover, 1, 2);
+    solver.solve(tracker.activePairs, [], ctx);
+    tracker.releasePairs();
+
+    expect(sleeper.rigidBody!.isSleeping).toBe(true);
+    expect(sleeper.position.y).toBe(0);
+    // Full velocity cancellation and slop-aware push land on the awake body (not halved by sleeper mass).
+    expect(mover.rigidBody!.velocity.y).toBeCloseTo(0, 6);
+    expect(mover.position.y).toBeCloseTo(0.995, 5);
+  });
+
+  it("treats zero-depth or empty-hull contacts safely without NaN or Infinity", () => {
+    const { solver, tracker, ctx } = harness();
+    const emptyHull = new Object3D("EmptyHull");
+    emptyHull.id = 1;
+    emptyHull.bounds = new ConvexHull([], []);
+    emptyHull.rigidBody = new RigidBody(1);
+    const box = new Object3D("Box");
+    box.id = 2;
+    box.bounds = new BoundingBox(new Vector3D(-1, -1, -1), new Vector3D(1, 1, 1));
+    box.rigidBody = new RigidBody(1);
+
+    tracker.beginDiscovery();
+    tracker.acquirePair(emptyHull, box, 1, 2);
+    solver.solve(tracker.activePairs, [], ctx);
+    tracker.releasePairs();
+
+    expect(Number.isFinite(emptyHull.rigidBody.velocity.x)).toBe(true);
+    expect(Number.isFinite(box.rigidBody.velocity.x)).toBe(true);
+    expect(Number.isFinite(emptyHull.position.x)).toBe(true);
+    expect(Number.isFinite(box.position.x)).toBe(true);
   });
 });

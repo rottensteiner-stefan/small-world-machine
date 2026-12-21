@@ -26,6 +26,9 @@ export interface SpriteDetectionOptions {
 
 /** Crops a RGBA buffer to the specified rectangle (clamped, at least 1x1). */
 export function cropRgba(src: RgbaImage, x: number, y: number, w: number, h: number): RgbaImage {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    throw new Error("cropRgba: coordinates and dimensions must be finite numbers");
+  }
   const startX = Math.max(0, Math.min(src.width, Math.floor(x)));
   const startY = Math.max(0, Math.min(src.height, Math.floor(y)));
   const endX = Math.max(startX, Math.min(src.width, Math.floor(x + w)));
@@ -106,8 +109,9 @@ export function flipRgba(src: RgbaImage, horizontal = true, vertical = false): R
 /** Pads a RGBA buffer to the next power-of-two dimensions (centered). */
 export function padToPowerOfTwoRgba(src: RgbaImage): RgbaImage {
   function nextPot(n: number): number {
+    if (!Number.isFinite(n) || n <= 0) return 1;
     let p = 1;
-    while (p < n) p <<= 1;
+    while (p < n) p *= 2;
     return p;
   }
   const potW = nextPot(src.width);
@@ -219,8 +223,10 @@ export function detectSpriteBoundsRgba(
       if (w >= minW && h >= minH) {
         const clampedX = Math.max(0, minX - padding);
         const clampedY = Math.max(0, minY - padding);
-        const clampedW = Math.min(width - clampedX, w + padding * 2);
-        const clampedH = Math.min(height - clampedY, h + padding * 2);
+        const clampedMaxX = Math.min(width - 1, maxX + padding);
+        const clampedMaxY = Math.min(height - 1, maxY + padding);
+        const clampedW = clampedMaxX - clampedX + 1;
+        const clampedH = clampedMaxY - clampedY + 1;
 
         boxes.push({
           x: clampedX,

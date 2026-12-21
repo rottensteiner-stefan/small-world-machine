@@ -9,8 +9,6 @@ import {
   sampleSphereShell,
 } from "../src/spawners/EmitterShapes.js";
 
-const TWO_PI = 6.283185307179586;
-
 function seeded(seed: number): () => number {
   return mulberry32(seed);
 }
@@ -161,20 +159,32 @@ describe("EmitterShapes", () => {
     expect(Math.hypot(out.x, out.z)).toBeCloseTo(2.0, 5);
   });
 
-  it("produces a uniform disc distribution on the cone base (Area test via determinism)", () => {
-    // Statistical uniformity would be flaky; instead assert the samples fill the disc in
-    // both angular directions (theta spread) with a fixed seed.
+  it("produces a uniform disc distribution on the cone base (area-uniform radius and full circle)", () => {
     const origin = new Vector3D(0, 0, 0);
     const axis = new Vector3D(0, 1, 0);
     const out = new Vector3D();
     const outVel = new Vector3D();
     const rng = seeded(8);
+    let minTheta = Infinity;
     let maxTheta = -Infinity;
     for (let i = 0; i < 200; i++) {
       sampleCone(out, outVel, rng, origin, axis, 0.6, 1, 2);
-      maxTheta = Math.max(maxTheta, Math.atan2(out.z, out.x) * 57.29577951308232);
+      const deg = Math.atan2(out.z, out.x) * 57.29577951308232;
+      minTheta = Math.min(minTheta, deg);
+      maxTheta = Math.max(maxTheta, deg);
     }
+    expect(minTheta).toBeLessThan(-100);
     expect(maxTheta).toBeGreaterThan(100);
+
+    // At u = 0.25 for the disc draw (3rd rng call), radius = baseRadius * sqrt(0.25) = 1.0.
+    let call = 0;
+    const fixedRng = (): number => {
+      const val = call === 1 ? 0.25 : 0;
+      call++;
+      return val;
+    };
+    sampleCone(out, outVel, fixedRng, origin, axis, 0.3, 1, 2);
+    expect(Math.hypot(out.x, out.z)).toBeCloseTo(1.0, 5);
   });
 
   it("guards degenerate sphere and ring inputs", () => {
@@ -190,11 +200,9 @@ describe("EmitterShapes", () => {
     // Negative thickness clamps to 0 -> exact ring radius.
     const r = Math.hypot(out.x, out.z);
     expect(r).toBeCloseTo(5, 4);
-    expect(rng().toString().length).toBeGreaterThan(0);
   });
 
-  it("does not draw beyond the rng", () => {
-    // A tiny smoke check that sampleSphere consumes a bounded number of draws.
+  it("consumes exactly 3 rng draws in sampleSphere", () => {
     let draws = 0;
     const counting: () => number = () => {
       draws++;
@@ -203,7 +211,6 @@ describe("EmitterShapes", () => {
     const out = new Vector3D();
     sampleSphere(out, counting, new Vector3D(0, 0, 0), 2);
     expect(draws).toBe(3);
-    expect(TWO_PI).toBeGreaterThan(6);
   });
 });
 

@@ -62,4 +62,33 @@ describe("PhysicsBroadphase", () => {
     broadphase.queryVolume(oldQueryBox, oldHits);
     expect(oldHits).not.toContain(movingObj);
   });
+
+  it("initializes Octree root center to the computed world bounds center on first build", () => {
+    const broadphase = new PhysicsBroadphase();
+    const farObj = new Object3D("Far");
+    farObj.bounds = new BoundingBox(new Vector3D(100, 100, 100), new Vector3D(102, 102, 102));
+
+    broadphase.update([farObj]);
+    expect(broadphase.tree).toBeDefined();
+    expect(broadphase.tree!.root.bounds.center.x).toBeCloseTo(101, 5);
+    expect(broadphase.tree!.root.bounds.center.y).toBeCloseTo(101, 5);
+    expect(broadphase.tree!.root.bounds.center.z).toBeCloseTo(101, 5);
+  });
+
+  it("evicts a proxy from the tree when a still-listed collider clears its bounds", () => {
+    const broadphase = new PhysicsBroadphase();
+    const obj = new Object3D("Cleared");
+    obj.bounds = new BoundingBox(new Vector3D(0, 0, 0), new Vector3D(2, 2, 2));
+
+    broadphase.update([obj]);
+    expect(broadphase.proxies.has(obj)).toBe(true);
+
+    obj.bounds = undefined;
+    broadphase.update([obj]);
+    expect(broadphase.proxies.has(obj)).toBe(false);
+
+    const hits: Collidable[] = [];
+    broadphase.queryVolume(new BoundingBox(new Vector3D(-1, -1, -1), new Vector3D(3, 3, 3)), hits);
+    expect(hits).not.toContain(obj);
+  });
 });

@@ -148,6 +148,9 @@ export function buildGrassClumpGeometry(
   varietyIndex: number,
   bladeCount: number,
 ): GeometryDataInterface {
+  if (!Number.isInteger(bladeCount) || bladeCount < 0) {
+    throw new Error(`[GrassClump] bladeCount must be a non-negative integer (got ${bladeCount}).`);
+  }
   const toLinear = (c: Rgb): number[] => [
     GltfMaterialParser.engineSRGBToLinear(c[0]),
     GltfMaterialParser.engineSRGBToLinear(c[1]),

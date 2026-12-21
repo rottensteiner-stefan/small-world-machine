@@ -160,6 +160,15 @@ export class RainPuddleMaterial extends AbstractMaterial {
   private readonly _dripsLane: number[] = [0, 0, 0, 0];
   private readonly _fxLane: number[] = [0, 0, 0, 0];
   private readonly _optics: number[] = [0, 0, 0, 0];
+  private readonly _timeLane: number[] = [0, 0, 0, 0];
+  private readonly _tileLane: number[] = [0, 0, 0, 0];
+  private readonly _depthLane: number[] = [0, 0, 0, 0];
+  private readonly _basinLanes: number[][] = [
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+  ];
   /** Radians per screen pixel, see {@link setCameraFootprint}. */
   public pixelAngle: number = 0.001;
 
@@ -209,6 +218,17 @@ export class RainPuddleMaterial extends AbstractMaterial {
     return this._surface;
   }
 
+  /** @inheritdoc */
+  public override clone(): RainPuddleMaterial {
+    const copy = super.clone() as RainPuddleMaterial;
+    copy.basins = this.basins.map((b) => ({ ...b }));
+    copy.setDropSurfaceParams(this._surface);
+    for (let b = 0; b < copy._basinLanes.length; b++) {
+      copy._basinLanes[b] = [...this._basinLanes[b]!];
+    }
+    return copy;
+  }
+
   /**
    * Derives the per-pixel view angle the ripple shader uses to decide which wavelengths the screen
    * can still resolve. Call whenever the camera FOV or viewport height changes (cheap enough to
@@ -217,7 +237,8 @@ export class RainPuddleMaterial extends AbstractMaterial {
    * @param viewportHeightPx Drawing buffer height in pixels.
    */
   public setCameraFootprint(fovY: number, viewportHeightPx: number): void {
-    this.pixelAngle = (2 * Math.tan(fovY / 2)) / Math.max(1, viewportHeightPx);
+    const height = Number.isFinite(viewportHeightPx) && viewportHeightPx > 1 ? viewportHeightPx : 1;
+    this.pixelAngle = (2 * Math.tan(fovY / 2)) / height;
   }
 
   /** @inheritdoc */
@@ -233,13 +254,20 @@ export class RainPuddleMaterial extends AbstractMaterial {
 
     const props = this._renderManifest.properties as Record<string, unknown>;
     props["u_shininess"] = this.shininess;
-    props["u_matParam0"] = [this.time, this.pixelAngle, this.rainIntensity, this.dripIntensity];
-    props["u_matParam1"] = [
-      this.asphaltTilePeriod.x,
-      this.asphaltTilePeriod.y,
-      this.heightContrastMm,
-      this.edgeNoise,
-    ];
+    const timeLane = this._timeLane;
+    timeLane[0] = this.time;
+    timeLane[1] = this.pixelAngle;
+    timeLane[2] = this.rainIntensity;
+    timeLane[3] = this.dripIntensity;
+    props["u_matParam0"] = timeLane;
+
+    const tileLane = this._tileLane;
+    tileLane[0] = this.asphaltTilePeriod.x;
+    tileLane[1] = this.asphaltTilePeriod.y;
+    tileLane[2] = this.heightContrastMm;
+    tileLane[3] = this.edgeNoise;
+    props["u_matParam1"] = tileLane;
+
     const surf = this._surface;
     const optics = this._optics;
     optics[0] = surf.ior;
@@ -247,12 +275,14 @@ export class RainPuddleMaterial extends AbstractMaterial {
     optics[2] = this.reflectionDistortion;
     optics[3] = this.reflectionBlur;
     props["u_matParam2"] = optics;
-    props["u_matParam3"] = [
-      this.basinDepthMm,
-      this.dampWidthMm,
-      this.dampDarkening,
-      this.specularStrength,
-    ];
+
+    const depthLane = this._depthLane;
+    depthLane[0] = this.basinDepthMm;
+    depthLane[1] = this.dampWidthMm;
+    depthLane[2] = this.dampDarkening;
+    depthLane[3] = this.specularStrength;
+    props["u_matParam3"] = depthLane;
+
     const fluid = this._fluidLane;
     fluid[0] = surf.sigmaOverRho;
     fluid[1] = surf.kinematicViscosity;
@@ -271,9 +301,16 @@ export class RainPuddleMaterial extends AbstractMaterial {
     props[LANE_FX] = fx;
     for (let b = 0; b < RAIN_PUDDLE_MAX_BASINS; b++) {
       const basin = this.basins[b];
-      props[BASIN_LANES[b]!] = basin
-        ? [basin.x, basin.z, basin.radiusX, basin.radiusZ]
-        : UNUSED_BASIN;
+      if (basin) {
+        const lane = this._basinLanes[b]!;
+        lane[0] = basin.x;
+        lane[1] = basin.z;
+        lane[2] = basin.radiusX;
+        lane[3] = basin.radiusZ;
+        props[BASIN_LANES[b]!] = lane;
+      } else {
+        props[BASIN_LANES[b]!] = UNUSED_BASIN;
+      }
     }
 
     return this._renderManifest;

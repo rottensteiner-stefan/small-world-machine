@@ -45,11 +45,14 @@ export class MobiusStrip extends AbstractGeometry {
   constructor(options: MobiusStripOptions = {}) {
     super();
     const { radius = 1, width = 0.4, segments = 96, widthSegments = 8, twists = 1 } = options;
-    this.radius = Math.max(0, radius);
-    this.width = Math.max(0, width);
-    this.segments = Math.max(2, Math.floor(segments));
-    this.widthSegments = Math.max(1, Math.floor(widthSegments));
-    this.twists = Math.max(1, Math.floor(Math.abs(twists)));
+    this.radius = Math.max(0, Number.isFinite(radius) ? radius : 1);
+    this.width = Math.max(0, Number.isFinite(width) ? width : 0.4);
+    this.segments = Math.max(2, Math.floor(Number.isFinite(segments) ? segments : 96));
+    this.widthSegments = Math.max(
+      1,
+      Math.floor(Number.isFinite(widthSegments) ? widthSegments : 8),
+    );
+    this.twists = Math.max(1, Math.floor(Math.abs(Number.isFinite(twists) ? twists : 1)));
     this.generateGeometryData();
   }
 

@@ -39,7 +39,16 @@ export function magicWand(
 ): { box: SpriteBoundingBox; mask: Uint8Array } | null {
   const width = imageData.width;
   const height = imageData.height;
-  if (startX < 0 || startX >= width || startY < 0 || startY >= height) return null;
+  if (
+    !Number.isInteger(startX) ||
+    !Number.isInteger(startY) ||
+    startX < 0 ||
+    startX >= width ||
+    startY < 0 ||
+    startY >= height
+  ) {
+    return null;
+  }
 
   const data = imageData.data;
   const startIdx = (startY * width + startX) * 4;
@@ -66,7 +75,7 @@ export function magicWand(
   let minY = startY;
   let maxY = startY;
 
-  const tolSq = tolerance * tolerance * 4;
+  const tolSq = tolerance < 0 || Number.isNaN(tolerance) ? -1 : tolerance * tolerance * 4;
 
   while (qHead < qTail) {
     const cx = queueX[qHead]!;

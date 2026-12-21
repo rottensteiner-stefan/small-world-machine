@@ -326,11 +326,14 @@ export class StageMovementBehavior extends Behavior {
 
       this._u = nextU;
       this._v = nextV;
+      const zoneChanged = Boolean(targetZone && targetZone !== this.activeZone);
+      if (zoneChanged && targetZone) {
+        this.activeZone = targetZone;
+      }
       this._applyPlacement(obj);
 
       // 6. Notify on zone change
-      if (targetZone && targetZone !== this.activeZone) {
-        this.activeZone = targetZone;
+      if (zoneChanged && this.activeZone) {
         this.onZoneChange?.(this.activeZone);
       }
     }

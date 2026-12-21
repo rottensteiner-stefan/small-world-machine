@@ -63,6 +63,20 @@ describe("ToolModeHost robustness", () => {
     host.dispose();
     expect(a.unmounts).toBe(1);
   });
+
+  it("unregister clears activeModeId and removes the mode even when unmount throws", () => {
+    const host = new ToolModeHost(document.createElement("div"));
+    const bad = mode("bad");
+    bad.unmount = (): void => {
+      throw new Error("unmount boom");
+    };
+    host.register(bad);
+    host.activate("bad");
+
+    expect(() => host.unregister("bad")).toThrow("unmount boom");
+    expect(host.activeModeId).toBeUndefined();
+    expect(host.has("bad")).toBe(false);
+  });
 });
 
 describe("ModeHashRouter history hygiene", () => {

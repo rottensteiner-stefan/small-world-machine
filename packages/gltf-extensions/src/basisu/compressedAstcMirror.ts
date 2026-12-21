@@ -143,7 +143,11 @@ function bitsPerWeight(weightRange: number): number {
       "[compressedMirror] ASTC weight ISE range must be uniform-bit (basis output contract)",
     );
   }
-  return row[0]!;
+  const bits = row[0]!;
+  if (bits >= REVERSE_VALUE.length) {
+    throw new Error(`[compressedMirror] Unsupported ASTC weight bit width ${bits}`);
+  }
+  return bits;
 }
 
 /**
@@ -346,11 +350,43 @@ export function mirrorAstcPlane(data: Uint8Array, width: number, height: number)
         }
       }
 
+      const firstBlock = srcBys[0]!;
+      let firstCount = 0;
+      let otherBlock = -1;
+      let otherCount = 0;
+      for (let r = 0; r < 4; r++) {
+        const sb = srcBys[r]!;
+        if (sb === -1) continue;
+        if (sb === firstBlock) firstCount++;
+        else {
+          otherBlock = sb;
+          otherCount++;
+        }
+      }
+      const dominant = otherCount > firstCount ? otherBlock : firstBlock;
+      const dominantJs = [0, 0, 0, 0];
+      for (let r = 0; r < 4; r++) {
+        if (srcBys[r] === dominant) {
+          dominantJs[r] = srcJs[r]!;
+          continue;
+        }
+        let bestDist = 8;
+        let bestJ = 0;
+        for (let k = 0; k < 4; k++) {
+          if (srcBys[k] !== dominant) continue;
+          const dist = Math.abs(k - r);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestJ = srcJs[k]!;
+          }
+        }
+        dominantJs[r] = bestJ;
+      }
+
       const dstOff = (bx + by * blocksX) * ASTC_BLOCK_BYTES;
-      const dominant = srcBys[0]!;
       const domOff = (bx + dominant * blocksX) * ASTC_BLOCK_BYTES;
-      // Start from the dominant block (codewords, endpoints, CEM, CCS, seed all
-      // inherit from it), then patch the weight region.
+      // Start from the majority dominant block (codewords, endpoints, CEM, CCS, seed all
+      // inherit from it), then patch the weight region strictly from that same block.
       for (let i = 0; i < ASTC_BLOCK_BYTES; i++) out[dstOff + i] = data[domOff + i]!;
       const domCfg = parseConfig(out, dstOff);
       if (domCfg.voidExtent) continue;
@@ -362,60 +398,19 @@ export function mirrorAstcPlane(data: Uint8Array, width: number, height: number)
       }
 
       const total = totalWeightValues(domCfg);
-      const table = new Map<number, { config: AstcConfig; values: number[] }>();
-      const sourceWeights = (r: number): { config: AstcConfig; values: number[] } | null => {
-        const sbY = srcBys[r]!;
-        if (sbY === -1) return null;
-        const idx = bx + sbY * blocksX;
-        let entry = table.get(idx);
-        if (entry === undefined) {
-          const config = parseConfig(data, idx * ASTC_BLOCK_BYTES);
-          entry = { config, values: [] };
-          if (!config.voidExtent) {
-            entry.values = readWeights(
-              data,
-              idx * ASTC_BLOCK_BYTES,
-              config,
-              totalWeightValues(config),
-            );
-          }
-          table.set(idx, entry);
-        }
-        return entry;
-      };
-
-      const domEntry = sourceWeights(0)!;
-      const domValues = domEntry.values;
+      const domValues = readWeights(data, domOff, domCfg, total);
       const outValues = new Array<number>(total).fill(0);
 
-      // Row-sourced construction: every output texel takes the values of its true
-      // source texel. Rows whose source block is incompatible (different weight
-      // layout, or void/absent) fall back to the dominant block's own value at the
-      // texel above it (`FLIP_TEXEL`), which is exact for aligned blocks.
-      const layoutCompatible = (cfg: AstcConfig): boolean =>
-        cfg.dualPlane === domCfg.dualPlane &&
-        cfg.gridWidth === domCfg.gridWidth &&
-        cfg.gridHeight === domCfg.gridHeight &&
-        bitsPerWeight(cfg.weightRange) === bitsPerWeight(domCfg.weightRange);
-
       for (let r = 0; r < 4; r++) {
-        const entry = sourceWeights(r);
+        const srcRow = srcBys[r] === -1 ? 3 - r : dominantJs[r]!;
         for (let x = 0; x < 4; x++) {
           const slot = x + r * 4;
-          let values: number[];
-          let srcT: number;
-          if (entry !== null && entry.values.length > 0 && layoutCompatible(entry.config)) {
-            values = entry.values;
-            srcT = x + srcJs[r]! * 4;
-          } else {
-            values = domValues;
-            srcT = FLIP_TEXEL[slot]!;
-          }
+          const srcT = x + srcRow * 4;
           if (domCfg.dualPlane) {
-            outValues[2 * slot] = values[2 * srcT]!;
-            outValues[2 * slot + 1] = values[2 * srcT + 1]!;
+            outValues[2 * slot] = domValues[2 * srcT]!;
+            outValues[2 * slot + 1] = domValues[2 * srcT + 1]!;
           } else {
-            outValues[slot] = values[srcT]!;
+            outValues[slot] = domValues[srcT]!;
           }
         }
       }

@@ -228,6 +228,9 @@ export class ContactSolver {
     if (depth > 0) {
       pair.depth = depth;
       pair.normal.copyFrom(s.result).scale(1.0 / depth);
+    } else {
+      pair.depth = 0;
+      pair.normal.set(0, 0, 0);
     }
 
     this._wakeCheck(rbA, rbB, firstObj, secondObj, ctx, s, gravStep);
@@ -241,6 +244,19 @@ export class ContactSolver {
     if (isTriggerA || isTriggerB) {
       pair.colliding = false;
       this._trackTrigger(pair, ctx, firstObj, secondObj, depth);
+      return;
+    }
+
+    if (depth <= 0) {
+      pair.colliding = false;
+      return;
+    }
+
+    const activeInvMassA = rbA && !rbA.isSleeping && rbA.inverseMass > 0 ? rbA.inverseMass : 0;
+    const activeInvMassB = rbB && !rbB.isSleeping && rbB.inverseMass > 0 ? rbB.inverseMass : 0;
+    const totalActiveInvMass = activeInvMassA + activeInvMassB;
+    if (totalActiveInvMass <= 0) {
+      pair.colliding = false;
       return;
     }
 
@@ -266,19 +282,19 @@ export class ContactSolver {
     );
 
     const correctedDepth = Math.max(0, depth - PENETRATION_SLOP);
-    const corrScale = correctedDepth / totalInvMass;
-    const projCenterAX = centerA.x + normal.x * corrScale * invMassA;
-    const projCenterAY = centerA.y + normal.y * corrScale * invMassA;
-    const projCenterAZ = centerA.z + normal.z * corrScale * invMassA;
-    const projCenterBX = centerB.x - normal.x * corrScale * invMassB;
-    const projCenterBY = centerB.y - normal.y * corrScale * invMassB;
-    const projCenterBZ = centerB.z - normal.z * corrScale * invMassB;
+    const corrScale = correctedDepth / totalActiveInvMass;
+    const projCenterAX = centerA.x + normal.x * corrScale * activeInvMassA;
+    const projCenterAY = centerA.y + normal.y * corrScale * activeInvMassA;
+    const projCenterAZ = centerA.z + normal.z * corrScale * activeInvMassA;
+    const projCenterBX = centerB.x - normal.x * corrScale * activeInvMassB;
+    const projCenterBY = centerB.y - normal.y * corrScale * activeInvMassB;
+    const projCenterBZ = centerB.z - normal.z * corrScale * activeInvMassB;
 
     rA.set(contactPt.x - projCenterAX, contactPt.y - projCenterAY, contactPt.z - projCenterAZ);
     rB.set(contactPt.x - projCenterBX, contactPt.y - projCenterBY, contactPt.z - projCenterBZ);
 
     let kRotN = 0;
-    if (invMassA > 0 && rbA && firstObj) {
+    if (activeInvMassA > 0 && rbA && firstObj) {
       kRotN += this._math.effectiveInvMass(
         rbA,
         firstObj.quaternion ?? firstObj.rotation,
@@ -286,7 +302,7 @@ export class ContactSolver {
         normal,
       );
     }
-    if (invMassB > 0 && rbB && secondObj) {
+    if (activeInvMassB > 0 && rbB && secondObj) {
       kRotN += this._math.effectiveInvMass(
         rbB,
         secondObj.quaternion ?? secondObj.rotation,
@@ -294,7 +310,7 @@ export class ContactSolver {
         normal,
       );
     }
-    pair.effInvMassN = totalInvMass + kRotN;
+    pair.effInvMassN = totalActiveInvMass + kRotN;
 
     const key = pairKey(pair.idA, pair.idB);
     const prevState = ctx.tracker.getPreviousCollisionState(key);
@@ -719,7 +735,11 @@ export class ContactSolver {
       const key = pairKey(pair.idA, pair.idB);
       const state = ctx.tracker.trackCollision(key);
       state.accNormalImpulse = pair.accNormalImpulse;
-      state.accFriction.copyFrom(pair.accFriction);
+      if (pair.accNormalImpulse > 0) {
+        state.accFriction.copyFrom(pair.accFriction);
+      } else {
+        state.accFriction.set(0, 0, 0);
+      }
       state.normal.copyFrom(normal);
       state.depth = pair.depth;
       state.impulse = jMag;
@@ -858,6 +878,8 @@ export class ContactSolver {
       return -1;
     }
 
+    if (vertices.length === 0) return -1;
+
     let best = -Infinity;
     for (const v of vertices) {
       const d = v.x * dx + v.y * dy + v.z * dz;
@@ -876,6 +898,7 @@ export class ContactSolver {
         count++;
       }
     }
+    if (count === 0) return -1;
     out.set(sx / count, sy / count, sz / count);
 
     let spreadSq = 0;

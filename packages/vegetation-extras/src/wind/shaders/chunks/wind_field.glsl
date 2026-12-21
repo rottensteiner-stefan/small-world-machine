@@ -51,7 +51,7 @@ vec2 swmWindLean(SwmWind w, vec2 rootXZ, float height, float shelter) {
   float flutter = w.p2.y * (SWM_WIND_FLUTTER_FLOOR + g);
   float alongLean = w.p1.x + w.p1.y * g + flutter * sin(phase);
   float crossLean = SWM_WIND_CROSS_FLUTTER * flutter * cos(phase);
-  vec2 lean = (dir * alongLean + vec2(-dir.y, dir.x) * crossLean) * (profile * (1.0 - shelter));
+  vec2 lean = (dir * alongLean + vec2(-dir.y, dir.x) * crossLean) * (profile * (1.0 - clamp(shelter, 0.0, 1.0)));
   float len = length(lean);
   return lean * min(1.0, w.p3.x / max(len, 1e-5));
 }
@@ -61,6 +61,6 @@ vec3 swmWindBend(vec3 offset, vec2 lean, float height) {
   float k = clamp(offset.y / h, 0.0, 1.0);
   vec2 d = lean * (h * k * k);
   float effY = max(offset.y, 1e-4);
-  float drop = min((2.0 / 3.0) * dot(d, d) / effY, offset.y * 0.45);
+  float drop = min((2.0 / 3.0) * dot(d, d) / effY, max(offset.y, 0.0) * 0.45);
   return vec3(offset.x + d.x, offset.y - drop, offset.z + d.y);
 }

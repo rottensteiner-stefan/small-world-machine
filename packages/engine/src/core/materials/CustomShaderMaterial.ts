@@ -1,6 +1,7 @@
 import { AbstractMaterial } from "./AbstractMaterial.js";
 import { CullMode, BlendingMode, ShaderFlag, ShaderPropertyType } from "../../enums/index.js";
-import { MathUtils } from "../../math/index.js";
+import { MathUtils, Quaternion, Vector2D, Vector3D } from "../../math/index.js";
+import { Color } from "../colors/index.js";
 import { isTextureArray, type Texture, type CubeTexture } from "../textures/index.js";
 import type {
   RenderManifest,
@@ -54,8 +55,8 @@ export class CustomShaderMaterial extends AbstractMaterial {
 
   private readonly _extraFlags: readonly string[];
   private _textureFlags: string[] = [];
-  private readonly _flagScratch: string[] = [];
-  private readonly _textureFlagByKey: Map<string, string | undefined> = new Map();
+  private _flagScratch: string[] = [];
+  private _textureFlagByKey: Map<string, string | undefined> = new Map();
 
   constructor(options: CustomShaderMaterialOptions) {
     // We generate a unique MaterialType ID for this custom shader
@@ -108,6 +109,26 @@ export class CustomShaderMaterial extends AbstractMaterial {
    */
   public setTexture(name: string, texture: Texture | CubeTexture | undefined): void {
     this.textures[name] = texture;
+  }
+
+  /**
+   * Returns an independent copy of this material sharing the compiled shader `type` while
+   * deep-copying array/typed-array/value-type entries in `properties` so uniform mutations on a
+   * clone never alias back onto the original (and vice versa). Textures stay shared by reference.
+   */
+  public override clone(): CustomShaderMaterial {
+    const copy = super.clone() as CustomShaderMaterial;
+    const clonedProps: Record<string, unknown> = {};
+    for (const key of Object.keys(this.properties)) {
+      clonedProps[key] = clonePropertyValue(this.properties[key]);
+    }
+    copy.properties = clonedProps;
+    copy.textures = { ...this.textures };
+    copy._renderManifest = undefined;
+    copy._textureFlags = [];
+    copy._flagScratch = [];
+    copy._textureFlagByKey = new Map();
+    return copy;
   }
 
   /** @inheritdoc */
@@ -225,4 +246,37 @@ export class CustomShaderMaterial extends AbstractMaterial {
       },
     };
   }
+}
+
+function clonePropertyValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (
+    value instanceof Vector2D ||
+    value instanceof Vector3D ||
+    value instanceof Quaternion ||
+    value instanceof Color
+  ) {
+    return value.clone();
+  }
+  if (Array.isArray(value)) {
+    return value.map(clonePropertyValue);
+  }
+  if (
+    ArrayBuffer.isView(value) &&
+    "slice" in value &&
+    typeof (value as { slice?: unknown }).slice === "function"
+  ) {
+    return (value as { slice(): unknown }).slice();
+  }
+  if (Object.getPrototypeOf(value) === Object.prototype) {
+    const src = value as Record<string, unknown>;
+    const copy: Record<string, unknown> = {};
+    for (const key of Object.keys(src)) {
+      copy[key] = clonePropertyValue(src[key]);
+    }
+    return copy;
+  }
+  return value;
 }

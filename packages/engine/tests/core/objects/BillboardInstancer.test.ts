@@ -67,6 +67,37 @@ describe("BillboardInstancer", () => {
     expect(readRotationY(instancer, 0)).toBeCloseTo(Math.PI / 2, 5);
   });
 
+  it("spherical: pitches local +Z directly toward an elevated or overhead camera while axis-locked stays upright", () => {
+    const readForward = (instancer: BillboardInstancer): Vector3D => {
+      const m = instancer.mesh.instanceMatrices;
+      return new Vector3D(m[8]!, m[9]!, m[10]!).normalize();
+    };
+
+    const spherical = new BillboardInstancer("Spherical", {
+      positions: [new Vector3D(0, 0, 0)],
+      axisLocked: false,
+    });
+    spherical.update(makeCamera(3, 4, 5));
+    const expected = new Vector3D(3, 4, 5).normalize();
+    const fwd = readForward(spherical);
+    expect(fwd.x).toBeCloseTo(expected.x, 5);
+    expect(fwd.y).toBeCloseTo(expected.y, 5);
+    expect(fwd.z).toBeCloseTo(expected.z, 5);
+
+    spherical.update(makeCamera(0, 5, 0));
+    const upFwd = readForward(spherical);
+    expect(upFwd.x).toBeCloseTo(0, 5);
+    expect(upFwd.y).toBeCloseTo(1, 5);
+    expect(upFwd.z).toBeCloseTo(0, 5);
+
+    const locked = new BillboardInstancer("Locked", {
+      positions: [new Vector3D(0, 0, 0)],
+      axisLocked: true,
+    });
+    locked.update(makeCamera(3, 4, 5));
+    expect(readForward(locked).y).toBeCloseTo(0, 5);
+  });
+
   it("flags instanceMatrixNeedsUpdate after every update()", () => {
     const instancer = new BillboardInstancer("Test", {
       positions: [new Vector3D(0, 0, 0), new Vector3D(1, 0, 0)],

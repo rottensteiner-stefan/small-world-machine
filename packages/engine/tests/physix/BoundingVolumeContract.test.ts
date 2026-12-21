@@ -4,10 +4,11 @@ import { BoundingSphere } from "../../src/physix/BoundingSphere.js";
 import { OBB } from "../../src/physix/OBB.js";
 import { ConvexHull } from "../../src/physix/ConvexHull.js";
 import { Ray } from "../../src/physix/Ray.js";
+import { SpatialHash } from "../../src/physix/SpatialHash.js";
 import { Collision } from "../../src/physix/Collision.js";
 import { Vector3D, Matrix4 } from "../../src/math/index.js";
 import { BoundingType } from "../../src/enums/index.js";
-import type { BoundingVolume } from "../../src/interfaces/index.js";
+import type { BoundingVolume, Collidable } from "../../src/interfaces/index.js";
 
 /**
  * Pins the BoundingVolume-Vollendung contract: `BoundingVolume` is a discriminated union whose
@@ -208,5 +209,34 @@ describe("BoundingVolume method set", () => {
     expect(hull.center.x).toBeCloseTo(5, 6);
     expect(hull.center.y).toBeCloseTo(0, 6);
     expect(hull.center.z).toBeCloseTo(0, 6);
+  });
+
+  it("handles empty/non-finite bounds, empty hulls, and invalid SpatialHash.queryRay safely", () => {
+    const nanY = new BoundingBox(new Vector3D(0, Number.NaN, 0), new Vector3D(1, 1, 1));
+    const nanZ = new BoundingBox(
+      new Vector3D(0, 0, 0),
+      new Vector3D(1, 1, Number.POSITIVE_INFINITY),
+    );
+    expect(nanY.isEmpty()).toBe(true);
+    expect(nanZ.isEmpty()).toBe(true);
+
+    const ray = new Ray(new Vector3D(0, 0, 0), new Vector3D(1, 0, 0));
+    expect(ray.intersectsBox(new BoundingBox())).toBe(-1);
+
+    const empty = new ConvexHull([], []);
+    const box = new BoundingBox(new Vector3D(-1, -1, -1), new Vector3D(1, 1, 1));
+    expect(Collision.resolve(empty, box, new Vector3D())).toBe(false);
+    expect(Collision.resolve(empty, new BoundingSphere(new Vector3D(), 1), new Vector3D())).toBe(
+      false,
+    );
+
+    const hashZero = new SpatialHash(0);
+    const out: Collidable[] = [];
+    hashZero.queryRay(ray, out, 10);
+    expect(out).toHaveLength(0);
+
+    const hashInf = new SpatialHash(2);
+    hashInf.queryRay(ray, out, Number.POSITIVE_INFINITY);
+    expect(out).toHaveLength(0);
   });
 });

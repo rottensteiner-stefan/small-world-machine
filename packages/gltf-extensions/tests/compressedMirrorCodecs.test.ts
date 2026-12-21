@@ -302,4 +302,16 @@ describe("texel flip helper sanity", () => {
   it("flipTexel52 is an involution on 4x4 scan slots", () => {
     for (let t = 0; t < 16; t++) expect(flipTexel52(flipTexel52(t))).toBe(t);
   });
+
+  it("rejects truncated buffers and negative dimensions in mirrorCompressedPlane", () => {
+    expect(() =>
+      mirrorCompressedPlane(new Uint8Array(7), 4, 4, CompressedTextureFormat.BC1_RGB),
+    ).toThrow(/Truncated/);
+    expect(() =>
+      mirrorCompressedPlane(new Uint8Array(15), 4, 4, CompressedTextureFormat.ETC2_RGBA8),
+    ).toThrow(/Truncated/);
+    expect(() =>
+      mirrorCompressedPlane(new Uint8Array(16), -4, 4, CompressedTextureFormat.BC7_RGBA),
+    ).toThrow(/Invalid plane dimensions/);
+  });
 });

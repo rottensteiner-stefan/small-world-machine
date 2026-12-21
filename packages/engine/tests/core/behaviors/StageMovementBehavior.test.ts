@@ -140,4 +140,45 @@ describe("StageMovementBehavior facing rotation", () => {
     const normalized = ((obj.rotation.y % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
     expect(Math.abs(normalized - Math.PI)).toBeLessThan(0.05);
   });
+
+  it("applies the destination zone's scale immediately on the zone-transition frame", () => {
+    const zoneA = new StageZone({
+      id: "A",
+      name: "Zone A",
+      points: [
+        { u: 0, v: 0, scale: 1.0 },
+        { u: 0.5, v: 0, scale: 1.0 },
+        { u: 0.5, v: 1, scale: 1.0 },
+        { u: 0, v: 1, scale: 1.0 },
+      ],
+    });
+    const zoneB = new StageZone({
+      id: "B",
+      name: "Zone B",
+      points: [
+        { u: 0.5, v: 0, scale: 0.25 },
+        { u: 1, v: 0, scale: 0.25 },
+        { u: 1, v: 1, scale: 0.25 },
+        { u: 0.5, v: 1, scale: 0.25 },
+      ],
+    });
+    const input = new MockInput();
+    const behavior = new StageMovementBehavior({
+      input,
+      speed: 1.0,
+      zones: [zoneA, zoneB],
+      projection: { mode: "custom" },
+      customUvToWorld: uvToWorld,
+      startUV: { u: 0.45, v: 0.5 },
+    });
+    const obj = new Object3D("Player");
+    obj.addBehavior(behavior);
+    behavior.update(0);
+    expect(obj.scale.x).toBeCloseTo(1.0, 5);
+
+    input.setKey(Keys.D, true);
+    behavior.update(0.1); // moves u from 0.45 to 0.55 into zoneB
+    expect(behavior.activeZone).toBe(zoneB);
+    expect(obj.scale.x).toBeCloseTo(0.25, 5);
+  });
 });

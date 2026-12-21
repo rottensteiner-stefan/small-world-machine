@@ -77,7 +77,7 @@ export function packPostProcessNeutralUniforms(out: Float32Array, offset: number
   out[o + 41] = 1.0;
   out[o + 42] = 1.0;
   out[o + 43] = 0.0;
-  // shaftsParams: [intensity, density, 0, 0]
+  // shaftsParams: [intensity, density, lutIntensity, lutSize]
   out[o + 44] = 1.0;
   out[o + 45] = 0.05;
   out[o + 46] = 0.0;

@@ -47,6 +47,9 @@ export class ColorRamp {
    * copied, so later mutation of the caller's `Color` does not leak into the ramp.
    */
   public addStop(t: number, color: Color): void {
+    if (!Number.isFinite(t)) {
+      return;
+    }
     // fround: stops live in a Float32Array, so compare/store the float32-rounded time (0.3 is not
     // representable; a double compare would never match and duplicate the stop).
     const time = Math.fround(Math.min(1, Math.max(0, t)));
@@ -102,7 +105,8 @@ export class ColorRamp {
       return;
     }
     const times = this._times;
-    if (t <= times[0]!) {
+    // `!(t > times[0])` also routes NaN to the first stop instead of falling through binary search.
+    if (!(t > times[0]!)) {
       out.r = this._r[0]!;
       out.g = this._g[0]!;
       out.b = this._b[0]!;

@@ -70,7 +70,9 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
         foamColor,
         foamCutoff,
         causticStrength,
-        specularStrength: Math.min(specularStrength, 0.5),
+        specularStrength: Number.isFinite(specularStrength)
+          ? Math.min(Math.max(specularStrength, 0), 0.5)
+          : 0.45,
         rampSoftness,
         washAmount,
         foamSoftness,
@@ -102,6 +104,7 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
   }
 
   public set iridescenceStrength(value: number) {
+    if (!Number.isFinite(value)) return;
     this._iridescenceStrength = Math.min(1, Math.max(0, value));
   }
 
@@ -155,8 +158,10 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     vec3 oilHalf = normalize(oilLight + oilView);
     float oilNdH = clamp(dot(oilN, oilHalf), 0.0, 1.0);
     float oilSpecPow = mix(48.0, 180.0, oilSlickPatch);
-    float oilGreasySpec = pow(oilNdH, oilSpecPow) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
-    float oilSun = pow(clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0), 6.0) * oilShadow;
+    float oilGreasySpec = (oilNdH > 0.0 ? pow(oilNdH, oilSpecPow) : 0.0) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
+    float oilSunDot = clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0);
+    float oilSunDot3 = oilSunDot * oilSunDot * oilSunDot;
+    float oilSun = oilSunDot3 * oilSunDot3 * oilShadow;
 
     // Luminance-capped chroma reconstruction keeps obsidian tar black at grazing angles while preserving petrol/violet/bronze sheen.
     float oilThickness = clamp(oilFlow * 0.95 + 0.08, 0.0, 1.0);
@@ -164,7 +169,9 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     float oilSheenLum = dot(oilSheen, vec3(0.299, 0.587, 0.114));
     vec3 oilChroma = oilSheen - vec3(oilSheenLum);
     vec3 oilTint = max(vec3(min(oilSheenLum, 0.048)) + oilChroma * 2.4, vec3(0.0));
-    float oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * pow(1.0 - oilCos, 1.5) + 0.40 * oilSun);
+    float oilOneMinusCos = 1.0 - oilCos;
+    float oilFresnel = oilOneMinusCos > 0.0 ? pow(oilOneMinusCos, 1.5) : 0.0;
+    float oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * oilFresnel + 0.40 * oilSun);
 
     // Dampen inherited planar sky reflection so base reads as pitch-black obsidian crude oil.
     finalColor *= mix(0.10, 0.22, oilSlickPatch);
@@ -213,8 +220,10 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     let oilHalf = normalize(oilLight + oilView);
     let oilNdH = clamp(dot(oilN, oilHalf), 0.0, 1.0);
     let oilSpecPow = mix(48.0, 180.0, oilSlickPatch);
-    let oilGreasySpec = pow(oilNdH, oilSpecPow) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
-    let oilSun = pow(clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0), 6.0) * oilShadow;
+    let oilGreasySpec = select(0.0, pow(max(oilNdH, 1e-6), oilSpecPow), oilNdH > 0.0) * mix(0.08, 0.30, oilSlickPatch) * oilShadow;
+    let oilSunDot = clamp(dot(reflect(-oilView, oilN), oilLight), 0.0, 1.0);
+    let oilSunDot3 = oilSunDot * oilSunDot * oilSunDot;
+    let oilSun = oilSunDot3 * oilSunDot3 * oilShadow;
 
     // Luminance-capped chroma reconstruction keeps obsidian tar black at grazing angles while preserving petrol/violet/bronze sheen.
     let oilThickness = clamp(oilFlow * 0.95 + 0.08, 0.0, 1.0);
@@ -222,7 +231,9 @@ export class OilSlickMaterial extends StylizedWaterMaterial {
     let oilSheenLum = dot(oilSheen, vec3<f32>(0.299, 0.587, 0.114));
     let oilChroma = oilSheen - vec3<f32>(oilSheenLum);
     let oilTint = max(vec3<f32>(min(oilSheenLum, 0.048)) + oilChroma * 2.4, vec3<f32>(0.0));
-    let oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * pow(1.0 - oilCos, 1.5) + 0.40 * oilSun);
+    let oilOneMinusCos = 1.0 - oilCos;
+    let oilFresnel = select(0.0, pow(max(oilOneMinusCos, 1e-6), 1.5), oilOneMinusCos > 0.0);
+    let oilMask = smoothstep(0.30, 0.72, oilFlow) * (0.30 + 0.70 * oilFresnel + 0.40 * oilSun);
 
     // Dampen inherited planar sky reflection so base reads as pitch-black obsidian crude oil.
     finalColor = finalColor * mix(0.10, 0.22, oilSlickPatch);

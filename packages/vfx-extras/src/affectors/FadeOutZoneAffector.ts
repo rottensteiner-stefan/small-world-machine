@@ -49,7 +49,7 @@ export class FadeOutZoneAffector extends BatchedAffector {
       // clobbered any ColorOverLife alpha state.
       // `factor` is the attenuation per reference frame (1/60 s); exponentiate by dt so the fade
       // is frame-rate independent (unchanged at 60 Hz).
-      const scale = Math.pow(factor, dt * REFERENCE_FPS);
+      const scale = dt > 0 && Number.isFinite(dt) ? Math.pow(factor, dt * REFERENCE_FPS) : 1;
       arrays.alphas[index]! *= scale;
       if (this.shrinkSize) {
         arrays.sizes[index]! *= scale;

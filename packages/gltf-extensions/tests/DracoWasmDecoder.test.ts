@@ -177,6 +177,13 @@ describe("DracoWasmDecoder", () => {
 
     expect(second).toBe(first);
   });
+
+  it("rejects non-Draco buffers whose byteLength is not 4-byte aligned without RangeError", async () => {
+    const unaligned = new Uint8Array(10).buffer;
+    await expect(DracoDecoder.decode(unaligned, { POSITION: 0 })).rejects.toThrow(
+      /neither a Draco bitstream/,
+    );
+  });
 });
 
 describe("KHR_draco_mesh_compression with the real decoder", () => {
@@ -190,6 +197,7 @@ describe("KHR_draco_mesh_compression with the real decoder", () => {
 
     const gltf = {
       json: {
+        asset: { version: "2.0" },
         bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: cube.byteLength }],
         meshes: [
           {

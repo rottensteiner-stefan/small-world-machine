@@ -39,15 +39,23 @@ describe("DirectoryAssetSink", () => {
 
 describe("DownloadAssetSink", () => {
   it("downloads the single written file and rejects a second one", async () => {
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    const sink = new DownloadAssetSink("out.json");
-    await sink.write("out.json", "{}");
-    await expect(sink.write("again.json", "{}")).rejects.toThrow(/second one/);
-    const blob = await sink.finalize();
-    expect(blob.type).toBe("application/json");
-    expect(click).toHaveBeenCalledOnce();
+    try {
+      const sink = new DownloadAssetSink("out.json");
+      await sink.write("out.json", "{}");
+      await expect(sink.write("again.json", "{}")).rejects.toThrow(/second one/);
+      const blob = await sink.finalize();
+      expect(blob.type).toBe("application/json");
+      expect(click).toHaveBeenCalledOnce();
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
   });
 
   it("throws when nothing was written", async () => {

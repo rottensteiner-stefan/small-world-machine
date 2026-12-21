@@ -184,6 +184,9 @@ export function rotateImage(src: ImageData, angleDeg: number): ImageData {
  * Scales image using crisp Nearest Neighbor (pixel art) or simple Bilinear sampling.
  */
 export function scaleImage(src: ImageData, factor: number): ImageData {
+  if (!Number.isFinite(factor)) {
+    throw new Error(`scaleImage: factor must be a finite number, got ${factor}`);
+  }
   const safeFactor = Math.max(0.1, Math.min(16, factor));
   const outW = Math.max(1, Math.round(src.width * safeFactor));
   const outH = Math.max(1, Math.round(src.height * safeFactor));
@@ -231,9 +234,10 @@ export function recolorImage(
   toHex: string,
   tolerance = 35,
 ): ImageData {
+  const out = makeImageData(src.width, src.height, new Uint8ClampedArray(src.data));
+  if (tolerance < 0 || Number.isNaN(tolerance)) return out;
   const [fromR, fromG, fromB] = hexToRgb(fromHex);
   const [toR, toG, toB] = hexToRgb(toHex);
-  const out = makeImageData(src.width, src.height, new Uint8ClampedArray(src.data));
   const data = out.data;
   const tolSq = tolerance * tolerance;
 
@@ -300,7 +304,7 @@ export function adjustImage(src: ImageData, opts: AdjustOptions): ImageData {
         Math.max(0, Math.min(255, g)),
         Math.max(0, Math.min(255, b)),
       );
-      const newH = (h + hueShift + 360) % 360;
+      const newH = (((h + hueShift) % 360) + 360) % 360;
       const newS = Math.max(0, Math.min(1, s * saturation));
       const [newR, newG, newB] = hsvToRgb(newH, newS, v);
       r = newR;
@@ -365,7 +369,7 @@ export function sepiaImage(src: ImageData): ImageData {
  * Reduces color palette (posterization) for retro 8-bit / 16-bit look.
  */
 export function posterizeImage(src: ImageData, levels = 4): ImageData {
-  const safeLevels = Math.max(2, Math.min(64, levels));
+  const safeLevels = Number.isFinite(levels) ? Math.max(2, Math.min(64, levels)) : 4;
   const step = 255 / (safeLevels - 1);
   const out = makeImageData(src.width, src.height, new Uint8ClampedArray(src.data));
   const data = out.data;
@@ -423,7 +427,7 @@ export function outlineImage(src: ImageData, colorHex = "#000000", thickness = 1
   const out = makeImageData(w, h, new Uint8ClampedArray(src.data));
   const sData = src.data;
   const dData = out.data;
-  const rad = Math.max(1, Math.min(10, Math.round(thickness)));
+  const rad = Number.isFinite(thickness) ? Math.max(1, Math.min(10, Math.round(thickness))) : 1;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -463,8 +467,9 @@ export function outlineImage(src: ImageData, colorHex = "#000000", thickness = 1
  * Chromakeys (removes) a specific background color with tolerance.
  */
 export function chromaKeyImage(src: ImageData, colorHex: string, tolerance = 35): ImageData {
-  const [keyR, keyG, keyB] = hexToRgb(colorHex);
   const out = makeImageData(src.width, src.height, new Uint8ClampedArray(src.data));
+  if (tolerance < 0 || Number.isNaN(tolerance)) return out;
+  const [keyR, keyG, keyB] = hexToRgb(colorHex);
   const data = out.data;
   const tolSq = tolerance * tolerance;
 
@@ -575,7 +580,7 @@ export function generateAoMap(src: ImageData, radius = 4): ImageData {
   const out = makeImageData(w, h);
   const sData = src.data;
   const dData = out.data;
-  const rad = Math.max(1, Math.min(16, radius));
+  const rad = Number.isFinite(radius) ? Math.max(1, Math.min(16, radius)) : 4;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {

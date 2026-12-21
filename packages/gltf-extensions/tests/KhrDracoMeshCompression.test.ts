@@ -32,6 +32,7 @@ describe("KHR_draco_mesh_compression", () => {
 
     const gltf = {
       json: {
+        asset: { version: "2.0" },
         bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: compressedPayload.byteLength }],
         meshes: [
           {
@@ -74,10 +75,14 @@ describe("KHR_draco_mesh_compression", () => {
     expect(mesh?.geometry?.indices).toHaveLength(3);
   });
 
-  it("handles missing bufferView gracefully by returning null", async () => {
+  it("handles missing or out-of-bounds bufferView gracefully by returning null", async () => {
     const gltf = {
       json: {
-        bufferViews: [],
+        asset: { version: "2.0" },
+        bufferViews: [
+          { buffer: 0, byteOffset: -4, byteLength: 4 },
+          { buffer: 0, byteOffset: 4, byteLength: 10 },
+        ],
         meshes: [
           {
             primitives: [
@@ -90,22 +95,43 @@ describe("KHR_draco_mesh_compression", () => {
                   },
                 },
               },
+              {
+                attributes: {},
+                extensions: {
+                  KHR_draco_mesh_compression: {
+                    bufferView: 0, // negative byteOffset
+                    attributes: { POSITION: 0 },
+                  },
+                },
+              },
+              {
+                attributes: {},
+                extensions: {
+                  KHR_draco_mesh_compression: {
+                    bufferView: 1, // exceeds buffer length
+                    attributes: { POSITION: 0 },
+                  },
+                },
+              },
             ],
           },
         ],
         nodes: [{ mesh: 0 }],
       },
-      buffers: [],
+      buffers: [new ArrayBuffer(8)],
     };
 
     const loader = new GltfLoader();
     const scene = await loader.parse(gltf, "");
     expect(scene).toBeDefined();
-    // Primitive failed to decode, so no mesh child added
+    // All primitives failed bounds/index validation, so no mesh child added
     expect(scene.children[0]?.children.length).toBe(0);
   });
 
   it("isolates per-instance Draco plugins via GltfLoaderOptions.extensions without global state (AS07)", async () => {
+    DracoDecoder.setDecodeHandler(() => {
+      throw new Error("global handler must not be called when plugin provides customHandler");
+    });
     const pluginA = createKhrDracoMeshCompressionPlugin({
       customHandler: () =>
         DracoDecoder.createGeometryData({
@@ -124,6 +150,7 @@ describe("KHR_draco_mesh_compression", () => {
     const payload = new Uint8Array([0x44, 0x52, 0x41, 0x43, 0x4f, 1, 2, 3, 4, 5]).buffer;
     const makeGltf = (): { json: Record<string, unknown>; buffers: ArrayBuffer[] } => ({
       json: {
+        asset: { version: "2.0" },
         bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: payload.byteLength }],
         meshes: [
           {

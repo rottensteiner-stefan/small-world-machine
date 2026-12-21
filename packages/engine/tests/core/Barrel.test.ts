@@ -92,6 +92,12 @@ describe("Barrel Geometry (Fass)", () => {
     expect(data.vertices.length).toBeGreaterThan(0);
     expect(data.indices!.length).toBeGreaterThan(0);
 
+    const closedFullData = new Barrel({
+      radiusMiddle: 2.0,
+      radiusEnds: 1.0,
+      height: 4,
+      openEnded: false,
+    }).getGeometryData();
     const openBarrel = new Barrel({
       radiusMiddle: 2.0,
       radiusEnds: 1.0,
@@ -99,7 +105,7 @@ describe("Barrel Geometry (Fass)", () => {
       openEnded: true,
     });
     const openData = openBarrel.getGeometryData();
-    // Open barrel should have fewer vertices than closed barrel (no cap vertices)
-    expect(openData.vertices.length).toBeLessThan(data.vertices.length);
+    // Open barrel should have fewer vertices than a matching full closed barrel (no cap vertices)
+    expect(openData.vertices.length).toBeLessThan(closedFullData.vertices.length);
   });
 });

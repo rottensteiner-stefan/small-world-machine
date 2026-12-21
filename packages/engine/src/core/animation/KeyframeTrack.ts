@@ -176,7 +176,7 @@ export class KeyframeTrack {
       return;
     }
     const lastIdx = len - 1;
-    if (lastIdx <= 0 || time <= times[0]!) {
+    if (lastIdx <= 0 || Number.isNaN(time) || time <= times[0]!) {
       out.i0 = 0;
       out.i1 = 0;
       out.alpha = -1;

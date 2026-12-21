@@ -29,7 +29,7 @@ describe("KHR_texture_basisu", () => {
     BasisTranscoder.setConfig({});
   });
 
-  it("handles missing basisu source index gracefully by returning null", async () => {
+  it("handles missing or out-of-bounds bufferView gracefully by returning null", async () => {
     const textureDef = {
       extensions: {
         KHR_texture_basisu: {
@@ -40,8 +40,37 @@ describe("KHR_texture_basisu", () => {
 
     const readCtx = { json: { images: [] }, state: new Map() };
     const res = await khrTextureBasisu.resolveTexture?.(textureDef, readCtx, "", [], {} as never);
-
     expect(res).toBeNull();
+
+    const oobCtx = {
+      json: {
+        bufferViews: [
+          { buffer: 0, byteOffset: -2, byteLength: 4 },
+          { buffer: 0, byteOffset: 6, byteLength: 4 },
+        ],
+        images: [{ bufferView: 0 }, { bufferView: 1 }],
+      },
+      state: new Map(),
+    };
+    const payload = new ArrayBuffer(8);
+    expect(
+      await khrTextureBasisu.resolveTexture?.(
+        { extensions: { KHR_texture_basisu: { source: 0 } } },
+        oobCtx,
+        "",
+        [payload],
+        {} as never,
+      ),
+    ).toBeNull();
+    expect(
+      await khrTextureBasisu.resolveTexture?.(
+        { extensions: { KHR_texture_basisu: { source: 1 } } },
+        oobCtx,
+        "",
+        [payload],
+        {} as never,
+      ),
+    ).toBeNull();
   });
 
   it("loads external URI images via assetManager.loadBinary [MAJ-09]", async () => {
@@ -126,6 +155,9 @@ describe("KHR_texture_basisu", () => {
   });
 
   it("isolates per-instance BasisU plugins without leaking global static state (AS07)", async () => {
+    BasisTranscoder.setTranscodeHandler(() => {
+      throw new Error("global handler must not be called when plugin provides customHandler");
+    });
     const texA = Texture.empty();
     const texB = Texture.empty();
     const pluginA = createKhrTextureBasisuPlugin({ customHandler: () => texA });

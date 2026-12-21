@@ -57,7 +57,7 @@ export class HoverBehavior extends Behavior {
     this._targetScale = this._baseScale;
 
     this._onPointerEnter = (): void => {
-      if (!this.isActive || !this.enabled) return;
+      if (!this.isActive || !this.enabled || !this.target) return;
       const wasHovered = this._isHovered;
       this._isHovered = true;
       this._targetScale = this._baseScale * this._hoverMultiplier;
@@ -80,6 +80,7 @@ export class HoverBehavior extends Behavior {
     };
 
     this._onPointerLeave = (): void => {
+      if (!this.target) return;
       const wasHovered = this._isHovered;
       this._isHovered = false;
       this._targetScale = this._baseScale;
@@ -108,6 +109,8 @@ export class HoverBehavior extends Behavior {
         this.target.onPointerLeave = undefined;
       }
     }
+    this._isHovered = false;
+    this._targetScale = this._baseScale;
     this._onPointerEnter = undefined;
     this._onPointerLeave = undefined;
     super.onDetach();
@@ -119,7 +122,8 @@ export class HoverBehavior extends Behavior {
     // Smooth dampening for scale
     const diff = this._targetScale - this._currentScale;
     if (Math.abs(diff) > 0.001) {
-      this._currentScale += diff * 15.0 * deltaTime;
+      const factor = Math.max(0, Math.min(1.0, 15.0 * deltaTime));
+      this._currentScale += diff * factor;
       this.target.setScale(this._currentScale);
     } else {
       this._currentScale = this._targetScale;

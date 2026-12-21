@@ -64,7 +64,7 @@ export class FilledPolygon extends AbstractGeometry {
       nz += (cur.x - next.x) * (cur.y + next.y);
     }
     const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-    if (len < EPSILON) {
+    if (!Number.isFinite(len) || len < EPSILON) {
       return new Vector3D(0, 1, 0);
     }
     return new Vector3D(nx / len, ny / len, nz / len);
@@ -84,9 +84,9 @@ export class FilledPolygon extends AbstractGeometry {
       uz = n.y;
     }
     const uLen = Math.sqrt(ux * ux + uy * uy + uz * uz);
-    const vx = (uy * n.z - uz * n.y) / uLen;
-    const vy = (uz * n.x - ux * n.z) / uLen;
-    const vz = (ux * n.y - uy * n.x) / uLen;
+    const vx = (n.y * uz - n.z * uy) / uLen;
+    const vy = (n.z * ux - n.x * uz) / uLen;
+    const vz = (n.x * uy - n.y * ux) / uLen;
     return [(p.x * ux + p.y * uy + p.z * uz) / uLen, p.x * vx + p.y * vy + p.z * vz];
   }
 
@@ -112,7 +112,10 @@ export class FilledPolygon extends AbstractGeometry {
   protected override generateGeometryData(): void {
     if (this.outer.length < 3) {
       this._vertices = new Float32Array();
+      this._uvs = new Float32Array();
+      this._normals = new Float32Array();
       this._indices = undefined;
+      this._wireframeIndices = undefined;
       return;
     }
 
@@ -128,6 +131,7 @@ export class FilledPolygon extends AbstractGeometry {
     const holes3d: Vector3D[][] = [];
     const holes2d: Point2D[][] = [];
     for (const hole of this.holes) {
+      if (hole.length < 3) continue;
       const h3d = hole.map((p: Vector3D) => new Vector3D(p.x, p.y, p.z));
       const h2d = h3d.map((p: Vector3D) => this._project(p));
       if (signedArea(h2d) > EPSILON) {
@@ -182,29 +186,35 @@ export class FilledPolygon extends AbstractGeometry {
     let merged: number[] = [];
     for (let i = 0; i < this._ringBounds[0]!; i++) merged.push(i);
 
+    const holeOrder: { r: number; hIdx: number; maxX: number }[] = [];
     for (let r = 1; r < this._ringBounds.length; r++) {
       const begin = this._ringBounds[r - 1]!;
       const end = this._ringBounds[r]!;
+      if (end - begin < 3) continue;
 
       // Bridge anchor: the rightmost hole vertex (max projected x).
       let hIdx = begin;
       for (let k = begin + 1; k < end; k++) {
         if (this._allPts[k]![0]! > this._allPts[hIdx]![0]!) hIdx = k;
       }
+      holeOrder.push({ r, hIdx, maxX: this._allPts[hIdx]![0]! });
+    }
+    holeOrder.sort((a, b) => b.maxX - a.maxX);
 
+    for (const { r, hIdx } of holeOrder) {
       // Find the closest merged-polygon vertex visible from the anchor.
       let best = -1;
       let bestDist = Infinity;
       for (const mi of merged) {
         const d = dist(this._allPts[mi]!, this._allPts[hIdx]!);
-        if (d < bestDist && this._visible(mi, hIdx)) {
+        if (d < bestDist && this._visible(mi, hIdx, merged)) {
           bestDist = d;
           best = mi;
         }
       }
       if (best < 0) {
         for (const mi of merged) {
-          if (this._visible(mi, hIdx)) {
+          if (this._visible(mi, hIdx, merged)) {
             best = mi;
             break;
           }
@@ -228,13 +238,20 @@ export class FilledPolygon extends AbstractGeometry {
   }
 
   /** True if the open segment between `a` and `b` is a valid bridge: crosses no polygon
-   *  boundary and its midpoint is inside the outer ring and outside every hole. */
-  private _visible(a: number, b: number): boolean {
+   *  boundary or prior bridge, hits no intermediate vertex, and its midpoint is inside the
+   *  outer ring and outside every hole. */
+  private _visible(a: number, b: number, merged: readonly number[]): boolean {
     const pa = this._allPts[a]!;
     const pb = this._allPts[b]!;
     for (let i = 0; i < this._allPts.length; i++) {
+      if (i !== a && i !== b && pointOnOpenSegment(pa, pb, this._allPts[i]!)) return false;
       const next = this._nextOf(i);
       if (segmentsIntersect(pa, pb, this._allPts[i]!, this._allPts[next]!)) return false;
+    }
+    for (let i = 0; i < merged.length; i++) {
+      const u = merged[i]!;
+      const v = merged[(i + 1) % merged.length]!;
+      if (segmentsIntersect(pa, pb, this._allPts[u]!, this._allPts[v]!)) return false;
     }
     const mid: Point2D = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
     if (!pointInside(mid, this._allPts, this._ringBounds, 0)) return false;
@@ -307,6 +324,23 @@ function pointInside(p: Point2D, allPts: Point2D[], ringBounds: number[], ring: 
     if (intersects) inside = !inside;
   }
   return inside;
+}
+
+/** True if `p` lies strictly on the open segment `(a, b)`, excluding both endpoints. */
+function pointOnOpenSegment(a: Point2D, b: Point2D, p: Point2D): boolean {
+  if (
+    (Math.abs(p[0] - a[0]) < EPSILON && Math.abs(p[1] - a[1]) < EPSILON) ||
+    (Math.abs(p[0] - b[0]) < EPSILON && Math.abs(p[1] - b[1]) < EPSILON)
+  ) {
+    return false;
+  }
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const len = Math.sqrt(abx * abx + aby * aby);
+  if (len < EPSILON) return false;
+  if (Math.abs(cross(a, b, p)) > EPSILON * len) return false;
+  const proj = (p[0] - a[0]) * abx + (p[1] - a[1]) * aby;
+  return proj > EPSILON * len && proj < len * len - EPSILON * len;
 }
 
 /** True if open segments (a, b) and (c, d) properly intersect (shared endpoints allowed). */

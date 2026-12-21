@@ -16,8 +16,8 @@ export class CommandHistory {
   private _storageKey: string | undefined;
 
   constructor(options: CommandHistoryOptions = {}) {
-    this._maxEntries = options.maxEntries ?? 100;
-    this._pageStep = options.pageStep ?? 10;
+    this._maxEntries = Math.max(0, options.maxEntries ?? 100);
+    this._pageStep = Math.max(1, options.pageStep ?? 10);
     this._storageKey = options.storageKey;
 
     if (this._storageKey && typeof localStorage !== "undefined") {

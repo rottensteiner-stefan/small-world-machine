@@ -44,6 +44,20 @@ describe("poissonDiskSample", () => {
   it("always returns at least the initial sample, even for a huge minDistance", () => {
     const points = poissonDiskSample({ minDistance: 100, maxAttempts: 5 });
     expect(points.length).toBe(1);
-    expect(Number.isNaN(points[0]!.x)).toBe(false);
+    expect(Number.isFinite(points[0]!.x)).toBe(true);
+    expect(Number.isFinite(points[0]!.y)).toBe(true);
+    expect(Number.isFinite(points[0]!.z)).toBe(true);
+  });
+
+  it("handles maxAttempts=0 and NaN minDistance and rejects inverted bounds", () => {
+    const single = poissonDiskSample({ maxAttempts: 0, minDistance: Number.NaN, seed: 5 });
+    expect(single.length).toBe(1);
+    expect(Number.isFinite(single[0]!.x)).toBe(true);
+
+    expect(() =>
+      poissonDiskSample({
+        bounds: { min: { x: 1, y: 0, z: 0 }, max: { x: -1, y: 1, z: 1 } },
+      }),
+    ).toThrow(/Invalid bounds/);
   });
 });

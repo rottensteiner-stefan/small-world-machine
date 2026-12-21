@@ -85,6 +85,7 @@ export class OpenAiProvider extends HttpVisionProvider {
   }
 
   protected _parseResponse(data: unknown): string {
+    if (!data || typeof data !== "object") return "";
     return (data as OpenAiResponse).choices?.[0]?.message?.content || "";
   }
 
@@ -97,6 +98,7 @@ export class OpenAiProvider extends HttpVisionProvider {
   }
 
   protected override _parseModels(data: unknown): string[] {
+    if (!data || typeof data !== "object") return [];
     return ((data as OpenAiModelsResponse).data ?? [])
       .map((m) => m.id)
       .filter((id) => RELEVANT_MODEL_PATTERN.test(id));

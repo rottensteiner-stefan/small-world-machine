@@ -202,9 +202,18 @@ export class PhysicsSystem {
    * @param dt Delta time in seconds.
    */
   public step(scene: Scene, dt: number): void {
-    if (dt <= 0) return;
+    if (
+      !(dt > 0) ||
+      !Number.isFinite(dt) ||
+      !(this.fixedTimeStep > 0) ||
+      !Number.isFinite(this.fixedTimeStep)
+    ) {
+      return;
+    }
 
-    if (dt > this.maxDeltaTime) dt = this.maxDeltaTime;
+    if (Number.isFinite(this.maxDeltaTime) && this.maxDeltaTime >= 0 && dt > this.maxDeltaTime) {
+      dt = this.maxDeltaTime;
+    }
 
     this._accumulator += dt;
 
@@ -277,6 +286,9 @@ export class PhysicsSystem {
    * How far the accumulator has progressed into the next fixed timestep [0, 1).
    */
   public get interpolationAlpha(): number {
+    if (!(this.fixedTimeStep > 0) || !Number.isFinite(this.fixedTimeStep)) {
+      return 0;
+    }
     return this._accumulator / this.fixedTimeStep;
   }
 

@@ -79,4 +79,23 @@ describe("NoirWaterMaterial Hook-Based Extension", () => {
     }
     expect(Math.floor(1 * inkSteps + 0.5) / inkSteps).toBe(1);
   });
+
+  it("ignores non-finite posterizeSteps, isolates clones, and guards pow(0) bases", () => {
+    const mat = new NoirWaterMaterial({ posterizeSteps: 6, rippleCenter: [1, 2] });
+    mat.posterizeSteps = Number.NaN;
+    expect(mat.posterizeSteps).toBe(6);
+
+    const copy = mat.clone() as NoirWaterMaterial;
+    copy.rippleCenter = [9, 8];
+    expect(mat.rippleCenter).toEqual([1, 2]);
+    expect(copy.getRenderManifest()).not.toBe(mat.getRenderManifest());
+
+    const sources = mat.getShaderDefinition().sources;
+    for (const src of [sources.glsl300?.fs, sources.glsl100?.fs]) {
+      expect(src).toMatch(/taper\s*>\s*0\.0\s*\?\s*pow\(taper,\s*0\.62\)\s*:\s*0\.0/);
+      expect(src).toMatch(/inkOut\s*>\s*0\.0\s*\?\s*pow\(inkOut,\s*2\.2\)\s*:\s*0\.0/);
+    }
+    expect(sources.wgsl).toMatch(/select\(\s*0\.0\s*,\s*pow\(max\(taper,\s*1e-6\),\s*0\.62\)/);
+    expect(sources.wgsl).toMatch(/select\(\s*0\.0\s*,\s*pow\(max\(inkOut,\s*1e-6\),\s*2\.2\)/);
+  });
 });

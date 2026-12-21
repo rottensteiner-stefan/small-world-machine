@@ -63,7 +63,7 @@ export function pressureToBrush(
   baseRadius: number,
   maxRadius: number,
 ): BrushState {
-  const p = Math.min(1, Math.max(0, pressure));
+  const p = Number.isFinite(pressure) ? Math.min(1, Math.max(0, pressure)) : 0;
   const radius = baseRadius + (maxRadius - baseRadius) * Math.pow(p, RADIUS_EXPONENT);
   const relief = Math.pow(p, RELIEF_EXPONENT);
   const lift = p;
@@ -72,8 +72,9 @@ export function pressureToBrush(
 
 /**
  * Distance-stamped interpolation between two stroke endpoints. Each returned point is a center
- * for one brush splat; the first splat covers `from`, the last covers `to`. Returns at least one
- * splat (the destination). // pure
+ * for one brush splat; steps advance strictly past `from` (`i = 1..count`) so chained drag
+ * segments do not double-stamp shared vertices, and the last splat lands on `to`. Returns at least
+ * one splat (the destination). // pure
  */
 export function interpolateStrokeSteps(
   from: StrokePoint,
@@ -83,7 +84,12 @@ export function interpolateStrokeSteps(
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const dist = Math.hypot(dx, dy);
-  if (!Number.isFinite(dist) || dist <= maxStepPx) {
+  if (
+    !Number.isFinite(dist) ||
+    !Number.isFinite(maxStepPx) ||
+    maxStepPx <= 0 ||
+    dist <= maxStepPx
+  ) {
     return [{ x: to.x, y: to.y }];
   }
   const count = Math.min(256, Math.ceil(dist / maxStepPx));
@@ -197,9 +203,9 @@ export function rasterizeSplatDirection(ctx: CanvasRenderingContext2D, splat: Br
 
 /** Helper to expand `#rrggbb` into an 8-digit rgba color string. */
 export function hexWithAlpha(hex: string, alpha: number): string {
+  const a = Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 0;
   const m = /^#?([0-9a-fA-F]{6})$/.exec(hex.trim());
-  if (!m) return `rgba(255, 255, 255, ${Math.min(1, Math.max(0, alpha))})`;
-  const a = Math.min(1, Math.max(0, alpha));
+  if (!m) return `rgba(255, 255, 255, ${a})`;
   return `#${m[1]}${Math.round(a * 255)
     .toString(16)
     .padStart(2, "0")}`;

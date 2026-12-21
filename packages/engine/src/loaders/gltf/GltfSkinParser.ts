@@ -40,6 +40,11 @@ export class GltfSkinParser {
           buffers,
         ) as Float32Array | null;
         if (invData) {
+          if (invData.length < bones.length * 16) {
+            throw new Error(
+              `Skin ${i} inverseBindMatrices accessor has ${invData.length} floats, expected at least ${bones.length * 16}`,
+            );
+          }
           boneInverses = [];
           for (let b = 0; b < bones.length; b++) {
             const m = new Matrix4();

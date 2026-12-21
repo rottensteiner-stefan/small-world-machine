@@ -174,7 +174,8 @@ export class AssetManager {
       }
 
       const contentLength: string | undefined = response.headers.get("content-length") ?? undefined;
-      const total: number = contentLength ? parseInt(contentLength, 10) : 0;
+      const parsedTotal = contentLength ? parseInt(contentLength, 10) : 0;
+      const total: number = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : 0;
 
       if (this._epoch === epoch) {
         this._activeLoaders.set(trackingKey, { loaded: 0, total });
@@ -452,7 +453,8 @@ export class AssetManager {
         }
 
         const contentLength = response.headers.get("content-length");
-        const total = contentLength ? parseInt(contentLength, 10) : 0;
+        const parsedTotal = contentLength ? parseInt(contentLength, 10) : 0;
+        const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : 0;
 
         // Namespaced separately from loadBinary's "binary:" key -- both cache into _binaryCache and
         // could plausibly be called concurrently for the same url, and sharing a tracking key would

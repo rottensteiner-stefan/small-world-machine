@@ -1,9 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { DROP_PRESETS, DropPreset, terminalVelocity } from "../src/drops/DropProperties.js";
 import {
+  DROP_PRESETS,
+  DropPreset,
+  STANDARD_GRAVITY,
+  dripImpactVelocity,
+  terminalVelocity,
+} from "../src/drops/DropProperties.js";
+import {
+  bubbleLifetime,
   capillaryLength,
   deriveLayerParams,
   deriveSurfaceParams,
+  inviscidFactor,
   minimumCapillaryWavelength,
   ohnesorgeNumber,
   reynoldsNumber,
@@ -13,6 +21,7 @@ import {
 import { FLUID_PRESETS, FluidPreset } from "../src/drops/FluidProperties.js";
 
 const WATER = FLUID_PRESETS[FluidPreset.WATER];
+const SEAWATER = FLUID_PRESETS[FluidPreset.SEAWATER];
 const BLOOD = FLUID_PRESETS[FluidPreset.BLOOD];
 const OLIVE_OIL = FLUID_PRESETS[FluidPreset.OLIVE_OIL];
 const RAIN = DROP_PRESETS[DropPreset.RAIN];
@@ -35,6 +44,28 @@ describe("dimensionless numbers", () => {
   it("follows the Atlas 1973 terminal velocity fit", () => {
     expect(terminalVelocity(0.002)).toBeCloseTo(9.65 - 10.3 * Math.exp(-1.2), 6);
     expect(terminalVelocity(0.00001)).toBe(0);
+  });
+
+  it("clamps dripImpactVelocity to [0, terminalVelocity]", () => {
+    expect(dripImpactVelocity(0.004, -2)).toBe(0);
+    expect(dripImpactVelocity(0.004, 0.5)).toBeCloseTo(Math.sqrt(2 * STANDARD_GRAVITY * 0.5), 6);
+    expect(dripImpactVelocity(0.004, 1000)).toBeCloseTo(terminalVelocity(0.004), 6);
+  });
+
+  it("guards inviscidFactor, bubbleLifetime, and surfactant damping bounds", () => {
+    expect(inviscidFactor(0)).toBe(1);
+    expect(inviscidFactor(-1)).toBe(1);
+    expect(inviscidFactor(0.2)).toBe(0);
+
+    expect(bubbleLifetime(WATER)).toBeCloseTo(0.5 * Math.sqrt(WATER.dynamicViscosity / 1e-3), 6);
+    expect(bubbleLifetime({ ...WATER, surfactant: 1, dynamicViscosity: 1 })).toBe(30);
+    expect(bubbleLifetime({ ...WATER, surfactant: -1, dynamicViscosity: -1 })).toBe(0);
+
+    const seawater = deriveSurfaceParams(SEAWATER, RAIN);
+    expect(seawater.kinematicViscosity).toBeCloseTo(
+      (SEAWATER.dynamicViscosity / SEAWATER.density) * (1 + SEAWATER.surfactant),
+      10,
+    );
   });
 });
 

@@ -459,7 +459,12 @@ export class ConvexHull implements BoundingVolumeShape {
       out.copyFrom(b).add(_s3.copyFrom(c).sub(b).scale(w));
       return;
     }
-    const denom = 1 / (va + vb + vc);
+    const sum = va + vb + vc;
+    if (!(sum > 0)) {
+      out.copyFrom(a);
+      return;
+    }
+    const denom = 1 / sum;
     const v = vb * denom;
     const w = vc * denom;
     out.copyFrom(a).add(_s3.copyFrom(ab).scale(v)).add(_s4.copyFrom(ac).scale(w));

@@ -34,7 +34,7 @@ fn fireFbm(p: vec2f) -> f32 {
     let n = normalize(i.n);
     let viewDir = normalize(global.viewPos.xyz - i.wp);
     // Crossed cards seen edge-on collapse to a bright line; fade each card by its facing ratio.
-    let edgeFade = smoothstep(0.0, obj.matParam2.w, abs(dot(n, viewDir)));
+    let edgeFade = smoothstep(0.0, max(obj.matParam2.w, 1e-4), abs(dot(n, viewDir)));
 
     let y = i.uv.y;
     let x = i.uv.x - 0.5;
@@ -48,7 +48,7 @@ fn fireFbm(p: vec2f) -> f32 {
     let wobble = (nA - 0.5) * 0.3 * turbulence * y;
     let body = 1.0 - abs(x + wobble) / max(halfWidth, 1e-3);
     // Erosion grows with height: the base stays solid, the tip tears into tongues.
-    let heat = clamp(body - (1.0 - nB) * 1.1 * pow(y, 0.8) + 0.25 * (1.0 - y), 0.0, 1.0);
+    let heat = clamp(body - (1.0 - nB) * 1.1 * pow(max(y, 0.0), 0.8) + 0.25 * (1.0 - y), 0.0, 1.0);
 
     // Each column burns out at its own slowly wandering height: tongues end staggered, not on one line.
     let tip = 0.68 + 0.27 * fireNoise(vec2f(x * 7.0 + seed * 3.1, time * 1.7));

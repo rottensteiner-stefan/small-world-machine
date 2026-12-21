@@ -44,9 +44,20 @@ export function buildCanopyCoverage(
   options: CanopyCoverageOptions,
 ): CanopyCoverageMap {
   const cell = options.cellSize ?? 1;
-  const opacity = Math.min(1, Math.max(0, options.crownOpacity ?? 0.85));
-  if (!(options.crownRadius > 0) || !(cell > 0)) {
-    throw new Error("[CanopyCoverage] crownRadius and cellSize must be > 0.");
+  const rawOpacity = options.crownOpacity ?? 0.85;
+  const opacity = Number.isFinite(rawOpacity) ? Math.min(1, Math.max(0, rawOpacity)) : 0.85;
+  if (
+    !(options.crownRadius > 0) ||
+    !Number.isFinite(options.crownRadius) ||
+    !(cell > 0) ||
+    !Number.isFinite(cell)
+  ) {
+    throw new Error("[CanopyCoverage] crownRadius and cellSize must be finite and > 0.");
+  }
+  if (!Number.isInteger(count) || count < 0 || count * 4 > records.length) {
+    throw new Error(
+      `[CanopyCoverage] count (${count}) must be a non-negative integer within records (${records.length} floats).`,
+    );
   }
   const bits = new Uint32Array(records.buffer, records.byteOffset, records.length);
   const pose: InstancePose = { yawRadians: 0, uniformScale: 0 };
@@ -117,6 +128,7 @@ export function canopyCoverageAt(map: CanopyCoverageMap, x: number, z: number): 
  * top (the same fade as the field shader's `fieldCanopyAmbient`).
  */
 export function canopyHeightFade(y: number, canopyHeight: number): number {
+  if (!(canopyHeight > 0) || !Number.isFinite(canopyHeight)) return 0;
   const t = Math.min(1, Math.max(0, (y - 0.35 * canopyHeight) / (0.65 * canopyHeight)));
   return 1 - t * t * (3 - 2 * t);
 }
@@ -138,6 +150,15 @@ export function buildCanopyGroundAo(
   groundSize: number,
   texelSize = 1,
 ): CanopyGroundAo {
+  if (
+    !(groundSize > 0) ||
+    !Number.isFinite(groundSize) ||
+    !(texelSize > 0) ||
+    !Number.isFinite(texelSize)
+  ) {
+    throw new Error("[CanopyCoverage] groundSize and texelSize must be finite and > 0.");
+  }
+  const floor = Number.isFinite(ambientFloor) ? Math.min(1, Math.max(0, ambientFloor)) : 0;
   const size = Math.max(1, Math.round(groundSize / texelSize));
   const data = new Uint8ClampedArray(size * size * 4);
   const half = groundSize / 2;
@@ -145,7 +166,7 @@ export function buildCanopyGroundAo(
     const z = half - (row + 0.5) * texelSize;
     for (let col = 0; col < size; col++) {
       const x = -half + (col + 0.5) * texelSize;
-      const g = Math.round((1 - (1 - ambientFloor) * canopyCoverageAt(map, x, z)) * 255);
+      const g = Math.round((1 - (1 - floor) * canopyCoverageAt(map, x, z)) * 255);
       const o = (row * size + col) * 4;
       data[o] = g;
       data[o + 1] = g;

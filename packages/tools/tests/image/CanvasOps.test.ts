@@ -72,33 +72,55 @@ describe("CanvasOps Deterministic Image Transformations", () => {
     expect(trimmed.data[3]).toBe(255);
   });
 
-  it("flips image horizontally and vertically", () => {
+  it("flips image horizontally, vertically, and on both axes", () => {
     const src = createTestImage(4, 4, [0, 0, 0, 255]);
     // Top-left pixel is red
     src.data[0] = 255;
     src.data[1] = 0;
 
     const flipH = flipImage(src, true, false);
-    // Top-right pixel (x=3, y=0) should be red
+    // Top-right pixel (x=3, y=0) should be red, original (0,0) cleared
     expect(flipH.data[3 * 4]).toBe(255);
+    expect(flipH.data[0]).toBe(0);
 
     const flipV = flipImage(src, false, true);
-    // Bottom-left pixel (x=0, y=3) should be red
+    // Bottom-left pixel (x=0, y=3) should be red, original (0,0) cleared
     expect(flipV.data[(3 * 4 + 0) * 4]).toBe(255);
+    expect(flipV.data[0]).toBe(0);
+
+    const flipHV = flipImage(src, true, true);
+    expect(flipHV.data[(3 * 4 + 3) * 4]).toBe(255);
+    expect(flipHV.data[0]).toBe(0);
   });
 
-  it("rotates image by 90 and 180 degrees", () => {
+  it("rotates image by 90, 180, 270, and -90 degrees with exact pixel placement", () => {
     const src = createTestImage(4, 2, [0, 0, 0, 255]);
-    // Set pixel (0, 0) to red
+    // Set pixel (0, 0) to red and (3, 0) to green
     src.data[0] = 255;
+    src.data[3 * 4 + 1] = 255;
 
     const rot90 = rotateImage(src, 90);
     expect(rot90.width).toBe(2);
     expect(rot90.height).toBe(4);
+    // CW 90: (x, y) -> (h - 1 - y, x) so (0,0)->(1,0) and (3,0)->(1,3)
+    expect(rot90.data[(0 * 2 + 1) * 4]).toBe(255);
+    expect(rot90.data[(3 * 2 + 1) * 4 + 1]).toBe(255);
+    expect(rot90.data[0]).toBe(0);
 
     const rot180 = rotateImage(src, 180);
     expect(rot180.width).toBe(4);
     expect(rot180.height).toBe(2);
+    // 180: (0,0)->(3,1) and (3,0)->(0,1)
+    expect(rot180.data[(1 * 4 + 3) * 4]).toBe(255);
+    expect(rot180.data[(1 * 4 + 0) * 4 + 1]).toBe(255);
+    expect(rot180.data[0]).toBe(0);
+
+    const rotNeg90 = rotateImage(src, -90);
+    const rot270 = rotateImage(src, 270);
+    expect(Array.from(rotNeg90.data)).toEqual(Array.from(rot270.data));
+    // CCW 90: (x, y) -> (y, w - 1 - x) so (0,0)->(0,3) and (3,0)->(0,0)
+    expect(rot270.data[(3 * 2 + 0) * 4]).toBe(255);
+    expect(rot270.data[(0 * 2 + 0) * 4 + 1]).toBe(255);
   });
 
   it("scales image using nearest neighbor pixel scaling", () => {
@@ -122,37 +144,69 @@ describe("CanvasOps Deterministic Image Transformations", () => {
     expect(pot.height).toBe(128);
   });
 
-  it("recolors matching pixel hues with tolerance", () => {
-    const src = createTestImage(4, 4, [255, 0, 0, 255]); // Pure red
+  it("recolors matching pixel hues with tolerance and preserves non-matching or transparent pixels", () => {
+    const src = createTestImage(4, 1, [255, 0, 0, 255]); // Pure red
+    src.data[4] = 0;
+    src.data[5] = 255;
+    src.data[6] = 0;
+    src.data[11] = 0; // transparent red must stay untouched
+
     const recolored = recolorImage(src, "#ff0000", "#0000ff", 30);
-    expect(recolored.data[0]).toBe(0);
-    expect(recolored.data[1]).toBe(0);
-    expect(recolored.data[2]).toBe(255); // Turned blue
+    expect(Array.from(recolored.data.subarray(0, 4))).toEqual([0, 0, 255, 255]);
+    expect(Array.from(recolored.data.subarray(4, 8))).toEqual([0, 255, 0, 255]);
+    expect(Array.from(recolored.data.subarray(8, 12))).toEqual([255, 0, 0, 0]);
+
+    // Negative or NaN tolerance must match zero pixels rather than squaring to a positive radius.
+    const negTol = recolorImage(src, "#ff0000", "#0000ff", -50);
+    expect(Array.from(negTol.data.subarray(0, 4))).toEqual([255, 0, 0, 255]);
   });
 
-  it("adjusts brightness, contrast, grayscale, and invert", () => {
-    const src = createTestImage(2, 2, [100, 150, 200, 255]);
+  it("adjusts brightness, contrast, hue, gamma, grayscale, and invert while skipping transparent pixels", () => {
+    const src = makeImageData(2, 1, new Uint8ClampedArray([100, 150, 200, 255, 100, 150, 200, 0]));
 
     const gray = grayscaleImage(src);
     expect(gray.data[0]).toBe(gray.data[1]);
     expect(gray.data[1]).toBe(gray.data[2]);
+    expect(gray.data[0]).toBe(Math.round(0.2126 * 100 + 0.7152 * 150 + 0.0722 * 200));
 
     const inverted = invertImage(src);
-    expect(inverted.data[0]).toBe(255 - 100);
-    expect(inverted.data[1]).toBe(255 - 150);
-    expect(inverted.data[2]).toBe(255 - 200);
+    expect(inverted.data[0]).toBe(155);
+    expect(inverted.data[1]).toBe(105);
+    expect(inverted.data[2]).toBe(55);
+    expect(inverted.data[3]).toBe(255);
 
-    const adjusted = adjustImage(src, { brightness: 1.2 });
-    expect(adjusted.data[0]).toBe(120);
+    const brightened = adjustImage(src, { brightness: 1.2 });
+    expect(Array.from(brightened.data.subarray(0, 4))).toEqual([120, 180, 240, 255]);
+    expect(Array.from(brightened.data.subarray(4, 8))).toEqual([100, 150, 200, 0]);
+
+    const contrasted = adjustImage(src, { contrast: 2.0 });
+    expect(contrasted.data[0]).toBe(73); // ((100/255 - 0.5) * 2 + 0.5) * 255
+    expect(contrasted.data[2]).toBe(255);
+
+    const gammaAdjusted = adjustImage(src, { gamma: 2.0 });
+    expect(gammaAdjusted.data[0]).toBe(Math.round(Math.pow(100 / 255, 0.5) * 255));
+
+    // Large negative hue shift wraps cleanly (equivalent to 0 deg).
+    const hueWrapped = adjustImage(src, { hue: -720 });
+    expect(Array.from(hueWrapped.data.subarray(0, 3))).toEqual([100, 150, 200]);
   });
 
   it("applies posterization, sepia, auto levels, and chroma key", () => {
     const src = createTestImage(4, 4, [120, 130, 140, 255]);
     const post = posterizeImage(src, 4);
     expect([post.data[0], post.data[1], post.data[2], post.data[3]]).toEqual([85, 170, 170, 255]);
+    const postNan = posterizeImage(src, Number.NaN);
+    expect([postNan.data[0], postNan.data[1], postNan.data[2], postNan.data[3]]).toEqual([
+      85, 170, 170, 255,
+    ]);
 
     const sepia = sepiaImage(src);
-    expect(sepia.data[0]).toBeGreaterThan(0);
+    expect(Array.from(sepia.data.subarray(0, 4))).toEqual([
+      Math.min(255, Math.round(0.393 * 120 + 0.769 * 130 + 0.189 * 140)),
+      Math.min(255, Math.round(0.349 * 120 + 0.686 * 130 + 0.168 * 140)),
+      Math.min(255, Math.round(0.272 * 120 + 0.534 * 130 + 0.131 * 140)),
+      255,
+    ]);
 
     const levels = autoLevelsImage(src);
     expect([levels.data[0], levels.data[1], levels.data[2]]).toEqual([120, 130, 140]);
@@ -168,6 +222,8 @@ describe("CanvasOps Deterministic Image Transformations", () => {
 
     const chroma = chromaKeyImage(src, "#78828c", 30);
     expect(chroma.data[3]).toBe(0); // keyed out to transparent
+    const chromaNeg = chromaKeyImage(src, "#78828c", -30);
+    expect(chromaNeg.data[3]).toBe(255); // negative tolerance must match nothing
   });
 
   it("adds pixel-art outline around sprite boundaries", () => {
@@ -188,18 +244,38 @@ describe("CanvasOps Deterministic Image Transformations", () => {
     const borderIdx = (2 * 6 + 1) * 4;
     expect(outlined.data[borderIdx + 1]).toBe(255);
     expect(outlined.data[borderIdx + 3]).toBe(255);
+    // Distant corner stays transparent
+    expect(outlined.data[3]).toBe(0);
   });
 
   it("generates emissive, specular, and ambient occlusion maps", () => {
-    const src = createTestImage(8, 8, [220, 220, 220, 255]);
+    const src = createTestImage(8, 8, [0, 0, 0, 0]);
+    for (let y = 1; y < 7; y++) {
+      for (let x = 1; x < 7; x++) {
+        const i = (y * 8 + x) * 4;
+        const val = x >= 4 ? 220 : 100;
+        src.data[i] = val;
+        src.data[i + 1] = val;
+        src.data[i + 2] = val;
+        src.data[i + 3] = 255;
+      }
+    }
     const emissive = generateEmissiveMap(src, 200);
-    expect(emissive.data[0]).toBe(220);
+    expect(emissive.data[(3 * 8 + 5) * 4]).toBe(220);
+    expect(emissive.data[(3 * 8 + 2) * 4]).toBe(0); // below threshold
 
     const spec = generateSpecularMap(src, false);
-    expect(spec.data[0]).toBeGreaterThan(0);
+    const specInv = generateSpecularMap(src, true);
+    expect(spec.data[(3 * 8 + 5) * 4]).toBe(220);
+    expect(specInv.data[(3 * 8 + 5) * 4]).toBe(35);
 
     const ao = generateAoMap(src, 2);
-    expect(ao.data[0]).toBeGreaterThan(0);
+    // Edge pixel has fewer solid neighbors than interior pixel -> darker AO
+    expect(ao.data[(1 * 8 + 1) * 4]).toBeLessThan(ao.data[(3 * 8 + 3) * 4]!);
+    expect(ao.data[0]).toBe(255); // transparent background stays unoccluded
+
+    const aoNan = generateAoMap(src, Number.NaN);
+    expect(Array.from(aoNan.data)).toEqual(Array.from(generateAoMap(src, 4).data));
   });
 
   it("parses diverse AI command chips from natural text", () => {
@@ -254,5 +330,11 @@ Here is my analysis of your character sprite:
     const src = createTestImage(2048, 2048, [50, 50, 50, 255]);
     // 2048 * 4 = 8192 > 4096
     expect(() => scaleImage(src, 4)).toThrow(/exceed maximum allowed canvas size/);
+  });
+
+  it("rejects non-finite scale factors", () => {
+    const src = createTestImage(4, 4, [50, 50, 50, 255]);
+    expect(() => scaleImage(src, Number.NaN)).toThrow(/finite/);
+    expect(() => scaleImage(src, Number.POSITIVE_INFINITY)).toThrow(/finite/);
   });
 });

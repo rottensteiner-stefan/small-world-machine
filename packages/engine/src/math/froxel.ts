@@ -26,12 +26,13 @@ export function sliceCenterViewDepth(
   far: number,
   slices: number,
 ): number {
-  const clamped = Math.min(Math.max(slice, 0), slices - 1);
+  const safeSlices = Math.max(1, Math.floor(slices));
+  const clamped = Math.min(Math.max(slice, 0), safeSlices - 1);
   const n = Math.max(near, 1e-6);
   const f = Math.max(far, n + 1e-6);
   // Geometric centre of the log-spaced slice, in view-space depth (positive distance from camera).
   // slice=0 must not be at exact near (tangent blows up), so clamp to a tiny epsilon above near.
-  const low = Math.pow(f / n, clamped / slices) * n;
-  const high = Math.pow(f / n, (clamped + 1) / slices) * n;
+  const low = Math.pow(f / n, clamped / safeSlices) * n;
+  const high = Math.pow(f / n, (clamped + 1) / safeSlices) * n;
   return Math.max(n * 1.001, Math.sqrt(low * high));
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { Object3D } from "@small-world-machine/engine";
+import { Object3D, StageZone, StageZoneMarker } from "@small-world-machine/engine";
 import { PropertyPanel } from "../../src/maker/PropertyPanel.js";
 import { UndoStack } from "../../src/maker/UndoStack.js";
 
@@ -39,5 +39,42 @@ describe("PropertyPanel undo base + notifications", () => {
 
     undo.undo();
     expect(obj.name).toBe("A");
+  });
+
+  it("zone point field edit 0.1->0.5, undo, edit 0.1->0.8, undo lands on 0.1 (not 0.5)", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const undo = new UndoStack();
+    const panel = new PropertyPanel(container, undo);
+    const marker = new StageZoneMarker(
+      new StageZone({
+        id: "z1",
+        name: "Zone 1",
+        points: [
+          { u: 0.1, v: 0.2 },
+          { u: 0.9, v: 0.2 },
+          { u: 0.5, v: 0.8 },
+        ],
+      }),
+    );
+    panel.setSelection(marker);
+
+    const uRow = Array.from(container.querySelectorAll(".tp-lblv")).find(
+      (el) => el.querySelector(".tp-lblv_l")?.textContent === "U",
+    );
+    const uInput = uRow?.querySelector("input.tp-txtv_i") as HTMLInputElement | null;
+    if (!uInput) throw new Error("zone point U input not rendered");
+
+    edit(uInput, "0.5");
+    expect(marker.zone.points[0]!.u).toBeCloseTo(0.5);
+
+    undo.undo();
+    expect(marker.zone.points[0]!.u).toBeCloseTo(0.1);
+
+    edit(uInput, "0.8");
+    expect(marker.zone.points[0]!.u).toBeCloseTo(0.8);
+
+    undo.undo();
+    expect(marker.zone.points[0]!.u).toBeCloseTo(0.1);
   });
 });

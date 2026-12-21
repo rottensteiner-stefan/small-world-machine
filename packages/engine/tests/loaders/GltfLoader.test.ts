@@ -131,7 +131,10 @@ describe("GltfLoader node-parsing options", () => {
       nodeNameTransform: (name): string => name.toUpperCase(),
     });
 
-    const root = await loader.parse({ json: { nodes: [{ name: "hero" }] }, buffers: [] }, "");
+    const root = await loader.parse(
+      { json: { asset: { version: "2.0" }, nodes: [{ name: "hero" }] }, buffers: [] },
+      "",
+    );
 
     expect(root.getObjectByName("HERO")).toBeDefined();
     expect(root.getObjectByName("hero")).toBeUndefined();
@@ -141,7 +144,7 @@ describe("GltfLoader node-parsing options", () => {
     const loader = new GltfLoader({ normalizeMixamoRig: true });
 
     const root = await loader.parse(
-      { json: { nodes: [{ name: "mixamorig3:Hips" }] }, buffers: [] },
+      { json: { asset: { version: "2.0" }, nodes: [{ name: "mixamorig3:Hips" }] }, buffers: [] },
       "",
     );
 
@@ -156,7 +159,10 @@ describe("GltfLoader node-parsing options", () => {
       },
     });
 
-    await loader.parse({ json: { nodes: [{ name: "A" }, { name: "B" }] }, buffers: [] }, "");
+    await loader.parse(
+      { json: { asset: { version: "2.0" }, nodes: [{ name: "A" }, { name: "B" }] }, buffers: [] },
+      "",
+    );
 
     expect(seen).toEqual([
       { name: "A", rawName: "A" },
@@ -172,7 +178,10 @@ describe("GltfLoader node-parsing options", () => {
       },
     });
 
-    const root = await loader.parse({ json: { nodes: [{ name: "A" }] }, buffers: [] }, "");
+    const root = await loader.parse(
+      { json: { asset: { version: "2.0" }, nodes: [{ name: "A" }] }, buffers: [] },
+      "",
+    );
 
     expect(receivedRoot).toBe(root);
     expect(receivedRoot?.getObjectByName("A")).toBeDefined();

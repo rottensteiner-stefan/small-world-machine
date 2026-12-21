@@ -123,6 +123,14 @@ describe("MathUtils", () => {
     expect(MathUtils.isPowerOfTwo(15)).toBe(false);
     expect(MathUtils.isPowerOfTwo(1.5)).toBe(false);
     expect(MathUtils.isPowerOfTwo(2.25)).toBe(false);
+    // Beyond 32-bit signed integer range (regression against bitwise truncation)
+    expect(MathUtils.isPowerOfTwo(0x80000000)).toBe(true);
+    expect(MathUtils.isPowerOfTwo(2 ** 32)).toBe(true);
+    expect(MathUtils.isPowerOfTwo(3 * 2 ** 32)).toBe(false);
+    expect(MathUtils.isPowerOfTwo(2 ** 52)).toBe(true);
+    expect(MathUtils.isPowerOfTwo(2 ** 52 + 1)).toBe(false);
+    expect(MathUtils.isPowerOfTwo(NaN)).toBe(false);
+    expect(MathUtils.isPowerOfTwo(Infinity)).toBe(false);
   });
 
   it("should calculate nextPowerOfTwo correctly including non-integers and >32-bit values", () => {

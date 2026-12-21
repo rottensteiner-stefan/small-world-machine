@@ -420,6 +420,15 @@ export class Scene {
     }
   }
 
+  private _removeDynamicOctreeProxy(obj: Object3D, octree: Octree): void {
+    const proxy = this._dynamicOctreeProxies.get(obj);
+    if (!proxy) return;
+    if (proxy.inTree) {
+      octree.remove(obj);
+    }
+    this._dynamicOctreeProxies.delete(obj);
+  }
+
   public updateDynamicOctree(): void {
     const octree = this.dynamicOctree;
     if (!octree) return;
@@ -430,12 +439,16 @@ export class Scene {
     for (let i = 0; i < len; i++) {
       const obj = dynamicNodes[i]!;
       if (obj.isStatic || Scene.isDebugObject(obj) || !obj.geometry) {
+        this._removeDynamicOctreeProxy(obj, octree);
         continue;
       }
 
       obj.computeBounds();
       const bounds = obj.bounds;
-      if (!bounds) continue;
+      if (!bounds) {
+        this._removeDynamicOctreeProxy(obj, octree);
+        continue;
+      }
 
       let proxy = this._dynamicOctreeProxies.get(obj);
       if (!proxy) {

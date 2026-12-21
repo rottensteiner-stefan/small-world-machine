@@ -106,7 +106,7 @@ fn smokeFbmGrad(p: vec2f) -> vec3f {
         let den = smokeFbmGrad(i.uv * obj.matParam3.x + vec2f(offset));
         let rho = clamp(den.x * 1.2, 0.0, 1.0);
         let normal3 = normalize(vec3f(-den.y * obj.matParam3.y, -den.z * obj.matParam3.y, 1.0));
-        let lightDir = normalize(obj.matParam1.xyz);
+        let lightDir = obj.matParam1.xyz / max(length(obj.matParam1.xyz), 1e-4);
         let ndl = max(dot(normal3, lightDir), 0.0);
         let shadow = 1.0 - smoothstep(0.25, 0.9, rho) * obj.matParam2.y;
         let mu = dot(normal3, lightDir);

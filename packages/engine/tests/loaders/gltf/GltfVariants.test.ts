@@ -52,6 +52,13 @@ describe("GltfVariants (KHR_materials_variants)", () => {
     const okUnknown = GltfVariants.selectVariant(root, "Neon Green");
     expect(okUnknown).toBe(false);
     expect(childMesh.material).toBe(defaultMat);
+
+    // Non-integer / non-finite numeric indices must return false instead of silently resetting.
+    expect(GltfVariants.selectVariant(root, Number.NaN)).toBe(false);
+    expect(GltfVariants.selectVariant(root, Number.POSITIVE_INFINITY)).toBe(false);
+    expect(GltfVariants.selectVariant(root, 1.5)).toBe(false);
+    expect(GltfVariants.selectVariant(root, -1)).toBe(false);
+    expect(childMesh.material).toBe(defaultMat);
   });
 
   it("parses KHR_materials_variants in GltfLoader and applies initial variant option", async () => {

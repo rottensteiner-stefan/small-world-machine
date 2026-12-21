@@ -13,6 +13,7 @@ import { EventDispatcherImpl } from "../../../src/core/events/EventDispatcherImp
 import { Scene } from "../../../src/core/Scene.js";
 import { RigidBody } from "../../../src/physix/RigidBody.js";
 import { StaticCollider } from "../../../src/physix/StaticCollider.js";
+import { Cube } from "../../../src/geometry/Cube.js";
 
 describe("SweptVolumeCCD & Continuous Collision Detection Expansion", () => {
   describe("Collision.sweep* analytical geometric tests", () => {
@@ -336,9 +337,11 @@ describe("SweptVolumeCCD & Continuous Collision Detection Expansion", () => {
       // Rotating around Y with omega = 40 rad/s over 1/60s (rotates ~0.67 rad = ~38 deg),
       // the corner swings to x = sqrt(2) * cos(45° - 38°) = ~1.40 m, penetrating/tunneling through wall.
       const box = new Object3D("SpinningBox");
+      box.geometry = new Cube({ size: 2 }).getGeometryData();
       box.position.set(0, 0, 0);
       box.bounds = new OBB(new Vector3D(0, 0, 0), new Vector3D(1.0, 1.0, 1.0));
       box.rigidBody = new RigidBody(1.0);
+      box.rigidBody.angularDamping = 1.0;
       box.rigidBody.angularVelocity.set(0, 40, 0);
       box.updateMatrixWorld();
       scene.add(box);
@@ -348,7 +351,7 @@ describe("SweptVolumeCCD & Continuous Collision Detection Expansion", () => {
       // Box must be clamped before its corner penetrates past the wall
       // With orientation clamped, the rotation around Y must be clamped to the TOI < 1
       const totalRotation = 40 * (1 / 60);
-      expect(box.rotation.y).toBeLessThan(totalRotation);
+      expect(box.rotation.y).toBeLessThan(totalRotation * 0.5);
       expect(box.rotation.y).toBeGreaterThan(0);
     });
 
@@ -385,6 +388,110 @@ describe("SweptVolumeCCD & Continuous Collision Detection Expansion", () => {
       expect(bulletA.position.x).toBeCloseTo(0, 0);
       expect(bulletB.position.x).toBeCloseTo(0, 0);
       expect(bulletA.position.x).toBeLessThanOrEqual(bulletB.position.x + 0.3);
+    });
+
+    it("translates and restores ConvexHull bounds cleanly during bilateral dynamic CCD", () => {
+      const verts = [
+        new Vector3D(-0.5, -0.5, -0.5),
+        new Vector3D(0.5, -0.5, -0.5),
+        new Vector3D(0.5, 0.5, -0.5),
+        new Vector3D(-0.5, 0.5, -0.5),
+        new Vector3D(-0.5, -0.5, 0.5),
+        new Vector3D(0.5, -0.5, 0.5),
+        new Vector3D(0.5, 0.5, 0.5),
+        new Vector3D(-0.5, 0.5, 0.5),
+      ];
+      const faces = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [3, 7, 6, 2],
+        [0, 4, 7, 3],
+        [1, 2, 6, 5],
+      ];
+      const hull = new ConvexHull(verts, faces);
+      hull.translate(new Vector3D(5, 0, 0));
+
+      const shard = new Object3D("DynamicShard");
+      shard.position.set(5, 0, 0);
+      shard.bounds = hull;
+      shard.rigidBody = new RigidBody(1.0);
+      shard.rigidBody.prevPosition.set(10, 0, 0);
+      shard.updateMatrixWorld();
+
+      const bullet = new Object3D("FastSphere");
+      bullet.position.set(0, 0, 0);
+      bullet.bounds = new BoundingSphere(bullet.position, 0.25);
+      bullet.rigidBody = new RigidBody(1.0);
+      bullet.updateMatrixWorld();
+
+      const broadphase = new PhysicsBroadphase();
+      broadphase.update([bullet, shard]);
+
+      const ccd = new SweptVolumeCCD();
+      ccd.checkCandidate(bullet, new Vector3D(12, 0, 0), 0.1, 1 / 60);
+      const clamped = ccd.resolve(broadphase);
+
+      expect(clamped).toContain(bullet);
+      // Shard's world bounds must be restored back to x=5 after bilateral shift to prevPosition=10.
+      expect(hull.center.x).toBeCloseTo(5, 5);
+      expect(hull.vertices[0]!.x).toBeCloseTo(4.5, 5);
+      expect(bullet.position.x).toBeLessThan(10);
+    });
+
+    it("restores target pose between broadphase candidates after angular CCD bisection", () => {
+      const ccd = new SweptVolumeCCD();
+      const spinner = new Object3D("Spinner");
+      spinner.geometry = new Cube({ size: 2 }).getGeometryData();
+      spinner.position.set(0, 0, 0);
+      spinner.rotation.set(0, 40 / 60, 0);
+      spinner.bounds = new OBB(new Vector3D(0, 0, 0), new Vector3D(1.0, 1.0, 1.0));
+      spinner.rigidBody = new RigidBody(1.0);
+      spinner.rigidBody.prevPosition.set(0, 0, 0);
+      spinner.rigidBody.prevRotation.set(0, 0, 0);
+      spinner.rigidBody.angularVelocity.set(0, 40, 0);
+      spinner.updateMatrixWorld();
+      spinner.computeBounds();
+
+      const wallA = new StaticCollider(
+        new BoundingBox(new Vector3D(1.15, -5, -5), new Vector3D(1.25, 5, 5)),
+      );
+      const wallB = new StaticCollider(
+        new BoundingBox(new Vector3D(-5, -5, 1.15), new Vector3D(5, 5, 1.25)),
+      );
+      const broadphase = new PhysicsBroadphase();
+      broadphase.update([wallA, wallB]);
+
+      const targetRotY = spinner.rotation.y;
+      const recordedTargetAxesX: number[] = [];
+      const sweepHost = Collision as unknown as {
+        sweep: (
+          moving: OBB | BoundingBox | BoundingSphere | ConvexHull,
+          originOrDelta: Vector3D,
+          deltaOrTarget: Vector3D | OBB | BoundingBox | BoundingSphere | ConvexHull,
+          targetParam?: OBB | BoundingBox | BoundingSphere | ConvexHull,
+        ) => number;
+      };
+      const origSweep = sweepHost.sweep;
+      sweepHost.sweep = (moving, originOrDelta, deltaOrTarget, targetParam): number => {
+        if (moving === spinner.bounds && moving instanceof OBB) {
+          recordedTargetAxesX.push(moving.axes[0].x);
+        }
+        return origSweep.call(Collision, moving, originOrDelta, deltaOrTarget, targetParam);
+      };
+
+      try {
+        ccd.checkCandidate(spinner, new Vector3D(0, 0, 0), 0.1, 1 / 60);
+        ccd.resolve(broadphase);
+      } finally {
+        sweepHost.sweep = origSweep;
+      }
+
+      expect(recordedTargetAxesX.length).toBeGreaterThanOrEqual(2);
+      // Every candidate must observe the true t=1 orientation, not an intermediate bisection slice.
+      expect(recordedTargetAxesX[1]!).toBeCloseTo(Math.cos(targetRotY), 5);
+      expect(recordedTargetAxesX[0]!).toBeCloseTo(Math.cos(targetRotY), 5);
+      expect(spinner.rotation.y).toBeLessThan(targetRotY);
     });
   });
 });

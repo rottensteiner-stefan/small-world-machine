@@ -3,6 +3,11 @@
 All notable changes to this package will be documented in this file.
 This package adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-22
+
+- **Fixed:** Prevented `detectSpriteBoundsRgba` padding from clipping tight sprite boundaries and cleared overlapping `MapGenerator` export button feedback timers on rapid clicks.
+- **Fixed:** Hardened path/URI security, archive/manifest validation, AI provider error handling, and non-finite/edge-case guards across `MaterialStudioController`, `Pixler`, `Xtractor`, `Forge`, `Maker` gizmos/tools, CLI commands, and core `lod`/`splatter`/`sprite` utilities.
+
 ## [0.1.1] - 2026-11-27
 
 - **Added:** Public scripting and developer API `MakerApi` (`makerApp.api` / `window.maker`) with `loadProp()`, `loadCharacterLineup()`, `getUserObjects()`, `clearUserObjects()`, `select()`, `focus()`, and `setMode()`.

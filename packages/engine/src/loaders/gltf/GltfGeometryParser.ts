@@ -256,7 +256,9 @@ export class GltfGeometryParser {
     const count = source ? source.length : vertexCount;
     const triangles = Math.max(0, count - 2);
     const out =
-      vertexCount > 65535 ? new Uint32Array(triangles * 3) : new Uint16Array(triangles * 3);
+      source instanceof Uint32Array || vertexCount > 65535
+        ? new Uint32Array(triangles * 3)
+        : new Uint16Array(triangles * 3);
     const at = (i: number): number => (source ? source[i]! : i);
     for (let t = 0; t < triangles; t++) {
       const o = t * 3;

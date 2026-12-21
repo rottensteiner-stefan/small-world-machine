@@ -153,6 +153,26 @@ describe("Universal VFX Affectors Deep Physical & Mathematical Analysis", () => 
       expect(len1).toBeGreaterThan(0);
       expect(len2).toBeGreaterThan(0);
       expect(s1.acc[0]).not.toBe(s2.acc[0]);
+
+      // beginFrame advances internal phase according to evolutionSpeed.
+      const before = createArrays(1);
+      setState(before, 0, { pos: [1, 0.5, 0.2], acc: [0, 0, 0] });
+      turb.apply(before, 0, 0.1);
+      turb.beginFrame(0.5);
+      const after = createArrays(1);
+      setState(after, 0, { pos: [1, 0.5, 0.2], acc: [0, 0, 0] });
+      turb.apply(after, 0, 0.1);
+      expect(readState(after, 0).acc).not.toEqual(readState(before, 0).acc);
+
+      // Zero evolutionSpeed or non-positive dt keeps the phase stationary.
+      turb.evolutionSpeed = 0;
+      turb.beginFrame(1.0);
+      turb.evolutionSpeed = 1.0;
+      turb.beginFrame(-1.0);
+      const frozen = createArrays(1);
+      setState(frozen, 0, { pos: [1, 0.5, 0.2], acc: [0, 0, 0] });
+      turb.apply(frozen, 0, 0.1);
+      expect(readState(frozen, 0).acc).toEqual(readState(after, 0).acc);
     });
   });
 
@@ -250,6 +270,27 @@ describe("Universal VFX Affectors Deep Physical & Mathematical Analysis", () => 
       expect(state.vel[1]).toBeCloseTo(16.0); // 20.0 * 0.8
       // Horizontal friction damping
       expect(state.vel[0]).toBeCloseTo(9.0); // 10.0 * 0.9
+
+      // Outward velocity is left untouched even when below the plane.
+      const outward = createArrays(1);
+      setState(outward, 0, { pos: [0, -0.5, 0], vel: [5, 3, 0] });
+      bouncer.apply(outward, 0, 0.1);
+      expect(readState(outward, 0).vel).toEqual([5, 3, 0]);
+
+      // X and Z plane axes reflect their matching velocity component and damp tangentials.
+      const bx = new BouncePlaneAffector({ axis: "x", restitution: 0.5, friction: 0.5 });
+      const ax = createArrays(1);
+      setState(ax, 0, { pos: [-1, 0, 0], vel: [-10, 4, 6] });
+      bx.apply(ax, 0, 0.1);
+      expect(readState(ax, 0).pos[0]).toBe(0);
+      expect(readState(ax, 0).vel).toEqual([5, 2, 3]);
+
+      const bz = new BouncePlaneAffector({ axis: "z", restitution: 0.5, friction: 0.5 });
+      const az = createArrays(1);
+      setState(az, 0, { pos: [0, 0, -1], vel: [4, 6, -10] });
+      bz.apply(az, 0, 0.1);
+      expect(readState(az, 0).pos[2]).toBe(0);
+      expect(readState(az, 0).vel).toEqual([2, 3, 5]);
     });
   });
 });

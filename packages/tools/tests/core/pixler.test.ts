@@ -54,6 +54,11 @@ describe("core/pixler panRgba", () => {
     expect(out.data[0]).toBe(2);
     // (1,0) receives what was at (0,0) wrapped around
     expect(out.data[4]).toBe(1);
+
+    // pan by +1y: row 0 receives row 1, row 1 receives row 0
+    const down = panRgba(src, 0, 1);
+    expect(down.data[0]).toBe(3);
+    expect(down.data[(1 * 2 + 0) * 4]).toBe(1);
   });
 
   it("handles negative deltas with positive-modulo wrap", () => {
@@ -62,6 +67,14 @@ describe("core/pixler panRgba", () => {
     // -1 on a 3-wide image behaves like +2
     const out = panRgba(src, -1, 0);
     expect(out.data[(0 * 3 + 2) * 4]).toBe(255);
+  });
+
+  it("truncates fractional deltas and rejects non-finite deltas", () => {
+    const src = fixture(3, 1, [7, 7, 7, 255]);
+    setRgba(src, 0, 0, [255, 0, 0, 255]);
+    const frac = panRgba(src, 1.9, 0.4);
+    expect(frac.data[4]).toBe(255);
+    expect(() => panRgba(src, Number.NaN, 0)).toThrow(/finite/);
   });
 });
 
@@ -110,7 +123,7 @@ describe("core/pixler mirrorRgba + floodFill (re-exported pure ops)", () => {
     expect(m.data[(0 * 3 + 2) * 4]).toBe(255);
   });
 
-  it("floodFill replaces a connected region in-place", () => {
+  it("floodFill replaces a connected region in-place without crossing a barrier", () => {
     const w = 4;
     const h = 4;
     const data = new Uint8ClampedArray(w * h * 4);
@@ -120,9 +133,15 @@ describe("core/pixler mirrorRgba + floodFill (re-exported pure ops)", () => {
       data[i + 2] = 0;
       data[i + 3] = 255;
     }
+    // Red vertical wall at x=2 isolates column x=3 from the seed at (0,0)
+    for (let y = 0; y < h; y++) {
+      data[(y * w + 2) * 4] = 200;
+    }
     floodFill(data, w, h, 0, 0, [255, 255, 255, 255]);
     expect(data[0]).toBe(255);
-    expect(data[(3 * w + 3) * 4]).toBe(255);
+    expect(data[(3 * w + 1) * 4]).toBe(255);
+    expect(data[(0 * w + 2) * 4]).toBe(200);
+    expect(data[(3 * w + 3) * 4]).toBe(0);
   });
 
   it("computeTrimBounds stays pure and reusable", () => {

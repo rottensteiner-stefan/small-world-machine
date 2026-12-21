@@ -106,6 +106,7 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
   }
 
   public set posterizeSteps(value: number) {
+    if (!Number.isFinite(value)) return;
     this._posterizeSteps = Math.min(8, Math.max(2, Math.round(value)));
   }
 
@@ -207,7 +208,7 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
 
         // Calligraphic stroke width: crest flattens/widens with age, needle-sharp tips
         float crestWidth = mix(0.034, 0.076, age);
-        float strokeHalfW = crestWidth * pow(taper, 0.62);
+        float strokeHalfW = crestWidth * (taper > 0.0 ? pow(taper, 0.62) : 0.0);
 
         // Crisp anti-aliased comic stroke
         float arc = 1.0 - smoothstep(strokeHalfW * 0.65, strokeHalfW, dr);
@@ -221,7 +222,8 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
     // 4. Underwater floor contrast & depth gradient (all posterizeSteps ink tones stay readable)
     // Lift mid-tones gently so the floor reads across ink black / dark charcoal / mid-grey / paper white.
     float rawLuma = dot(finalColor, vec3(0.299, 0.587, 0.114));
-    float inkTone = pow(smoothstep(0.02, 0.52, rawLuma), 0.82);
+    float lumaBand = smoothstep(0.02, 0.52, rawLuma);
+    float inkTone = lumaBand > 0.0 ? pow(lumaBand, 0.82) : 0.0;
 
     // Depth progression: attenuate gently instead of crushing the pool floor to solid black.
     float depthAtten = clamp(depthDiff * 0.22, 0.0, 0.55);
@@ -251,7 +253,7 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
       * (1.0 - step(0.5, contactShadow))
       * (1.0 - step(0.5, max(ripStroke, shoreEdge)));
     float inkOut = mix(inkPosterized, min(inkPosterized + 0.20, 1.0), htDot * htMidBand * 0.55);
-    finalColor = vec3(pow(inkOut, 2.2));
+    finalColor = vec3(inkOut > 0.0 ? pow(inkOut, 2.2) : 0.0);
     `;
 
     const wgslSurface = `
@@ -304,7 +306,7 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
 
         // Calligraphic stroke width: crest flattens/widens with age, needle-sharp tips
         let crestWidth = mix(0.034, 0.076, age);
-        let strokeHalfW = crestWidth * pow(taper, 0.62);
+        let strokeHalfW = crestWidth * select(0.0, pow(max(taper, 1e-6), 0.62), taper > 0.0);
 
         // Crisp anti-aliased comic stroke
         let arc = 1.0 - smoothstep(strokeHalfW * 0.65, strokeHalfW, dr);
@@ -318,7 +320,8 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
     // 4. Underwater floor contrast & depth gradient (all posterizeSteps ink tones stay readable)
     // Lift mid-tones gently so the floor reads across ink black / dark charcoal / mid-grey / paper white.
     let rawLuma = dot(finalColor, vec3<f32>(0.299, 0.587, 0.114));
-    var inkTone = pow(smoothstep(0.02, 0.52, rawLuma), 0.82);
+    let lumaBand = smoothstep(0.02, 0.52, rawLuma);
+    var inkTone = select(0.0, pow(max(lumaBand, 1e-6), 0.82), lumaBand > 0.0);
 
     // Depth progression: attenuate gently instead of crushing the pool floor to solid black.
     let depthAtten = clamp(depthDiff * 0.22, 0.0, 0.55);
@@ -348,7 +351,7 @@ export class NoirWaterMaterial extends StylizedWaterMaterial {
       * (1.0 - step(0.5, contactShadow))
       * (1.0 - step(0.5, max(ripStroke, shoreEdge)));
     let inkOut = mix(inkPosterized, min(inkPosterized + 0.20, 1.0), htDot * htMidBand * 0.55);
-    finalColor = vec3<f32>(pow(inkOut, 2.2));
+    finalColor = vec3<f32>(select(0.0, pow(max(inkOut, 1e-6), 2.2), inkOut > 0.0));
     `;
 
     const baseSources = composeStylizedWaterSources({

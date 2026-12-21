@@ -58,10 +58,14 @@ export function computeGridDimensions(
   cellHeight: number,
   cellAspect: number,
 ): AsciiGridDimensions {
-  const safeW = Math.max(1, Math.round(width));
-  const safeH = Math.max(1, Math.round(height));
-  const safeCellH = Math.max(2, cellHeight);
-  const safeAspect = Math.max(0.25, cellAspect);
+  const safeW = Number.isFinite(width) ? Math.max(1, Math.round(width)) : 1;
+  const safeH = Number.isFinite(height) ? Math.max(1, Math.round(height)) : 1;
+  const safeCellH = Number.isFinite(cellHeight)
+    ? Math.max(2, cellHeight)
+    : ASCII_DEFAULT_CELL_HEIGHT;
+  const safeAspect = Number.isFinite(cellAspect)
+    ? Math.max(0.25, cellAspect)
+    : ASCII_DEFAULT_CELL_ASPECT;
   const safeCellW = safeCellH / safeAspect;
   const cols = Math.max(1, Math.round(safeW / safeCellW));
   const rows = Math.max(1, Math.round(safeH / safeCellH));
@@ -87,7 +91,9 @@ export function pickGlyphIndex(level: number, rampLength: number): number {
 }
 
 export function computeHaloSigmas(actualAspect: number): AsciiHaloSigmas {
-  const aspect = Math.max(0.25, actualAspect);
+  const aspect = Number.isFinite(actualAspect)
+    ? Math.max(0.25, actualAspect)
+    : ASCII_DEFAULT_CELL_ASPECT;
   return {
     nearX: ASCII_NEAR_HALO_SIGMA_Y * aspect,
     nearY: ASCII_NEAR_HALO_SIGMA_Y,
@@ -206,8 +212,8 @@ export function downsampleAndPackGlyphTile(
 }
 
 export function screenBlendChannel(paper: number, halo: number): number {
-  const p = Math.min(1, Math.max(0, paper));
-  const h = Math.min(1, Math.max(0, halo));
+  const p = Number.isFinite(paper) ? Math.min(1, Math.max(0, paper)) : 0;
+  const h = Number.isFinite(halo) ? Math.min(1, Math.max(0, halo)) : 0;
   return p + h - p * h;
 }
 

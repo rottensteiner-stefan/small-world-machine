@@ -140,14 +140,14 @@ export class WeatherEmitter {
 
     const sizeRange = options.particleSize ?? DEFAULT_PARTICLE_SIZE;
     for (let i = 0; i < count; i++) {
-      this._resetParticle(i, sizeRange, true);
+      this._resetParticle(i, sizeRange[0], sizeRange[1], true);
     }
     this._writeAllInstances();
   }
 
   /** Places particle `i` at a random position inside the spawn box (or, on recycle, back at the
    * top with a fresh X/Z), and rerolls its per-particle fall speed/wind phase/size/rotation. */
-  private _resetParticle(i: number, sizeRange: [number, number], initial: boolean): void {
+  private _resetParticle(i: number, minScale: number, maxScale: number, initial: boolean): void {
     const { width, depth, height } = this._spawnArea;
     const x = this._center.x + (this._rng() - 0.5) * width;
     const z = this._center.z + (this._rng() - 0.5) * depth;
@@ -161,7 +161,7 @@ export class WeatherEmitter {
     this._roofCulled[i] = 1;
     this._fallSpeeds[i] = this._randRange(this._fallSpeedRange[0], this._fallSpeedRange[1]);
     this._windPhases[i] = this._rng() * Math.PI * 2;
-    this._scales[i] = this._randRange(sizeRange[0], sizeRange[1]);
+    this._scales[i] = this._randRange(minScale, maxScale);
 
     if (this._tumble) {
       this._rotations[i * 3 + 0] = this._rng() * Math.PI * 2;
@@ -195,17 +195,22 @@ export class WeatherEmitter {
       this._positions[i * 3 + 1]! -= this._fallSpeeds[i]! * deltaTime;
       this._positions[i * 3 + 2]! += windZ * deltaTime;
 
-      // Toroidal horizontal wrap: drifting particles stay within the visible field instead of
-      // thinning out downwind over time.
+      // Toroidal horizontal wrap: drifting particles stay within the visible field even across
+      // multi-period steps instead of thinning out downwind over time.
       const relX = this._positions[i * 3 + 0]! - this._center.x;
-      if (relX > halfWidth) this._positions[i * 3 + 0]! -= width;
-      else if (relX < -halfWidth) this._positions[i * 3 + 0]! += width;
+      if (width > 0 && (relX > halfWidth || relX < -halfWidth)) {
+        const wrappedX = ((((relX + halfWidth) % width) + width) % width) - halfWidth;
+        this._positions[i * 3 + 0] = this._center.x + wrappedX;
+      }
       const relZ = this._positions[i * 3 + 2]! - this._center.z;
-      if (relZ > halfDepth) this._positions[i * 3 + 2]! -= depth;
-      else if (relZ < -halfDepth) this._positions[i * 3 + 2]! += depth;
+      if (depth > 0 && (relZ > halfDepth || relZ < -halfDepth)) {
+        const wrappedZ = ((((relZ + halfDepth) % depth) + depth) % depth) - halfDepth;
+        this._positions[i * 3 + 2] = this._center.z + wrappedZ;
+      }
 
       if (this._positions[i * 3 + 1]! < floorY) {
-        this._resetParticle(i, [this._scales[i]!, this._scales[i]!], false);
+        const scale = this._scales[i]!;
+        this._resetParticle(i, scale, scale, false);
       }
 
       if (this._tumble) {

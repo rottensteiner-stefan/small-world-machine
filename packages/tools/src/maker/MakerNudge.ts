@@ -66,7 +66,7 @@ export function nudgeTranslateDelta(
 ): NudgeDelta {
   let fx = camForwardX;
   let fz = camForwardZ;
-  if (fx * fx + fz * fz < 0.0001) {
+  if (!Number.isFinite(fx) || !Number.isFinite(fz) || fx * fx + fz * fz < 0.0001) {
     fx = 0;
     fz = -1;
   }

@@ -84,7 +84,7 @@ describe("CanvasUndoHistory", () => {
     expect(redoneData.data[0]).toBe(200);
   });
 
-  it("caps stack size and clears redo stack on new push", () => {
+  it("caps stack size with FIFO eviction and clears redo stack on new push", () => {
     const history = new CanvasUndoHistory(3);
     const { canvas, ctx } = createMockCanvas(4, 4, 10);
 
@@ -95,12 +95,16 @@ describe("CanvasUndoHistory", () => {
 
     expect(history.undoCount).toBe(3);
 
-    history.undo(canvas, ctx, "current");
+    expect(history.undo(canvas, ctx, "current")?.label).toBe("Step 4");
     expect(history.canRedo).toBe(true);
 
     // Pushing a new action clears redo
     history.push(canvas, ctx, "Step 5");
     expect(history.canRedo).toBe(false);
+    expect(history.undo(canvas, ctx, "x")?.label).toBe("Step 5");
+    expect(history.undo(canvas, ctx, "x")?.label).toBe("Step 3");
+    expect(history.undo(canvas, ctx, "x")?.label).toBe("Step 2");
+    expect(history.undo(canvas, ctx, "x")).toBeNull();
   });
 
   it("drops the oldest snapshots once the byte budget is exceeded", () => {
@@ -139,7 +143,24 @@ describe("CanvasUndoHistory", () => {
     expect(history.undo(canvas, ctx, "x")?.label).toBe("state before redo");
   });
 
-  it("clear empties both stacks and a new push after undo resets redo", () => {
+  it("clear empties both non-empty undo and redo stacks", () => {
+    const history = new CanvasUndoHistory(10);
+    const { canvas, ctx } = createMockCanvas(2, 2);
+
+    history.push(canvas, ctx, "A");
+    history.push(canvas, ctx, "B");
+    history.undo(canvas, ctx, "current");
+    expect(history.undoCount).toBe(1);
+    expect(history.redoCount).toBe(1);
+
+    history.clear();
+    expect(history.undoCount).toBe(0);
+    expect(history.redoCount).toBe(0);
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(false);
+  });
+
+  it("push after undo clears the redo stack", () => {
     const history = new CanvasUndoHistory(10);
     const { canvas, ctx } = createMockCanvas(2, 2);
 
@@ -148,9 +169,5 @@ describe("CanvasUndoHistory", () => {
     expect(history.redoCount).toBe(1);
     history.push(canvas, ctx, "B");
     expect(history.redoCount).toBe(0);
-
-    history.clear();
-    expect(history.undoCount).toBe(0);
-    expect(history.canUndo).toBe(false);
   });
 });

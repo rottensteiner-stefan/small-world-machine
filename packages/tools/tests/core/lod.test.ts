@@ -12,10 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GltfBinaryParser } from "@small-world-machine/engine/loaders/gltf/GltfBinaryParser.js";
 import type { GltfData } from "@small-world-machine/engine/loaders/gltf/types.js";
+import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import {
+  buildLodGlb,
   computeNormals,
   loadLodSources,
   runLodGeneration,
+  simplifyPrimitive,
   targetTrisForLevel,
   verifyLodGlb,
 } from "../../src/core/lod.js";
@@ -135,7 +138,7 @@ describe("runLodGeneration (synthetic grid)", () => {
 
   it("passes LOD0 through verbatim and reduces LOD1..n monotonically", async () => {
     await withTempDir(async (dir) => {
-      const { glb, trisPerPrim, width, height } = buildGridGlb(32, 32);
+      const { glb, trisPerPrim } = buildGridGlb(32, 32);
       const srcTris = trisPerPrim[0]!;
       const inputPath = join(dir, "gridInput.glb");
       await writeFile(inputPath, glb);
@@ -157,8 +160,6 @@ describe("runLodGeneration (synthetic grid)", () => {
       // The PROVEN large-mesh behavior: reduction hits the calibrated targets (0.02 error
       // reliably marches to the triangle budget on meshes large enough to matter).
       expect(counts[1]!).toBeLessThanOrEqual(Math.floor(srcTris * RATIOS[0]!));
-      void width;
-      void height;
     });
   });
 
@@ -251,5 +252,53 @@ describe("loadLodSources", () => {
       expect(sources[0]!.primitives[0]!.indices.length % 3).toBe(0);
       expect(fileName).toBe("gridInput.glb");
     });
+  });
+
+  it("compacts unreferenced vertices with matching attributes and rejects out-of-range indices", async () => {
+    await MeshoptSimplifier.ready;
+    // Vertex 0 is unreferenced; triangle visits 3 -> 1 -> 2 out of order.
+    const src = {
+      positions: new Float32Array([99, 99, 99, 1, 0, 0, 0, 1, 0, 0, 0, 0]),
+      normals: null,
+      uvs: new Float32Array([9, 9, 1, 0, 0, 1, 0, 0]),
+      colors: null,
+      indices: new Uint32Array([3, 1, 2]),
+      material: undefined,
+    };
+    const out = simplifyPrimitive(src, 1, 0.02);
+    expect(out.positions.length / 3).toBe(3);
+    for (let v = 0; v < 3; v++) {
+      expect(out.uvs![v * 2]!).toBeCloseTo(out.positions[v * 3]!);
+      expect(out.uvs![v * 2 + 1]!).toBeCloseTo(out.positions[v * 3 + 1]!);
+    }
+
+    expect(() =>
+      simplifyPrimitive({ ...src, indices: new Uint32Array([0, 1, 99]) }, 1, 0.02),
+    ).toThrow(/out of range/);
+  });
+
+  it("links every mesh into scenes[0].nodes for multi-mesh GLBs", () => {
+    const prim = {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: null,
+      uvs: null,
+      colors: null,
+      indices: new Uint32Array([0, 1, 2]),
+      material: undefined,
+    };
+    const glb = buildLodGlb(
+      { asset: { version: "2.0" } },
+      [
+        { name: "a", primitives: [prim] },
+        { name: "b", primitives: [prim] },
+      ],
+      "multi",
+      1,
+    );
+    const view = glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer;
+    const gltf = GltfBinaryParser.parseGlb(view);
+    expect(gltf.json.meshes).toHaveLength(2);
+    expect(gltf.json.nodes).toHaveLength(2);
+    expect(gltf.json.scenes?.[0]?.nodes).toEqual([0, 1]);
   });
 });

@@ -190,6 +190,14 @@ describe("DecalStampTool", () => {
     expect(tool.size[0]).toBeGreaterThan(0);
   });
 
+  it("Shift+arrows leave size finite when armed width is zero", async () => {
+    tool.arm({ kitDecal: "kit/bad", name: "Bad", size: [0, 1, 0.5] });
+    await flush();
+    tool.handleKeyDown(key("ArrowRight", { shiftKey: true }));
+    expect(tool.size.every((v) => Number.isFinite(v))).toBe(true);
+    expect(tool.size).toEqual([0, 1, 0.5]);
+  });
+
   it("Escape leaves the mode and removes the ghost", async () => {
     tool.arm(armed);
     await flush();
@@ -324,6 +332,14 @@ describe("DecalStampTool", () => {
       const wallRay = planeRay(new Vector3D(0, 0, 0), wall);
       ctx.raycastRay = vi.fn((o: Vector3D, d: Vector3D) => (o.z > 0 ? wallRay(o, d) : floor(o, d)));
       hit = { point: new Vector3D(0, 0, 0), normal: new Vector3D(0, 1, 0) };
+      tool.arm(armed);
+      await flush();
+      tool.handlePointerMove(5, 5);
+      expect(ctx.setStatus).toHaveBeenCalledWith(expect.stringContaining("corner"));
+
+      // Re-entering after disable() must report the corner fallback again.
+      vi.mocked(ctx.setStatus).mockClear();
+      tool.disable();
       tool.arm(armed);
       await flush();
       tool.handlePointerMove(5, 5);

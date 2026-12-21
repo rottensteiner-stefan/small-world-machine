@@ -145,7 +145,7 @@ export class GltfBinaryParser {
     if (base) output.set(base);
     for (let i = 0; i < sparse.count; i++) {
       const target = indices[i]! * numComponents;
-      if (target + numComponents > output.length) {
+      if (target < 0 || target + numComponents > output.length) {
         throw new Error(
           `[GltfBinaryParser] Sparse accessor index ${indices[i]} is outside count ${accessor.count}`,
         );
@@ -171,6 +171,12 @@ export class GltfBinaryParser {
 
     const accessorByteOffset = accessor.byteOffset || 0;
     const viewByteOffset = bufferView.byteOffset || 0;
+    if (accessorByteOffset < 0 || viewByteOffset < 0 || accessor.count < 0) {
+      throw new Error(
+        `[GltfBinaryParser] Invalid negative offset/count on accessor ${accessor.bufferView} ` +
+          `(viewOffset=${viewByteOffset}, accessorOffset=${accessorByteOffset}, count=${accessor.count})`,
+      );
+    }
     const byteOffset = viewByteOffset + accessorByteOffset;
     const numComponents = this.getComponentCount(accessor.type);
     const count = accessor.count * numComponents;

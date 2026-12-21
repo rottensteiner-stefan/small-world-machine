@@ -27,6 +27,14 @@ describe("WindField uniforms", () => {
   it("clamps calm so the gust remap never divides by zero", () => {
     const wind = new WindField({ calm: 1 });
     expect(Number.isFinite(wind.uniforms[13])).toBe(true);
+    const nanWind = new WindField({ calm: Number.NaN, maxLean: -1 });
+    expect(Number.isFinite(nanWind.uniforms[13])).toBe(true);
+    expect(nanWind.uniforms[12]).toBe(0);
+    nanWind.setDirection(Number.NaN, 0);
+    expect(Number.isFinite(nanWind.directionX)).toBe(true);
+    const prevScroll = nanWind.scroll;
+    nanWind.update(Number.NaN);
+    expect(nanWind.scroll).toBe(prevScroll);
   });
 });
 
@@ -83,6 +91,8 @@ describe("WindField lean", () => {
     expect(Math.hypot(grass.x, grass.z)).toBeLessThan(Math.hypot(tree.x, tree.z));
     const sheltered = wind.sampleLean(5, 5, 15, 1, lean());
     expect(Math.hypot(sheltered.x, sheltered.z)).toBe(0);
+    const overSheltered = wind.sampleLean(5, 5, 15, 2, lean());
+    expect(Math.hypot(overSheltered.x, overSheltered.z)).toBe(0);
   });
 
   it("leans downwind and respects maxLean", () => {
