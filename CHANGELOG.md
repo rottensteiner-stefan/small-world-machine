@@ -2,6 +2,15 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.132.2] - 2026-12-23
+
+### "The most dangerous thought you can have as a creative person is to think you know what you're doing." - Bret Victor
+
+- **Architecture & Bugfixes:**
+  - _Volumetric Fog Optimization (WebGPU):_ Decoupled the 3D froxel grid dimensions from the clustered lighting tile size in `VolumetricFogPassGPU.ts`. Capped the volumetric integration grid to a maximum of 16x16 pixel tiles and 32 depth slices, preventing a 10.5x cell explosion (from ~195k to ~2M cells) when scenes override clustered lighting with extremely fine grids (e.g. 8x8 tiles with 64 slices).
+
+
+
 ## [0.132.1] - 2026-12-22
 
 ### "Program testing can be used to show the presence of bugs, but never to show their absence." - Edsger W. Dijkstra

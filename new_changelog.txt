@@ -1,0 +1,7 @@
+## [0.132.2] - 2026-12-23
+
+### "There is nothing so useless as doing efficiently that which should not be done at all." - Peter Drucker
+
+- **Architecture & Bugfixes:**
+  - _Volumetric Fog Optimization (WebGPU):_ Decoupled the 3D froxel grid dimensions from the clustered lighting tile size in `VolumetricFogPassGPU.ts`. Capped the volumetric integration grid to a maximum of 16x16 pixel tiles and 32 depth slices, preventing a 10.5x cell explosion (from ~195k to ~2M cells) when scenes override clustered lighting with extremely fine grids (e.g. 8x8 tiles with 64 slices).
+

@@ -116,7 +116,9 @@ const RETRY_PASS = { navigationMs: 60000, screenshotMs: 60000 };
 // Showcase 51 (vegetation baseline) builds up to 2× n scene-graph nodes at `?n=20000` (veg-p0 S1,
 // finding F4): software-rendered first frame can take tens of seconds, so it gets the same budget
 // as showcase 50.
-const SLOW_SHOWCASE_NAVIGATION_MS = { 14: 60000, 30: 60000, 50: 120000, 51: 120000, 53: 60000 };
+// Showcase 10 (17 liquid pools + 2x2 Ocean Surf Basin) takes ~35-45 s for its first WebGPU
+// SwiftShader pipeline compile in Chrome 160, exceeding the 20 s default first-pass budget.
+const SLOW_SHOWCASE_NAVIGATION_MS = { 10: 60000, 14: 60000, 30: 60000, 50: 120000, 51: 120000, 53: 60000 };
 
 // Heavy-asset showcases (Khronos reference models) must NOT be judged after the fixed 1 s sleep:
 // the glTF load + first software-rendered frame can take longer, so the screenshot would sample a
@@ -124,7 +126,7 @@ const SLOW_SHOWCASE_NAVIGATION_MS = { 14: 60000, 30: 60000, 50: 120000, 51: 1200
 // event (dispatched after setup AND a stable painted frame) before taking the screenshot.
 // Showcase 51 (finding F4): the fixed 1 s sleep sampled a ground-only frame of the n=20000 forest;
 // the blank check passes on ground+sky, so the gate false-passed -- wait for the real first frame.
-const SHOWCASE_WAIT_READY = { 30: true, 47: true, 48: true, 49: true, 50: true, 51: true, 53: true };
+const SHOWCASE_WAIT_READY = { 10: true, 30: true, 47: true, 48: true, 49: true, 50: true, 51: true, 53: true };
 
 /** Rejects if `promise` has not settled after `ms` (the underlying call keeps running until the page closes). */
 async function withTimeout(promise, ms, what) {
@@ -224,7 +226,7 @@ async function checkShowcase(browser, { showcase, rendererType }, budget) {
   const errors = [];
 
   // Arms the scene-ready flag before any page script runs (the event may fire before `load`).
-  page.evaluateOnNewDocument(() => {
+  await page.evaluateOnNewDocument(() => {
     window.__swmGateReady = false;
     window.addEventListener("small-world-machine:scene-ready", () => {
       window.__swmGateReady = true;
@@ -290,6 +292,7 @@ async function checkShowcase(browser, { showcase, rendererType }, budget) {
     });
 
     let blankCanvasWarning = null;
+    const screenshotMs = Math.max(budget.screenshotMs, SLOW_SHOWCASE_NAVIGATION_MS[showcase] ?? 0);
     if (canvasRect) {
       const screenshotPath = path.join(
         SCREENSHOT_DIR,
@@ -304,7 +307,7 @@ async function checkShowcase(browser, { showcase, rendererType }, budget) {
             height: Math.max(1, Math.round(canvasRect.height)),
           },
         }),
-        budget.screenshotMs,
+        screenshotMs,
         "Page.screenshot",
       );
       fs.writeFileSync(screenshotPath, buffer);

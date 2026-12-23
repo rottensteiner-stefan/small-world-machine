@@ -5,6 +5,10 @@
 ## 1. Core Workflow & Token Saving
 
 - **Planning:** Require detailed plan approval only for major features, complex refactorings, or architectural changes. Small edits, bugfixes, asset generation, and documentation updates should be implemented directly without blocking for prior approval.
+- **Progress Cadence & Cost Brake (Hard Rule):**
+  - *Max ~2 min / ≤ 4–5 silent tool turns:* Never chain 10+ silent `grep`/`cat`/`read` turns while the user only sees raw tool logs. Batch independent reads/searches in parallel (or delegate broad exploration to a `research` subagent), and emit a crisp 1–3 line German progress update in chat (Found / Doing now / Next or blocker) at least every ~2 minutes or every 4–5 sequential tool turns.
+  - *Async commands:* Pass `NotificationTimeoutSeconds: 120` to `run_command` for builds/tests/downloads expected to take > 1 min, and report status when notified.
+  - *Early ambiguity stop:* If a prompt is ambiguous or the first 2–3 lookups do not clearly anchor the target/intent, **stop digging immediately**, share your 2-sentence hypothesis in chat, and ask/confirm before burning time and tokens down a rabbit hole.
 - **Git Permissions & Commit Cadence:** You are explicitly authorized to execute git operations without asking, BUT **do NOT commit immediately after every single micro-edit/change**. Wait until a feature/milestone is cohesively rounded off or the user signals/requests a commit. Every commit message MUST be a pure quote without author/prefixes, and never reused (check `git log` first). Regular commits do NOT touch changelogs; changelogs are updated only during explicit package or engine releases (see `changelog` skill).
 - **Surgical Changes:** Use `replace` tool for edits. NEVER use `write_file` on existing files.
 - **Data Integrity:** Preserve historical entries in logs/changelogs.

@@ -481,20 +481,28 @@ export class VolumetricFogPassGPU implements PostEffectPass {
     height: number,
   ): [number, number, number] {
     const c = renderer.clusterDims;
-    if (
-      c.x >= MIN_INHERITED_FROXEL_DIMS[0] &&
-      c.y >= MIN_INHERITED_FROXEL_DIMS[1] &&
-      c.z >= MIN_INHERITED_FROXEL_DIMS[2]
-    ) {
-      return [c.x, c.y, c.z];
-    }
     const own = computeClusterCounts(
       width,
       height,
       DEFAULT_CLUSTER_TILE_SIZE,
       DEFAULT_CLUSTER_Z_SLICES,
     );
-    return [own.x, own.y, own.z];
+
+    if (
+      c.x < MIN_INHERITED_FROXEL_DIMS[0] ||
+      c.y < MIN_INHERITED_FROXEL_DIMS[1] ||
+      c.z < MIN_INHERITED_FROXEL_DIMS[2]
+    ) {
+      return [own.x, own.y, own.z];
+    }
+
+    // We decouple the froxel volume from the clustered lighting grid to prevent a 3D cell explosion
+    // when the user configures tiny tiles (e.g. 8x8) or massive slice counts (e.g. 64) for light culling.
+    // The froxel grid needs at least MIN_INHERITED_FROXEL_DIMS, but is capped to DEFAULT_CLUSTER_TILE_SIZE (16x16)
+    // and a maximum of 32 depth slices.
+    const maxZ = 32;
+
+    return [Math.min(c.x, own.x), Math.min(c.y, own.y), Math.min(c.z, maxZ)];
   }
 
   private _ensureInjectionLayout(renderer: WebGPURenderer): void {

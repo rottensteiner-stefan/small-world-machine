@@ -701,7 +701,7 @@ describe("VolumetricFogPassGPU robustness and resource lifetime", () => {
     const three = (ctx.createTexture.mock.calls as [{ size: number[]; dimension?: string }][])
       .map((c) => c[0])
       .filter((d) => d.dimension === "3d" && d.size[2]! > 1 && d.size[0]! > 2);
-    expect(three[0]!.size).toEqual([16, 16, 8]);
+    expect(three[0]!.size).toEqual([16, 13, 8]);
   });
 
   it("evicts GPU textures of masks that are no longer bound", () => {
