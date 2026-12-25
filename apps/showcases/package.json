@@ -1,7 +1,7 @@
 {
   "name": "@small-world-machine/showcases",
   "private": true,
-  "version": "0.132.2",
+  "version": "0.133.0",
   "type": "module",
   "dependencies": {
     "@small-world-machine/engine": "*",

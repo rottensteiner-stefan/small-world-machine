@@ -3,6 +3,10 @@
 All notable changes to this package will be documented in this file.
 This package adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-25
+
+- **Added:** Zero-allocation, deterministic (`mulberry32`) `SurfSpraySpawner` for `OceanMaterial.sampleWaveAt` with frame-rate-independent sampling (`samplesPerSecond`), lateral Gerstner displacement (`displacementX`/`displacementZ`), `cameraPos` forwarding for `swellFade`, optional shallow-water `shoreBoost` via `getTerrainHeight`, downwind `windBias`, and `maxEmitsPerFrame` capping.
+
 ## [0.3.1] - 2026-12-22
 
 - **Fixed:** Prevented NaN propagation and zero-distance/zero-denominator division across `AccretionDiskEmitter`, `ParticleLightPool`, `ParticleMeshRenderer`, `ParticleTrailRenderer`, `GPUParticleSystem`, `SubEmitter`, `ColorRamp`, `StatelessParticleGeometry`, and particle affectors (`FadeOutZone`, `PointAttractor`, `ThermalCooling`, `Turbulence`).

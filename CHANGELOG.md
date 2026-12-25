@@ -2,6 +2,17 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.133.0] - 2026-12-25
+
+### "The breaking of a wave cannot explain the whole sea." - Vladimir Nabokov
+
+- **Features:**
+  - _OpenWater breaking surf foam (`OpenWater.frag.{wgsl,glsl,glsl100}`):_ added shallow-water shoaling (`breakingCrest`), asymmetric shore-bound surf bores, contact splash foam, shallow turquoise SSS, and `Ocean`-aligned lit foam while keeping `foamCutoff` active and damping caustics under dense foam. WebGL1 retains its Fresnel-proxy shore foam with matching crest constants plus trailing wash.
+  - _`@small-world-machine/vfx-extras` `0.4.0` (`SurfSpraySpawner`):_ added a zero-allocation, deterministic (`mulberry32`), frame-rate-independent CPU surf-spray spawner for `OceanMaterial.sampleWaveAt` with lateral Gerstner displacement (`displacementX`/`displacementZ`), `cameraPos`-forwarded `swellFade`, optional shallow-water `shoreBoost` via `getTerrainHeight`, downwind `windBias`, and `maxEmitsPerFrame` capping.
+  - _Showcase 10 & Showcase 53 surf-spray demos (`OceanSurfPool.ts`, `apps/showcases/10/showcase.ts`, `apps/showcases/53/showcase.ts`):_ integrated `SurfSpraySpawner` into the Showcase 10 `Ocean Surf` beach basin (`OceanSurfBasin_Spray`, perimeter-clamped inside the travertine walls, skipped in golden mode) and as an independent `DarkFortressCrestSpray` layer in Showcase 53 alongside the existing rock-perimeter mist and ballistic plumes.
+- **Housekeeping & Docs:**
+  - _Test coverage (`SurfSpraySpawner.test.ts`):_ added unit tests covering Gerstner displacement and `cameraPos` forwarding, dry-terrain skipping and `shoreBoost`, frame-rate-independent accumulation with emit/pool caps, and seeded downwind determinism.
+
 ## [0.132.2] - 2026-12-23
 
 ### "The most dangerous thought you can have as a creative person is to think you know what you're doing." - Bret Victor

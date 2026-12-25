@@ -16,7 +16,18 @@ import {
   Texture,
   TextureWrap,
   Vector2D,
+  Vector3D,
 } from "@small-world-machine/engine";
+import {
+  ColorOverLifeAffector,
+  DragAffector,
+  GravityAffector,
+  ParticleMeshRenderer,
+  ParticleSystem,
+  SizeGrowthAffector,
+  SmokeSpriteMaterial,
+  SurfSpraySpawner,
+} from "@small-world-machine/vfx-extras";
 import { buildWashedUpRumBarrels } from "./BeachProps.js";
 import { POOL_RIM_TOP_Y, TILE_UNIT_SIZE } from "./PoolLayout.js";
 
@@ -62,7 +73,7 @@ export interface OceanSurfPoolBuildOptions {
 }
 
 export interface OceanSurfPoolHandle {
-  update: (time: number) => void;
+  update: (time: number, deltaTime?: number, cameraPos?: Vector3D) => void;
   dispose: () => void;
 }
 
@@ -1088,13 +1099,78 @@ export async function buildOceanSurfPool(
   pool.add(oceanWater);
   reflection?.excludedObjects.push(oceanWater);
 
+  // Crest- and shallow-water-triggered surf spray (kept inside the inner basin perimeter).
+  const sprayStart = new Color(0.95, 0.98, 1.0, 0.52);
+  const sprayEnd = new Color(0.88, 0.95, 1.0, 0.0);
+  const sprayMaterial = new SmokeSpriteMaterial({
+    tintStart: sprayStart,
+    tintEnd: sprayEnd,
+    churn: 0.9,
+    softFadeDistance: 0.65,
+    lightIntensity: 0,
+  });
+  const spraySystem = new ParticleSystem({ capacity: 160 });
+  spraySystem.addAffector(new GravityAffector({ acceleration: new Vector3D(0.9, -4.8, -0.7) }));
+  spraySystem.addAffector(new DragAffector({ drag: 1.6 }));
+  spraySystem.addAffector(new SizeGrowthAffector({ rate: 0.65, maxScale: 1.45 }));
+  spraySystem.addAffector(
+    new ColorOverLifeAffector({
+      startColor: sprayStart,
+      endColor: sprayEnd,
+      interpolateColor: false,
+    }),
+  );
+  const sprayRenderer = new ParticleMeshRenderer({
+    name: "OceanSurfBasin_Spray",
+    system: spraySystem,
+    geometryMode: "octagon",
+    material: sprayMaterial,
+    billboard: "spherical",
+    foldAlphaIntoScale: false,
+  });
+  sprayRenderer.mesh.frustumCulled = false;
+  sprayRenderer.mesh.castShadow = false;
+  sprayRenderer.mesh.receiveShadow = false;
+  scene.add(sprayRenderer.mesh);
+  reflection?.excludedObjects.push(sprayRenderer.mesh);
+
+  const sprayFocus = new Vector3D(OCEAN_POOL_CENTER_X, OCEAN_WATER_Y, OCEAN_POOL_CENTER_Z);
+  const sprayInnerLimit = halfInner - 0.18;
+  const spraySpawner = new SurfSpraySpawner({
+    crestThreshold: 0.48,
+    sampleRadius: halfInner * 0.92,
+    samplesPerSecond: 1200,
+    maxEmitsPerFrame: 24,
+    shoreBreakDepth: 0.75,
+    shoreBoost: 0.35,
+    windBias: 0.65,
+    color: new Color(0.96, 0.99, 1.0),
+    seed: 1017,
+    getTerrainHeight: (wx: number, wz: number): number => {
+      const lx = wx - OCEAN_POOL_CENTER_X;
+      const lz = wz - OCEAN_POOL_CENTER_Z;
+      if (Math.abs(lx) >= sprayInnerLimit || Math.abs(lz) >= sprayInnerLimit) {
+        return 999;
+      }
+      return sampleOceanBasinFloorY(lx, lz, halfInner);
+    },
+  });
+
   return {
-    update(time: number): void {
+    update(time: number, deltaTime: number = 0, cameraPos: Vector3D = sprayFocus): void {
       oceanMaterial.time = time;
       palmCrown.rotation.x = Math.sin(time * 0.95) * 0.028;
       palmCrown.rotation.z = Math.cos(time * 0.78 + 0.6) * 0.032;
+      if (deltaTime > 0) {
+        const dt = Math.min(deltaTime, 0.05);
+        spraySpawner.update(dt, sprayFocus, oceanMaterial, spraySystem, OCEAN_WATER_Y, cameraPos);
+        sprayMaterial.time = time;
+        spraySystem.update(dt);
+        sprayRenderer.sync(cameraPos);
+      }
     },
     dispose(): void {
+      scene.remove(sprayRenderer.mesh);
       skyEnvMap.dispose();
     },
   };

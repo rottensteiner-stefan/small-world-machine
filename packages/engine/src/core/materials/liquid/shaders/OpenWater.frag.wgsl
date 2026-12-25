@@ -100,34 +100,58 @@
     let edgeColLinear = sRGBToLinear(edgeColor);
     var finalColor = mix(baseColor, edgeColLinear, edgeBlend);
 
-    // Multi-scale lacy cellular shoreline foam with soft inner wisp transition.
-    let foamBlend = pow(1.0 - saturate(depthDiff / foamDistance), 2.0);
+    // Multi-scale cellular noise & breaking surf bores (foamCutoff keeps density tunable across presets)
+    const SHOALING_START_MULT: f32 = 2.8;
+    const SHOALING_END_MULT: f32 = 0.35;
+    const SHOALING_CREST_BOOST: f32 = 0.45;
+    const CREST_FOAM_THRESHOLD_LOW: f32 = 0.38;
+    const CREST_FOAM_THRESHOLD_HIGH: f32 = 0.78;
+    const CREST_FOAM_INTENSITY: f32 = 0.95;
+    const BORE_FREQ: f32 = 1.4;
+    const BORE_SPEED_MULT: f32 = 0.55;
+    const BORE_NOISE_WARP: f32 = 0.18;
+    const BORE_INTENSITY: f32 = 1.35;
+    const CONTACT_DEPTH_MULT: f32 = 0.22;
+    const SSS_SHALLOW_COLOR: vec3<f32> = vec3<f32>(0.05, 0.32, 0.35);
+    const FOAM_MIN_DIR_LIGHT: vec3<f32> = vec3<f32>(0.45, 0.55, 0.72);
+    const FOAM_AMBIENT_WEIGHT: f32 = 0.7;
+
     let foamUv = i.wp.xz * foamNoiseScale + obj.time * foamNoiseSpeed;
     let foamCell = waterCellNoise(foamUv);
     let foamUvFine = i.wp.xz * (foamNoiseScale * 2.4) - vec2<f32>(obj.time * foamNoiseSpeed * 0.55, obj.time * foamNoiseSpeed * 0.35);
     let fineCell = waterCellNoise(foamUvFine);
-    let laceProduct = foamCell * fineCell;
-    let laceMask = 1.0 - smoothstep(foamCutoff * 0.55, foamCutoff * 0.55 + 0.16, laceProduct);
-    let laceHoles = smoothstep(0.12, 0.48, foamCell * 0.7 + fineCell * 0.5);
-    let innerWisp = smoothstep(0.35, 0.98, foamBlend) * (0.35 + 0.65 * laceHoles);
-    let foamPattern = clamp(mix(laceMask * laceHoles, 1.0, innerWisp * 0.6), 0.0, 1.0);
+    let fNoise = foamCell * 0.65 + fineCell * 0.35;
+    // Maps default foamCutoff (0.6) to [0.32, 0.68]; higher cutoff yields denser foam.
+    let laceLow = clamp(0.62 - foamCutoff * 0.5, 0.05, 0.65);
+    let laceHigh = laceLow + 0.36;
 
-    // Splash pulse: modulates intersection foam intensity over time instead of a static band
-    let splashPhase = dot(normalize(vec2<f32>(1.0, 0.4)), i.wp.xz) * 0.8 - obj.time * 1.6;
-    let splashPulse = 0.6 + 0.4 * sin(splashPhase);
-    let foamMask = foamPattern * smoothstep(0.04, 0.92, foamBlend) * splashPulse * 0.78;
-
-    // Wave-crest foam from vertex Jacobian metric
-    const CREST_FOAM_THRESHOLD_LOW: f32 = 0.65;
-    const CREST_FOAM_THRESHOLD_HIGH: f32 = 0.95;
-    const CREST_FOAM_INTENSITY: f32 = 0.9;
+    // 1. Shallow-water shoaling: waves steepen & break earlier as depth decreases
+    let shallowZone = smoothstep(foamDistance * SHOALING_START_MULT, foamDistance * SHOALING_END_MULT, depthDiff);
+    let breakingCrest = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, i.original_uv.x + shallowZone * SHOALING_CREST_BOOST);
     let crestCell2 = waterCellNoise(foamUv * 2.7 + 11.0);
-    let crestMask = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, i.original_uv.x);
     let crestLace = max(smoothstep(0.35, 0.85, foamCell), smoothstep(0.35, 0.85, crestCell2));
-    let crestFoam = clamp(crestMask * crestLace + crestMask * crestMask * 0.6, 0.0, 1.0) * CREST_FOAM_INTENSITY;
-    let foamMaskFinal = max(foamMask, crestFoam);
+    let crestFoam = clamp(breakingCrest * crestLace + breakingCrest * breakingCrest * 0.6, 0.0, 1.0) * CREST_FOAM_INTENSITY;
 
-    finalColor = mix(finalColor, foamColor, foamMaskFinal);
+    // 2. Asymmetric breaking surf bores running toward the shore (constant borePhase moves to smaller shoreT as time grows)
+    let shoreT = clamp(depthDiff / foamDistance, 0.0, 1.0);
+    let borePhase = fract(shoreT * BORE_FREQ + obj.time * foamNoiseSpeed * BORE_SPEED_MULT + (fNoise - 0.5) * BORE_NOISE_WARP);
+    let boreFront = smoothstep(0.0, 0.12, borePhase) * smoothstep(0.65, 0.15, borePhase);
+    let shoreFade = 1.0 - smoothstep(0.25, 1.0, shoreT);
+    let laceHoles = smoothstep(laceLow, laceHigh, fNoise + (1.0 - shoreT) * 0.25);
+    let boreFoam = boreFront * shoreFade * laceHoles * BORE_INTENSITY;
+
+    // 3. Direct contact splash where water meets terrain/rocks
+    let contactZone = 1.0 - smoothstep(0.0, foamDistance * CONTACT_DEPTH_MULT, depthDiff);
+    let contactFoam = contactZone * smoothstep(max(laceLow - 0.07, 0.0), laceHigh - 0.03, fNoise + 0.2);
+
+    let foamMaskFinal = clamp(max(max(crestFoam, boreFoam), contactFoam), 0.0, 1.0);
+
+    // Subsurface turquoise glow inside breaking shallow waves + Ocean-aligned lit foam
+    let nDotL = max(dot(surfN, lightDir), 0.0);
+    let sssGlow = SSS_SHALLOW_COLOR * shallowZone * (1.0 - foamMaskFinal * 0.6) * max(nDotL, 0.2);
+    let foamLight = foamColor * (0.35 + 0.65 * nDotL * surfaceShadow) * max(global.dirLightColor.rgb, FOAM_MIN_DIR_LIGHT);
+    let litFoam = foamLight + foamColor * sRGBToLinear(global.ambientColor.rgb) * FOAM_AMBIENT_WEIGHT;
+    finalColor = mix(finalColor + sssGlow, litFoam, foamMaskFinal);
 
     // Ground-projected caustics: cells are anchored to the pool floor by following the sun ray
     // (not the view ray, which smeared them radially along the walls). Own scale, independent of foam.
@@ -154,7 +178,7 @@
     let underwaterLuma = dot(refractedColor, vec3<f32>(0.299, 0.587, 0.114));
     let shadowMask = smoothstep(0.05, 0.22, underwaterLuma) * groundShadow;
     let causticsLight = CAUSTICS_LIGHT_TINT * causticsValue * causticsFade * shadowMask * CAUSTICS_GAIN;
-    finalColor += causticsLight;
+    finalColor += causticsLight * (1.0 - foamMaskFinal);
 
     finalColor *= global.exposure;
     finalColor = linearToSRGB(finalColor);

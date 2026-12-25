@@ -101,42 +101,47 @@ void main() {
     vec3 edgeColLinear = pow(edgeColor, vec3(2.2));
     vec3 finalColor = mix(baseColor, edgeColLinear, edgeBlend * 0.3);
 
-    // Multi-scale lacy cellular shoreline foam with soft inner wisp transition.
+    // Multi-scale cellular noise & breaking wave crests (WebGL1 has no depth buffer, so shore foam stays on the Fresnel proxy)
+    const float CREST_FOAM_THRESHOLD_LOW = 0.38;
+    const float CREST_FOAM_THRESHOLD_HIGH = 0.78;
+    const float CREST_FOAM_INTENSITY = 0.95;
+    const float WASH_FOAM_INTENSITY = 0.45;
+    const vec3 SSS_SHALLOW_COLOR = vec3(0.05, 0.32, 0.35);
+    const vec3 FOAM_MIN_DIR_LIGHT = vec3(0.45, 0.55, 0.72);
+    const float FOAM_AMBIENT_WEIGHT = 0.7;
+
     float foamBlend = smoothstep(0.04, 0.04 + 0.5 * foamDistance, fresnel) * 0.6;
     vec2 foamUv = v_worldPos.xz * foamNoiseScale + u_time * foamNoiseSpeed;
     float foamCell = waterCellNoise(foamUv);
     vec2 foamUvFine = v_worldPos.xz * (foamNoiseScale * 2.4) - vec2(u_time * foamNoiseSpeed * 0.55, u_time * foamNoiseSpeed * 0.35);
     float fineCell = waterCellNoise(foamUvFine);
-    float laceProduct = foamCell * fineCell;
-    float laceMask = 1.0 - smoothstep(foamCutoff * 0.55, foamCutoff * 0.55 + 0.16, laceProduct);
-    float laceHoles = smoothstep(0.12, 0.48, foamCell * 0.7 + fineCell * 0.5);
-    float innerWisp = smoothstep(0.35, 0.98, foamBlend) * (0.35 + 0.65 * laceHoles);
-    float foamPattern = clamp(mix(laceMask * laceHoles, 1.0, innerWisp * 0.6), 0.0, 1.0);
+    float fNoise = foamCell * 0.65 + fineCell * 0.35;
+    // Maps default foamCutoff (0.6) to [0.32, 0.68]; higher cutoff yields denser foam.
+    float laceLow = clamp(0.62 - foamCutoff * 0.5, 0.05, 0.65);
+    float laceHigh = laceLow + 0.36;
+    float laceHoles = smoothstep(laceLow, laceHigh, fNoise + foamBlend * 0.25);
 
-    // Splash pulse: modulates intersection foam intensity over time instead of a static band, so
-    // it reads as water repeatedly slapping the object rather than a painted-on ring. Traveling
-    // in wave1's rough direction (baked in as a constant here, not a uniform -- re-deriving the
-    // exact vertex-shader phase would mean duplicating its wave uniforms into the fragment stage).
+    // Splash pulse modulates the Fresnel-proxy shore foam over time
     float splashPhase = dot(normalize(vec2(1.0, 0.4)), v_worldPos.xz) * 0.8 - u_time * 1.6;
     float splashPulse = 0.6 + 0.4 * sin(splashPhase);
-    float foamMask = foamPattern * smoothstep(0.04, 0.92, foamBlend) * splashPulse;
+    float shoreFoam = laceHoles * smoothstep(0.04, 0.92, foamBlend) * splashPulse;
 
-    // Wave-crest foam: v_crest is the vertex-shader Jacobian (wave-folding) metric, 0 on flat
-    // water -> 1 where the Gerstner crests pinch together (replaces the parked normal.y
-    // threshold, which only picked up high-frequency curvature noise).
-    // Anisotropic lace edge network: combines two frequencies of Worley cell walls.
-    // Named constants mirror the shared liquid shader set (OpenWater.frag.glsl/.wgsl).
-    const float CREST_FOAM_THRESHOLD_LOW = 0.65;
-    const float CREST_FOAM_THRESHOLD_HIGH = 0.95;
-    const float CREST_FOAM_INTENSITY = 0.9;
+    // Breaking wave crests & lacy whitecaps from vertex Jacobian metric
     vec2 crestCellUv = foamUv * 2.7 + 11.0;
     float crestCell2 = waterCellNoise(crestCellUv);
-    float crestMask = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, v_crest);
+    float breakingCrest = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, v_crest);
     float crestLace = max(smoothstep(0.35, 0.85, foamCell), smoothstep(0.35, 0.85, crestCell2));
-    float crestFoam = clamp(crestMask * crestLace + crestMask * crestMask * 0.6, 0.0, 1.0) * CREST_FOAM_INTENSITY;
-    foamMask = max(foamMask, crestFoam);
+    float crestFoam = clamp(breakingCrest * crestLace + breakingCrest * breakingCrest * 0.65, 0.0, 1.0) * CREST_FOAM_INTENSITY;
 
-    finalColor = mix(finalColor, foamColor, foamMask);
+    // Trailing foam wash on wave backs
+    float washMask = smoothstep(laceLow, laceHigh, fNoise) * smoothstep(0.28, 0.62, v_crest) * WASH_FOAM_INTENSITY;
+    float foamMask = clamp(max(max(shoreFoam, crestFoam), washMask), 0.0, 1.0);
+
+    float nDotL = max(dot(surfN, lightDir), 0.0);
+    vec3 sssGlow = SSS_SHALLOW_COLOR * breakingCrest * (1.0 - foamMask * 0.6) * max(nDotL, 0.2);
+    vec3 foamLight = foamColor * (0.35 + 0.65 * nDotL) * max(u_dirLightColor, FOAM_MIN_DIR_LIGHT);
+    vec3 litFoam = foamLight + foamColor * pow(max(u_ambientColor, vec3(0.0)), vec3(2.2)) * FOAM_AMBIENT_WEIGHT;
+    finalColor = mix(finalColor + sssGlow, litFoam, foamMask);
 
     // Procedural caustics: a lighter second Worley-noise layer.
     // Named constants mirror the shared liquid shader set (OpenWater.frag.glsl/.wgsl). The
@@ -154,7 +159,7 @@ void main() {
     float caustics2 = 1.0 - waterCellNoise(causticsUv2);
     float causticsValue = pow(caustics1 * caustics2, 1.6) * 3.2;
     float causticsFade = 1.0 - smoothstep(0.0, 1.0, fresnel);
-    finalColor += CAUSTICS_LIGHT_TINT * causticsValue * causticsFade * CAUSTICS_GAIN;
+    finalColor += CAUSTICS_LIGHT_TINT * causticsValue * causticsFade * CAUSTICS_GAIN * (1.0 - foamMask);
 
     finalColor = pow(finalColor, vec3(1.0 / 2.2));
 

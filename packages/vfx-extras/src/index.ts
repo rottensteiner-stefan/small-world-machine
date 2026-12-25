@@ -11,6 +11,7 @@ export * from "./math/Curve1D.js";
 export * from "./math/ColorRamp.js";
 export * from "./spawners/EmitterShapes.js";
 export * from "./spawners/SubEmitter.js";
+export * from "./spawners/SurfSpraySpawner.js";
 export * from "./geometry/OctagonBillboardGeometry.js";
 export * from "./analytical/index.js";
 export * from "./fire/index.js";

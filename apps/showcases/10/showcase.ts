@@ -1057,7 +1057,7 @@ export class Showcase extends AbstractShowcase {
       liquid.time = this._time;
     }
 
-    this._oceanSurfPool?.update(this._time);
+    this._oceanSurfPool?.update(this._time, deltaTime, this.camera.position);
 
     this._reflection?.updateReflection(this.scene, this.camera, this.renderer);
 

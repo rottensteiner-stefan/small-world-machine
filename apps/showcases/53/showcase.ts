@@ -53,6 +53,7 @@ import {
   SizeGrowthAffector,
   SmokeSpriteMaterial,
   StatelessParticleMaterial,
+  SurfSpraySpawner,
 } from "@small-world-machine/vfx-extras";
 import type { ParticleOptions } from "@small-world-machine/vfx-extras";
 import {
@@ -248,6 +249,10 @@ export class Showcase extends AbstractShowcase {
   private _spraySystem: ParticleSystem | undefined = undefined;
   private _sprayRenderer: ParticleMeshRenderer | undefined = undefined;
   private _sprayMaterial: SmokeSpriteMaterial | undefined = undefined;
+  private _crestSpraySpawner: SurfSpraySpawner | undefined = undefined;
+  private _crestSpraySystem: ParticleSystem | undefined = undefined;
+  private _crestSprayRenderer: ParticleMeshRenderer | undefined = undefined;
+  private _crestSprayMaterial: SmokeSpriteMaterial | undefined = undefined;
   private _ballisticSprayMesh: Object3D | undefined = undefined;
   private _ballisticSprayMat: StatelessParticleMaterial | undefined = undefined;
   private _asciiEnabled: boolean = false;
@@ -1023,6 +1028,52 @@ export class Showcase extends AbstractShowcase {
       this._stepSeaSpray(1 / 12);
     }
 
+    // Dynamic crest-triggered open-water spray layered independently over the rock perimeter mist.
+    const crestStart = new Color(0.68, 0.8, 0.92, 0.24);
+    const crestEnd = new Color(0.42, 0.54, 0.68, 0.0);
+    this._crestSprayMaterial = new SmokeSpriteMaterial({
+      tintStart: crestStart,
+      tintEnd: crestEnd,
+      churn: 1.05,
+      softFadeDistance: 2.5,
+      lightIntensity: 0,
+    });
+    this._crestSpraySystem = new ParticleSystem({ capacity: 120 });
+    this._crestSpraySystem.addAffector(
+      new GravityAffector({ acceleration: new Vector3D(6.5, -5.2, 4.2) }),
+    );
+    this._crestSpraySystem.addAffector(new DragAffector({ drag: 1.0 }));
+    this._crestSpraySystem.addAffector(new SizeGrowthAffector({ rate: 0.9, maxScale: 3.5 }));
+    this._crestSpraySystem.addAffector(
+      new ColorOverLifeAffector({
+        startColor: crestStart,
+        endColor: crestEnd,
+        interpolateColor: false,
+      }),
+    );
+    this._crestSprayRenderer = new ParticleMeshRenderer({
+      name: "DarkFortressCrestSpray",
+      system: this._crestSpraySystem,
+      geometryMode: "octagon",
+      material: this._crestSprayMaterial,
+      billboard: "spherical",
+      foldAlphaIntoScale: false,
+    });
+    this._crestSprayRenderer.mesh.frustumCulled = false;
+    this._crestSprayRenderer.mesh.castShadow = false;
+    this._crestSprayRenderer.mesh.receiveShadow = false;
+    this._reflection?.excludedObjects.push(this._crestSprayRenderer.mesh);
+    this.scene.add(this._crestSprayRenderer.mesh);
+    this._crestSpraySpawner = new SurfSpraySpawner({
+      crestThreshold: 0.72,
+      sampleRadius: 85.0,
+      samplesPerSecond: 1440.0,
+      maxEmitsPerFrame: 12,
+      windBias: 1.4,
+      color: new Color(0.84, 0.92, 0.98),
+      seed: 5317,
+    });
+
     // Zero-state, zero-CPU-loop analytical ballistic Gischt plumes locked to the dual-wave rock surge.
     const burstSpecs = buildPerimeterBurstSpecs({
       count: 10800,
@@ -1109,6 +1160,27 @@ export class Showcase extends AbstractShowcase {
     }
     sys.update(dt);
     renderer.sync(this.camera.position);
+
+    if (
+      this._crestSpraySpawner &&
+      this._crestSpraySystem &&
+      this._crestSprayRenderer &&
+      this._oceanMaterial
+    ) {
+      this._crestSpraySpawner.update(
+        dt,
+        this.camera.position,
+        this._oceanMaterial,
+        this._crestSpraySystem,
+        FORTRESS_WATER_Y,
+        this.camera.position,
+      );
+      if (this._crestSprayMaterial) {
+        this._crestSprayMaterial.time = this._elapsed;
+      }
+      this._crestSpraySystem.update(dt);
+      this._crestSprayRenderer.sync(this.camera.position);
+    }
   }
 
   private _placeModularProps(
@@ -1850,6 +1922,9 @@ export class Showcase extends AbstractShowcase {
     this._rain?.dispose();
     if (this._sprayRenderer) {
       this._sprayRenderer.mesh.parent?.remove(this._sprayRenderer.mesh);
+    }
+    if (this._crestSprayRenderer) {
+      this._crestSprayRenderer.mesh.parent?.remove(this._crestSprayRenderer.mesh);
     }
     if (this._ballisticSprayMesh) {
       this._ballisticSprayMesh.parent?.remove(this._ballisticSprayMesh);

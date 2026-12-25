@@ -127,34 +127,58 @@ void main() {
     vec3 edgeColLinear = sRGBToLinear(edgeColor);
     vec3 finalColor = mix(baseColor, edgeColLinear, edgeBlend);
 
-    // Multi-scale lacy cellular shoreline foam with soft inner wisp transition.
-    float foamBlend = pow(1.0 - clamp(depthDiff / foamDistance, 0.0, 1.0), 2.0);
+    // Multi-scale cellular noise & breaking surf bores (foamCutoff keeps density tunable across presets)
+    const float SHOALING_START_MULT = 2.8;
+    const float SHOALING_END_MULT = 0.35;
+    const float SHOALING_CREST_BOOST = 0.45;
+    const float CREST_FOAM_THRESHOLD_LOW = 0.38;
+    const float CREST_FOAM_THRESHOLD_HIGH = 0.78;
+    const float CREST_FOAM_INTENSITY = 0.95;
+    const float BORE_FREQ = 1.4;
+    const float BORE_SPEED_MULT = 0.55;
+    const float BORE_NOISE_WARP = 0.18;
+    const float BORE_INTENSITY = 1.35;
+    const float CONTACT_DEPTH_MULT = 0.22;
+    const vec3 SSS_SHALLOW_COLOR = vec3(0.05, 0.32, 0.35);
+    const vec3 FOAM_MIN_DIR_LIGHT = vec3(0.45, 0.55, 0.72);
+    const float FOAM_AMBIENT_WEIGHT = 0.7;
+
     vec2 foamUv = v_worldPos.xz * foamNoiseScale + u_time * foamNoiseSpeed;
     float foamCell = waterCellNoise(foamUv);
     vec2 foamUvFine = v_worldPos.xz * (foamNoiseScale * 2.4) - vec2(u_time * foamNoiseSpeed * 0.55, u_time * foamNoiseSpeed * 0.35);
     float fineCell = waterCellNoise(foamUvFine);
-    float laceProduct = foamCell * fineCell;
-    float laceMask = 1.0 - smoothstep(foamCutoff * 0.55, foamCutoff * 0.55 + 0.16, laceProduct);
-    float laceHoles = smoothstep(0.12, 0.48, foamCell * 0.7 + fineCell * 0.5);
-    float innerWisp = smoothstep(0.35, 0.98, foamBlend) * (0.35 + 0.65 * laceHoles);
-    float foamPattern = clamp(mix(laceMask * laceHoles, 1.0, innerWisp * 0.6), 0.0, 1.0);
+    float fNoise = foamCell * 0.65 + fineCell * 0.35;
+    // Maps default foamCutoff (0.6) to [0.32, 0.68]; higher cutoff yields denser foam.
+    float laceLow = clamp(0.62 - foamCutoff * 0.5, 0.05, 0.65);
+    float laceHigh = laceLow + 0.36;
 
-    // Splash pulse: modulates intersection foam intensity over time instead of a static band
-    float splashPhase = dot(normalize(vec2(1.0, 0.4)), v_worldPos.xz) * 0.8 - u_time * 1.6;
-    float splashPulse = 0.6 + 0.4 * sin(splashPhase);
-    float foamMask = foamPattern * smoothstep(0.04, 0.92, foamBlend) * splashPulse * 0.78;
-
-    // Wave-crest foam from vertex Jacobian metric
-    const float CREST_FOAM_THRESHOLD_LOW = 0.65;
-    const float CREST_FOAM_THRESHOLD_HIGH = 0.95;
-    const float CREST_FOAM_INTENSITY = 0.9;
+    // 1. Shallow-water shoaling: waves steepen & break earlier as depth decreases
+    float shallowZone = smoothstep(foamDistance * SHOALING_START_MULT, foamDistance * SHOALING_END_MULT, depthDiff);
+    float breakingCrest = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, v_crest + shallowZone * SHOALING_CREST_BOOST);
     float crestCell2 = waterCellNoise(foamUv * 2.7 + 11.0);
-    float crestMask = smoothstep(CREST_FOAM_THRESHOLD_LOW, CREST_FOAM_THRESHOLD_HIGH, v_crest);
     float crestLace = max(smoothstep(0.35, 0.85, foamCell), smoothstep(0.35, 0.85, crestCell2));
-    float crestFoam = clamp(crestMask * crestLace + crestMask * crestMask * 0.6, 0.0, 1.0) * CREST_FOAM_INTENSITY;
-    foamMask = max(foamMask, crestFoam);
+    float crestFoam = clamp(breakingCrest * crestLace + breakingCrest * breakingCrest * 0.6, 0.0, 1.0) * CREST_FOAM_INTENSITY;
 
-    finalColor = mix(finalColor, foamColor, foamMask);
+    // 2. Asymmetric breaking surf bores running toward the shore (constant borePhase moves to smaller shoreT as time grows)
+    float shoreT = clamp(depthDiff / foamDistance, 0.0, 1.0);
+    float borePhase = fract(shoreT * BORE_FREQ + u_time * foamNoiseSpeed * BORE_SPEED_MULT + (fNoise - 0.5) * BORE_NOISE_WARP);
+    float boreFront = smoothstep(0.0, 0.12, borePhase) * smoothstep(0.65, 0.15, borePhase);
+    float shoreFade = 1.0 - smoothstep(0.25, 1.0, shoreT);
+    float laceHoles = smoothstep(laceLow, laceHigh, fNoise + (1.0 - shoreT) * 0.25);
+    float boreFoam = boreFront * shoreFade * laceHoles * BORE_INTENSITY;
+
+    // 3. Direct contact splash where water meets terrain/rocks
+    float contactZone = 1.0 - smoothstep(0.0, foamDistance * CONTACT_DEPTH_MULT, depthDiff);
+    float contactFoam = contactZone * smoothstep(max(laceLow - 0.07, 0.0), laceHigh - 0.03, fNoise + 0.2);
+
+    float foamMask = clamp(max(max(crestFoam, boreFoam), contactFoam), 0.0, 1.0);
+
+    // Subsurface turquoise glow inside breaking shallow waves + Ocean-aligned lit foam
+    float nDotL = max(dot(surfN, lightDir), 0.0);
+    vec3 sssGlow = SSS_SHALLOW_COLOR * shallowZone * (1.0 - foamMask * 0.6) * max(nDotL, 0.2);
+    vec3 foamLight = foamColor * (0.35 + 0.65 * nDotL * surfaceShadow) * max(u_dirLightColor, FOAM_MIN_DIR_LIGHT);
+    vec3 litFoam = foamLight + foamColor * sRGBToLinear(u_ambientColor) * FOAM_AMBIENT_WEIGHT;
+    finalColor = mix(finalColor + sssGlow, litFoam, foamMask);
 
     // Ground-projected caustics: cells are anchored to the pool floor by following the sun ray
     // (not the view ray, which smeared them radially along the walls). Own scale, independent of foam.
@@ -180,7 +204,7 @@ void main() {
     float underwaterLuma = dot(refractedColor, vec3(0.299, 0.587, 0.114));
     float shadowMask = smoothstep(0.05, 0.22, underwaterLuma) * groundShadow;
     vec3 causticsLight = CAUSTICS_LIGHT_TINT * causticsValue * causticsFade * shadowMask * CAUSTICS_GAIN;
-    finalColor += causticsLight;
+    finalColor += causticsLight * (1.0 - foamMask);
 
     finalColor *= u_exposure;
     finalColor = linearToSRGB(finalColor);

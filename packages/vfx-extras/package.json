@@ -1,6 +1,6 @@
 {
   "name": "@small-world-machine/vfx-extras",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Visual effects, force-field affectors, and high-performance particle systems for Small World Machine.",
   "type": "module",
   "license": "MIT",
