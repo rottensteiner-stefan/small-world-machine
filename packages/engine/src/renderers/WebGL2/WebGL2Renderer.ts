@@ -235,6 +235,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       this._texCache,
       this.defaultTexture,
       this.defaultCubeTexture,
+      { onMutateActiveUnit: (): void => this.invalidateActiveTextureUnit() },
     );
     this._initIblFallbackTextures();
     this.gl.enable(this.gl.DEPTH_TEST);
@@ -390,7 +391,9 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   /** @inheritdoc */
   protected override _onPostRender(): void {
+    this.setActiveTexture(0);
     this._renderTargets.onPostRender();
+    this.invalidateActiveTextureUnit();
   }
 
   /** @inheritdoc */
@@ -430,11 +433,13 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   /** @inheritdoc */
   public override copyToOpaqueNormalTexture(): void {
+    this.setActiveTexture(0);
     this._opaqueCapture.copyToOpaqueNormalTexture(
       this.gl,
       this._renderTargets.hdrFbo,
       this.hasNormalTarget,
     );
+    this.invalidateActiveTextureUnit();
   }
 
   /** @inheritdoc */
@@ -448,13 +453,16 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
   }
 
   public bindMainRenderTarget(): boolean {
-    return this._renderTargets.bindMainRenderTarget(
+    this.setActiveTexture(0);
+    const result = this._renderTargets.bindMainRenderTarget(
       this.gl,
       this.postProcessing.enabled,
       this._quality.normalBuffer === true,
       this._textures,
       this.context.shaderRegistry,
     );
+    this.invalidateActiveTextureUnit();
+    return result;
   }
 
   public bindPostProcessRenderTarget(): void {
@@ -462,20 +470,24 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
   }
 
   public copyToOpaqueTexture(): void {
+    this.setActiveTexture(0);
     this._opaqueCapture.copyToOpaqueTexture(
       this.gl,
       this._renderTargets.hdrFbo,
       this.postProcessing.enabled,
       this._textures,
     );
+    this.invalidateActiveTextureUnit();
   }
 
   public copyToOpaqueDepthTexture(): void {
+    this.setActiveTexture(0);
     this._opaqueCapture.copyToOpaqueDepthTexture(
       this.gl,
       this._renderTargets.hdrFbo,
       this._renderTargets.isOffscreenRenderTarget,
     );
+    this.invalidateActiveTextureUnit();
   }
 
   public flushPostProcess(): void {
@@ -543,7 +555,9 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
   /** Renders shadow maps for all shadow-casting lights. */
   public renderShadowMaps(lights: LightDataInterface, sortedGroups: RenderBatch[]): void {
+    this.setActiveTexture(0);
     this._shadows.renderShadowMaps(this._getShadowHost(), lights, sortedGroups);
+    this.invalidateActiveTextureUnit();
   }
 
   /**
@@ -976,6 +990,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
 
     if (extraParams && extraParams[1]! > 0.0 && manifest.textures["u_diffuseMap"]) {
       const tex = manifest.textures["u_diffuseMap"] as Texture;
+      this.setActiveTexture(0);
       this.bindTextureUnit(
         0,
         this.gl.TEXTURE_2D,
@@ -1340,6 +1355,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       undefined !== irrUnit &&
       this._isTextureUnitAvailable(irrUnit, "u_irradianceMap")
     ) {
+      this.setActiveTexture(irrUnit);
       const tex = scene.irradianceMap
         ? this._textures.getWebGLCubeTexture(scene.irradianceMap, this._quality)
         : this._blackCubeTexture;
@@ -1354,6 +1370,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
       undefined !== prefUnit &&
       this._isTextureUnitAvailable(prefUnit, "u_prefilterMap")
     ) {
+      this.setActiveTexture(prefUnit);
       const tex = scene.prefilterMap
         ? this._textures.getWebGLCubeTexture(scene.prefilterMap, this._quality)
         : this._blackCubeTexture;
@@ -1364,6 +1381,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
     const brdfUnit = cache.samplerUnits.get("u_brdfLUT");
     const brdfLoc = u.get("u_brdfLUT");
     if (brdfLoc && undefined !== brdfUnit && this._isTextureUnitAvailable(brdfUnit, "u_brdfLUT")) {
+      this.setActiveTexture(brdfUnit);
       const tex = scene.brdfLUT
         ? this._textures.getWebGLTexture(scene.brdfLUT, this._quality)
         : this._defaultBrdfTexture;
@@ -1387,6 +1405,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
     const texs = manifest.textures;
     if (shaderId === MaterialType.SKYBOX) {
       const skyTex = texs["u_skybox"] as CubeTexture;
+      this.setActiveTexture(0);
       const tex = skyTex
         ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
         : this.defaultCubeTexture;
@@ -1412,6 +1431,7 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
         const loc = u.get(uniformName);
         if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
 
+        this.setActiveTexture(unit);
         if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
           const ct = texs[uniformName] as CubeTexture;
           const tex = ct

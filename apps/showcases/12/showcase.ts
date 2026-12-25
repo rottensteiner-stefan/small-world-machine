@@ -1,6 +1,7 @@
 import type {
   AbstractMaterial,
   GearParameters,
+  GeometryDataInterface,
   GrainElement,
   Scene,
   VignetteElement,
@@ -14,42 +15,170 @@ import {
   Color,
   Cube,
   CullMode,
+  Cylinder,
   DirectionalLight,
+  Disk,
   FlickerBehavior,
-  Fog,
-  FogMode,
   FPSController,
   Gear,
   GearMath,
   GlassMaterial,
   Ground,
+  HollowCylinder,
   Object3D,
   PhongMaterial,
   Plane,
+  PlanarReflectionNode,
   PointLight,
   PostProcessingEffectType,
   ProximitySensorBehavior,
   PulsatingBehavior,
-  RendererType,
   Sphere,
   SpotLight,
   StandardMaterial,
+  StylizedWaterMaterial,
   Texture,
   Torus,
+  Vector2D,
   Vector3D,
 } from "@small-world-machine/engine";
+import {
+  DROP_PRESETS,
+  DropPreset,
+  FLUID_PRESETS,
+  FluidPreset,
+  RainPuddleMaterial,
+  deriveSurfaceParams,
+  type FluidProperties,
+  type RainPuddleBasin,
+} from "@small-world-machine/liquid-extras";
 import { box } from "../shared/prim.js";
 import { attachDevTools } from "@small-world-machine/tools";
 import { WorkbenchTable } from "./assets/objects/WorkbenchTable.js";
 import { ErlenmeyerFlask } from "./assets/objects/ErlenmeyerFlask.js";
 import { ApothecaryBottle } from "./assets/objects/ApothecaryBottle.js";
 import { TeqlerMeasuringCylinder } from "./assets/objects/TeqlerMeasuringCylinder.js";
-import { OilPuddleMaterial } from "./assets/OilPuddleMaterial.js";
+import { Hud, type HideoutFluidId, type HideoutHudState } from "./Hud.js";
+
+const BASIN_CENTER_X = 0;
+const BASIN_CENTER_Z = 10.5;
+const BASIN_INNER_RADIUS = 3.4;
+const BASIN_OUTER_RADIUS = 3.9;
+const BASIN_WALL_HEIGHT = 0.9;
+const BASIN_FLOOR_TOP_Y = 0.08;
+const BASIN_LIQUID_Y = 0.72;
+const BASIN_SPAWN_RADIUS = 2.0;
+const BASIN_RIVET_COUNT = 16;
+const START_CAMERA_POS: readonly [number, number, number] = [0, 4.7, 18.6];
+const START_CAMERA_THETA = 0;
+const START_CAMERA_PHI = -0.43;
+
+interface HideoutFluidPreset {
+  readonly shallowColor: [number, number, number];
+  readonly deepColor: [number, number, number];
+  readonly edgeColor: [number, number, number];
+  readonly waterAbsorption: [number, number, number];
+  readonly puddleAbsorption: [number, number, number];
+  readonly puddleScatterAlbedo: [number, number, number];
+  readonly puddleScatteringPerMm: number;
+  readonly viscosity: number;
+  readonly ior: number;
+  readonly causticStrength: number;
+  readonly styleId: number;
+}
+
+const HIDEOUT_FLUID_PRESETS: Record<HideoutFluidId, HideoutFluidPreset> = {
+  brine: {
+    shallowColor: [0.14, 0.62, 0.72],
+    deepColor: [0.015, 0.12, 0.24],
+    edgeColor: [0.76, 0.95, 0.98],
+    waterAbsorption: [0.55, 0.18, 0.12],
+    puddleAbsorption: [0.32, 0.07, 0.05],
+    puddleScatterAlbedo: [0.055, 0.36, 0.44],
+    puddleScatteringPerMm: 0.32,
+    viscosity: 1.08e-3,
+    ior: 1.339,
+    causticStrength: 0.7,
+    styleId: 1.0,
+  },
+  oil: {
+    shallowColor: [0.16, 0.12, 0.06],
+    deepColor: [0.015, 0.012, 0.01],
+    edgeColor: [0.46, 0.35, 0.2],
+    waterAbsorption: [2.2, 2.5, 3.0],
+    puddleAbsorption: [2.6, 3.6, 5.5],
+    puddleScatterAlbedo: [0.06, 0.045, 0.02],
+    puddleScatteringPerMm: 0.55,
+    viscosity: 0.12,
+    ior: 1.48,
+    causticStrength: 0.15,
+    styleId: 4.0,
+  },
+  biolum: {
+    shallowColor: [0.12, 0.92, 0.74],
+    deepColor: [0.01, 0.14, 0.22],
+    edgeColor: [0.78, 1.0, 0.92],
+    waterAbsorption: [0.65, 0.08, 0.14],
+    puddleAbsorption: [0.45, 0.04, 0.08],
+    puddleScatterAlbedo: [0.06, 0.56, 0.42],
+    puddleScatteringPerMm: 0.38,
+    viscosity: 1.05e-3,
+    ior: 1.34,
+    causticStrength: 1.45,
+    styleId: 2.0,
+  },
+  blood: {
+    shallowColor: [0.62, 0.07, 0.06],
+    deepColor: [0.12, 0.01, 0.015],
+    edgeColor: [0.95, 0.38, 0.32],
+    waterAbsorption: [0.16, 1.8, 1.9],
+    puddleAbsorption: [0.35, 5.5, 5.2],
+    puddleScatterAlbedo: [0.36, 0.03, 0.025],
+    puddleScatteringPerMm: 0.65,
+    viscosity: 4.0e-3,
+    ior: 1.38,
+    causticStrength: 0.28,
+    styleId: 4.0,
+  },
+  acid: {
+    shallowColor: [0.58, 0.88, 0.12],
+    deepColor: [0.08, 0.2, 0.02],
+    edgeColor: [0.92, 1.0, 0.56],
+    waterAbsorption: [0.22, 0.08, 1.4],
+    puddleAbsorption: [0.18, 0.05, 0.95],
+    puddleScatterAlbedo: [0.32, 0.52, 0.04],
+    puddleScatteringPerMm: 0.36,
+    viscosity: 2.4e-3,
+    ior: 1.4,
+    causticStrength: 0.95,
+    styleId: 1.0,
+  },
+};
+
+function defaultHudState(): HideoutHudState {
+  return {
+    fluidId: "brine",
+    waveSpeed: 0.75,
+    causticStrength: 0.7,
+    dripIntensity: 0.45,
+    oceanLightColor: new Color(0.659, 0.85, 1).toHex(),
+    oceanLightIntensity: 1.0,
+    basinLightColor: new Color(0.85, 0.94, 1.0).toHex(),
+    basinLightIntensity: 5.0,
+    portLightColor: new Color(1, 0.904, 0.73).toHex(),
+    portLightIntensity: 10.0,
+    ambientColor: new Color(0.351, 0.351, 0.422).toHex(),
+    ambientIntensity: 1.26,
+    cratesEnabled: true,
+    crateInterval: 4.5,
+    gearSpeedScale: 1.0,
+    ceilingDropsEnabled: true,
+  };
+}
 
 class SinkingBehavior extends Behavior {
   private _timer: number = 0;
   private _hasSplashed: boolean = false;
-  private _material: OilPuddleMaterial;
 
   // Physics & Animation state
   private _state: "FALLING" | "BOBBING" | "SINKING" = "FALLING";
@@ -58,21 +187,30 @@ class SinkingBehavior extends Behavior {
   // Randomized parameters per crate
   private _bobbingDamping: number;
   private _bobbingSpringK: number;
-  private _surfaceY: number = 0.05;
+  private _surfaceY: number;
   private _sinkSpeed: number;
   private _tipSpeedX: number;
   private _tipSpeedZ: number;
   private _scene: Scene;
+  private _splashGeo: GeometryDataInterface;
+  private _splashMaterial: StandardMaterial;
 
-  constructor(material: OilPuddleMaterial, scene: Scene) {
+  constructor(
+    surfaceY: number,
+    scene: Scene,
+    splashGeo: GeometryDataInterface,
+    splashMaterial: StandardMaterial,
+  ) {
     super();
-    this._material = material;
+    this._surfaceY = surfaceY;
     this._scene = scene;
+    this._splashGeo = splashGeo;
+    this._splashMaterial = splashMaterial;
 
     // Randomize physical properties for natural variation
     this._bobbingDamping = 2.5 + Math.random() * 2.0; // How fast it settles
     this._bobbingSpringK = 30.0 + Math.random() * 20.0; // How "bouncy" the fluid is
-    this._sinkSpeed = 0.05 + Math.random() * 0.1; // Slow sinking speed
+    this._sinkSpeed = 0.12 + Math.random() * 0.1; // Slow sinking speed
 
     // Random tipping directions when sinking/bobbing
     this._tipSpeedX = (Math.random() - 0.5) * 0.4;
@@ -95,8 +233,7 @@ class SinkingBehavior extends Behavior {
         this._state = "BOBBING";
         if (!this._hasSplashed) {
           this._hasSplashed = true;
-          this._material.addRipple(target.position.x, target.position.z, 0.4);
-          this._spawnSplashDecals(target.position);
+          this._spawnSplashDrops(target.position);
         }
       }
     } else if (this._state === "BOBBING") {
@@ -118,52 +255,50 @@ class SinkingBehavior extends Behavior {
         this._state = "SINKING";
       }
     } else if (this._state === "SINKING") {
-      // Slow, ominous sinking into the abyss
+      // Slow, ominous sinking into the basin
       target.position.y -= this._sinkSpeed * deltaTime;
       target.rotation.x += this._tipSpeedX * deltaTime;
       target.rotation.z += this._tipSpeedZ * deltaTime;
+      if (target.position.y < -0.5) {
+        target.parent?.remove(target);
+      }
     }
   }
 
-  private _spawnSplashDecals(pos: Vector3D): void {
-    const numDrops = 3 + Math.floor(Math.random() * 4); // 3 to 6 drops
+  private _spawnSplashDrops(pos: Vector3D): void {
+    const numDrops = 8 + Math.floor(Math.random() * 5);
+    const surfaceY = this._surfaceY;
+
     for (let i = 0; i < numDrops; i++) {
-      const drop = new Object3D("OilSplash_" + Date.now() + "_" + i);
-      drop.geometry = new Plane({ width: 1, height: 1 }).getGeometryData();
+      const drop = new Object3D(`BasinSplash_${Date.now()}_${i}`);
+      drop.geometry = this._splashGeo;
+      drop.frustumCulled = false;
+      drop.material = this._splashMaterial;
 
-      const mat = new StandardMaterial({
-        color: new Color(0.123, 0.123, 0.123),
-        roughness: 0.1,
-        metallic: 0.9,
-      });
-      mat.transparent = true;
-      mat.color.a = 0.8;
-      drop.material = mat;
-
-      // Lay flat on ground slightly above zero
-      drop.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
-
-      // Random position around the splash
       const angle = Math.random() * Math.PI * 2;
-      const radius = 1.0 + Math.random() * 2.5; // Spread out 1 to 3.5 meters
-      drop.position.set(pos.x + Math.cos(angle) * radius, 0.02, pos.z + Math.sin(angle) * radius);
+      const radialSpeed = 0.8 + Math.random() * 1.4;
+      const vx = Math.cos(angle) * radialSpeed;
+      const vz = Math.sin(angle) * radialSpeed;
+      let vy = 2.6 + Math.random() * 2.0;
 
-      // Random size
-      const s = 0.1 + Math.random() * 0.3;
+      drop.position.set(
+        pos.x + Math.cos(angle) * 0.25,
+        surfaceY + 0.05,
+        pos.z + Math.sin(angle) * 0.25,
+      );
+      const s = 0.7 + Math.random() * 0.7;
       drop.scale.set(s, s, s);
-
       this._scene.add(drop);
 
-      // Optional: fade out over time using a behavior
       drop.addBehavior(
         new (class extends Behavior {
-          private _life = 0;
-          private _maxLife = 10.0 + Math.random() * 5.0; // Stay for 10-15 seconds
           public override update(dt: number): void {
-            this._life += dt;
-            if (this._life > this._maxLife) {
-              mat.color.a -= dt * 0.5;
-              if (mat.color.a <= 0) drop.parent?.remove(drop);
+            vy -= 9.81 * dt;
+            drop.position.x += vx * dt;
+            drop.position.y += vy * dt;
+            drop.position.z += vz * dt;
+            if (drop.position.y < surfaceY - 0.15) {
+              drop.parent?.remove(drop);
             }
           }
         })(),
@@ -232,101 +367,138 @@ class TeleportSpawnerBehavior extends Behavior {
 }
 
 class CrateSpawnerBehavior extends Behavior {
-  private _timer = 0;
+  public enabled = true;
+  private _timer = 2.8;
   private _interval = 4.5; // Spawn every 4.5 seconds
   private _scene: Scene;
   private _teleportGlowMaterial: AbstractMaterial;
-  private _oilMaterial: OilPuddleMaterial;
+  private _teleporterGlowGeo: GeometryDataInterface;
+  private _splashGeo: GeometryDataInterface;
+  private _splashMaterial: StandardMaterial;
+  private _surfaceY: number;
   private _createCrateFn: (name: string, size: number, numBrandings: number) => Object3D;
 
   constructor(
     scene: Scene,
     teleportGlowMaterial: AbstractMaterial,
-    oilMaterial: OilPuddleMaterial,
+    surfaceY: number,
     createCrateFn: (name: string, size: number, numBrandings: number) => Object3D,
   ) {
     super();
     this._scene = scene;
     this._teleportGlowMaterial = teleportGlowMaterial;
-    this._oilMaterial = oilMaterial;
+    this._teleporterGlowGeo = new Sphere({
+      radius: 0.5,
+      widthSegments: 32,
+      heightSegments: 32,
+    }).getGeometryData();
+    this._splashGeo = new Sphere({
+      radius: 0.05,
+      widthSegments: 8,
+      heightSegments: 8,
+    }).getGeometryData();
+    this._splashMaterial = new StandardMaterial({
+      color: new Color(0.55, 0.86, 0.94),
+      roughness: 0.05,
+      metallic: 0.2,
+    });
+    this._surfaceY = surfaceY;
     this._createCrateFn = createCrateFn;
   }
 
+  public get interval(): number {
+    return this._interval;
+  }
+
+  public set interval(value: number) {
+    this._interval = Math.max(1.0, value);
+  }
+
+  public triggerNow(): void {
+    this._timer = this._interval;
+    this._spawnCrateTeleporter();
+    this._timer = 0;
+  }
+
   public override update(deltaTime: number): void {
+    if (!this.enabled) return;
     this._timer += deltaTime;
     if (this._timer >= this._interval) {
       this._timer = 0;
+      this._spawnCrateTeleporter();
+    }
+  }
 
-      const spawnPos = new Vector3D(
-        (Math.random() - 0.5) * 4,
-        7.0,
-        10.5 + (Math.random() - 0.5) * 4,
-      );
+  private _spawnCrateTeleporter(): void {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = Math.sqrt(Math.random()) * BASIN_SPAWN_RADIUS;
+    const spawnPos = new Vector3D(
+      BASIN_CENTER_X + Math.cos(angle) * radius,
+      7.0,
+      BASIN_CENTER_Z + Math.sin(angle) * radius,
+    );
 
-      const teleporter = new Object3D("Teleporter_" + Date.now());
-      teleporter.position.copyFrom(spawnPos);
+    const teleporter = new Object3D("Teleporter_" + Date.now());
+    teleporter.position.copyFrom(spawnPos);
 
-      const glowMesh = new Object3D("TeleporterGlow");
-      glowMesh.geometry = new Sphere({
-        radius: 0.5,
-        widthSegments: 32,
-        heightSegments: 32,
-      }).getGeometryData();
-      glowMesh.material = this._teleportGlowMaterial;
-      glowMesh.scale.set(0.1, 0.1, 0.1);
-      teleporter.add(glowMesh);
+    const glowMesh = new Object3D("TeleporterGlow");
+    glowMesh.geometry = this._teleporterGlowGeo;
+    glowMesh.material = this._teleportGlowMaterial;
+    glowMesh.scale.set(0.1, 0.1, 0.1);
+    teleporter.add(glowMesh);
 
-      const spawnLight = new PointLight({
-        color: new Color(0.481, 0.904, 1),
-        intensity: 0.0,
-        distance: 6.0,
-      });
-      spawnLight.position.set(0, 0, 0);
-      teleporter.add(spawnLight);
+    const spawnLight = new PointLight({
+      color: new Color(0.481, 0.904, 1),
+      intensity: 0.0,
+      distance: 6.0,
+    });
+    spawnLight.position.set(0, 0, 0);
+    teleporter.add(spawnLight);
 
-      const behavior = new TeleportSpawnerBehavior(
-        spawnLight,
-        glowMesh,
-        this._scene,
-        (pos: Vector3D) => {
-          const dropCrate = this._createCrateFn("DropCrate_" + Date.now(), 0.75, 1);
-          dropCrate.position.copyFrom(pos);
-          dropCrate.rotation.set(Math.random() * 0.5, Math.random(), Math.random() * 0.5);
-          dropCrate.frustumCulled = false; // Never cull the parent group, let the engine cull its children!
-          dropCrate.addBehavior(new SinkingBehavior(this._oilMaterial, this._scene));
-          this._scene.add(dropCrate);
+    const behavior = new TeleportSpawnerBehavior(
+      spawnLight,
+      glowMesh,
+      this._scene,
+      (pos: Vector3D) => {
+        const dropCrate = this._createCrateFn("DropCrate_" + Date.now(), 0.75, 1);
+        dropCrate.position.copyFrom(pos);
+        dropCrate.rotation.set(Math.random() * 0.5, Math.random(), Math.random() * 0.5);
+        dropCrate.frustumCulled = false; // Never cull the parent group, let the engine cull its children!
+        dropCrate.addBehavior(
+          new SinkingBehavior(this._surfaceY, this._scene, this._splashGeo, this._splashMaterial),
+        );
+        this._scene.add(dropCrate);
 
-          // Fix invisibility without rebuilding the octree (which causes the fan to spin up):
-          // Disable culling for all parts of this dynamic crate so it bypasses the Octree entirely.
-          for (let i = 0; i < dropCrate.children.length; i++) {
-            const child = dropCrate.children[i];
-            if (child) {
-              child.frustumCulled = false;
-              for (let j = 0; j < child.children.length; j++) {
-                const grandchild = child.children[j];
-                if (grandchild) grandchild.frustumCulled = false;
-              }
+        // Fix invisibility without rebuilding the octree (which causes the fan to spin up):
+        // Disable culling for all parts of this dynamic crate so it bypasses the Octree entirely.
+        for (let i = 0; i < dropCrate.children.length; i++) {
+          const child = dropCrate.children[i];
+          if (child) {
+            child.frustumCulled = false;
+            for (let j = 0; j < child.children.length; j++) {
+              const grandchild = child.children[j];
+              if (grandchild) grandchild.frustumCulled = false;
             }
           }
+        }
 
-          // Use a Behavior for removal instead of setTimeout to avoid memory leaks
-          dropCrate.addBehavior(
-            new (class extends Behavior {
-              private _life = 0;
-              public override update(dt: number): void {
-                this._life += dt;
-                if (this._life > 15.0 && this.target) {
-                  dropCrate.parent?.remove(dropCrate); // Safely remove
-                }
+        // Use a Behavior for removal instead of setTimeout to avoid memory leaks
+        dropCrate.addBehavior(
+          new (class extends Behavior {
+            private _life = 0;
+            public override update(dt: number): void {
+              this._life += dt;
+              if (this._life > 15.0 && this.target) {
+                dropCrate.parent?.remove(dropCrate); // Safely remove
               }
-            })(),
-          );
-        },
-      );
+            }
+          })(),
+        );
+      },
+    );
 
-      teleporter.addBehavior(behavior);
-      this._scene.add(teleporter);
-    }
+    teleporter.addBehavior(behavior);
+    this._scene.add(teleporter);
   }
 }
 
@@ -334,12 +506,24 @@ export class Showcase extends AbstractShowcase {
   private _portLight!: SpotLight;
   private _portLightBehavior!: FlickerBehavior;
   private _portLightBaseIntensity: number = 10.0;
+  private _portProximityBoost: number = 1.0;
   private _portLightBaseColor: Color = new Color(1, 0.904, 0.73);
   private _portMaterial?: StandardMaterial;
+  private _basinLight!: PointLight;
+  private _basinRimFillLight!: PointLight;
+  private _oceanLight!: DirectionalLight;
+  private _ambientLight!: AmbientLight;
+  private _crateSpawner?: CrateSpawnerBehavior;
+  private _gearSpeedScale: number = 1.0;
+  private _ceilingDropsEnabled: boolean = true;
+  private _hud?: Hud;
+  private _hudState: HideoutHudState = defaultHudState();
   private _time: number = 0;
   private _gears: { obj: Object3D; speed: number }[] = [];
   private _waterDrops: { obj: Object3D; velocityY: number; active: boolean }[] = [];
-  private _oilMaterial?: OilPuddleMaterial;
+  private _liquidMaterial?: StylizedWaterMaterial;
+  private _reflection?: PlanarReflectionNode;
+  private _puddleMaterials: RainPuddleMaterial[] = [];
 
   protected override async setupScene(): Promise<void> {
     attachDevTools(this); // Activate Forge
@@ -351,7 +535,7 @@ export class Showcase extends AbstractShowcase {
       PostProcessingEffectType.VIGNETTE,
     );
     if (vig) {
-      vig.offset = 0.55; // Etwas fetterer Rahmen
+      vig.offset = 0.65;
       vig.darkness = 1.0; // 100% Schwarz
       vig.roundness = 6.0; // Weiches Rechteck
     }
@@ -363,16 +547,6 @@ export class Showcase extends AbstractShowcase {
 
     this.defaultFov = (75 * Math.PI) / 180;
     this.configureCamera();
-    // --- Fog Setup ---
-    // A room length is 40. 1/5 of that is 8.
-    this.scene.fog = new Fog({
-      mode: FogMode.LINEAR,
-      color: new Color(0, 0.351, 0.422), // Dark abyssal teal/blue
-      near: 7.0, // Kein Nebel in der Mitte (ca. 1/3 der Distanz)
-      far: 35.0, // Dichter Nebel an den Wänden (Wände sind ca bei Distanz 20)
-      height: 0.0,
-      heightFalloff: 0.0, // No falloff, pure distance fog
-    });
 
     // 1. Textures & Materials
     let decoDiffuse: Texture | undefined;
@@ -421,87 +595,102 @@ export class Showcase extends AbstractShowcase {
     let oakRoughness: Texture | undefined;
 
     try {
-      decoDiffuse = await Texture.fromUrl("./assets/artdeco_diffuse.webp");
-      decoNormal = await Texture.fromUrl("./assets/artdeco_normal.webp");
-      decoRoughness = await Texture.fromUrl("./assets/artdeco_roughness.webp");
+      [
+        decoDiffuse,
+        decoNormal,
+        decoRoughness,
+        brassDiffuse,
+        brassNormal,
+        brassRoughness,
+        glassAlbedo,
+        glassRoughness,
+        glassEmissive,
+        steelDiffuse,
+        steelNormal,
+        steelRoughness,
+        steamDiffuse,
+        steamNormal,
+        steamRoughness,
+        steamWallDiffuse,
+        steamWallNormal,
+        steamWallRoughness,
+        crateDiffuse,
+        crateNormal,
+        crateSpecular,
+        brandingDiffuse,
+        brandingNormal,
+        brandingSpecular,
+        rockDiffuse,
+        rockNormal,
+        rockRoughness,
+        portDiffuse,
+        portNormal,
+        portRoughness,
+        portEmissive,
+        oakDiffuse,
+        oakNormal,
+        oakRoughness,
+      ] = await Promise.all([
+        Texture.fromUrl("./assets/artdeco_diffuse.webp"),
+        Texture.fromUrl("./assets/artdeco_normal.webp"),
+        Texture.fromUrl("./assets/artdeco_roughness.webp"),
+        Texture.fromUrl("../shared/assets/rusty_brass_diffuse.webp"),
+        Texture.fromUrl("../shared/assets/rusty_brass_normal.webp"),
+        Texture.fromUrl("../shared/assets/rusty_brass_roughness.webp"),
+        Texture.fromUrl("./assets/glass_albedo.webp"),
+        Texture.fromUrl("./assets/glass_roughness.webp"),
+        Texture.fromUrl("./assets/glass_emissive.webp"),
+        Texture.fromUrl("../shared/assets/scratched_steel_diffuse.webp"),
+        Texture.fromUrl("../shared/assets/scratched_steel_normal.webp"),
+        Texture.fromUrl("../shared/assets/scratched_steel_roughness.webp"),
+        Texture.fromUrl("./assets/steampunk_diffuse.webp"),
+        Texture.fromUrl("./assets/steampunk_normal.webp"),
+        Texture.fromUrl("./assets/steampunk_roughness.webp"),
+        Texture.fromUrl("./assets/steampunk_diffuse.webp"),
+        Texture.fromUrl("./assets/steampunk_normal.webp"),
+        Texture.fromUrl("./assets/steampunk_roughness.webp"),
+        Texture.fromUrl("./assets/crate_diffuse.webp"),
+        Texture.fromUrl("./assets/crate_normal.webp"),
+        Texture.fromUrl("./assets/crate_specular.webp"),
+        Texture.fromUrl("./assets/crate_branded_diffuse.webp"),
+        Texture.fromUrl("./assets/crate_branded_normal.webp"),
+        Texture.fromUrl("./assets/crate_branded_specular.webp"),
+        Texture.fromUrl("./assets/large_rock_diffuse.webp"),
+        Texture.fromUrl("./assets/large_rock_normal.webp"),
+        Texture.fromUrl("./assets/large_rock_roughness.webp"),
+        Texture.fromUrl("./assets/porthole_diffuse.webp"),
+        Texture.fromUrl("./assets/porthole_normal.webp"),
+        Texture.fromUrl("./assets/porthole_roughness.webp"),
+        Texture.fromUrl("./assets/porthole_emissive.webp"),
+        Texture.fromUrl("./assets/oak_diffuse.webp"),
+        Texture.fromUrl("./assets/oak_normal.webp"),
+        Texture.fromUrl("./assets/oak_roughness.webp"),
+      ]);
 
-      brassDiffuse = await Texture.fromUrl("../shared/assets/rusty_brass_diffuse.webp");
-      if (brassDiffuse) {
-        brassDiffuse.repeat.x = 2;
-        brassDiffuse.repeat.y = 2;
+      for (const tex of [
+        brassDiffuse,
+        brassNormal,
+        brassRoughness,
+        steelDiffuse,
+        steelNormal,
+        steelRoughness,
+      ]) {
+        if (tex) {
+          tex.repeat.x = 2;
+          tex.repeat.y = 2;
+        }
       }
-      brassNormal = await Texture.fromUrl("../shared/assets/rusty_brass_normal.webp");
-      if (brassNormal) {
-        brassNormal.repeat.x = 2;
-        brassNormal.repeat.y = 2;
+
+      for (const tex of [
+        crateDiffuse,
+        crateNormal,
+        crateSpecular,
+        brandingDiffuse,
+        brandingNormal,
+        brandingSpecular,
+      ]) {
+        if (tex) tex.repeat.y = -1;
       }
-      brassRoughness = await Texture.fromUrl("../shared/assets/rusty_brass_roughness.webp");
-      if (brassRoughness) {
-        brassRoughness.repeat.x = 2;
-        brassRoughness.repeat.y = 2;
-      }
-
-      glassAlbedo = await Texture.fromUrl("./assets/glass_albedo.webp");
-      glassRoughness = await Texture.fromUrl("./assets/glass_roughness.webp");
-      glassEmissive = await Texture.fromUrl("./assets/glass_emissive.webp");
-
-      steelDiffuse = await Texture.fromUrl("../shared/assets/scratched_steel_diffuse.webp");
-      if (steelDiffuse) {
-        steelDiffuse.repeat.x = 2;
-        steelDiffuse.repeat.y = 2;
-      }
-      steelNormal = await Texture.fromUrl("../shared/assets/scratched_steel_normal.webp");
-      if (steelNormal) {
-        steelNormal.repeat.x = 2;
-        steelNormal.repeat.y = 2;
-      }
-      steelRoughness = await Texture.fromUrl("../shared/assets/scratched_steel_roughness.webp");
-      if (steelRoughness) {
-        steelRoughness.repeat.x = 2;
-        steelRoughness.repeat.y = 2;
-      }
-
-      // Ceiling Textures
-      steamDiffuse = await Texture.fromUrl("./assets/steampunk_diffuse.webp");
-      steamNormal = await Texture.fromUrl("./assets/steampunk_normal.webp");
-      steamRoughness = await Texture.fromUrl("./assets/steampunk_roughness.webp");
-
-      // Side Wall Textures (need different repeat scale due to different geometry size)
-      steamWallDiffuse = await Texture.fromUrl("./assets/steampunk_diffuse.webp");
-      steamWallNormal = await Texture.fromUrl("./assets/steampunk_normal.webp");
-      steamWallRoughness = await Texture.fromUrl("./assets/steampunk_roughness.webp");
-
-      // Wooden Crate
-      crateDiffuse = await Texture.fromUrl("./assets/crate_diffuse.webp");
-      crateNormal = await Texture.fromUrl("./assets/crate_normal.webp");
-      crateSpecular = await Texture.fromUrl("./assets/crate_specular.webp");
-      if (crateDiffuse) crateDiffuse.repeat.y = -1;
-      if (crateNormal) crateNormal.repeat.y = -1;
-      if (crateSpecular) crateSpecular.repeat.y = -1;
-
-      // Crate Branding
-      brandingDiffuse = await Texture.fromUrl("./assets/crate_branded_diffuse.webp");
-      brandingNormal = await Texture.fromUrl("./assets/crate_branded_normal.webp");
-      brandingSpecular = await Texture.fromUrl("./assets/crate_branded_specular.webp");
-      if (brandingDiffuse) brandingDiffuse.repeat.y = -1;
-      if (brandingNormal) brandingNormal.repeat.y = -1;
-      if (brandingSpecular) brandingSpecular.repeat.y = -1;
-
-      // Rock Walls (Ends)
-      rockDiffuse = await Texture.fromUrl("./assets/large_rock_diffuse.webp");
-      rockNormal = await Texture.fromUrl("./assets/large_rock_normal.webp");
-      rockRoughness = await Texture.fromUrl("./assets/large_rock_roughness.webp");
-
-      // Baulicht (Construction Light)
-      portDiffuse = await Texture.fromUrl("./assets/porthole_diffuse.webp");
-      portNormal = await Texture.fromUrl("./assets/porthole_normal.webp");
-      portRoughness = await Texture.fromUrl("./assets/porthole_roughness.webp");
-      portEmissive = await Texture.fromUrl("./assets/porthole_emissive.webp");
-
-      // Table Wood (Oak)
-      oakDiffuse = await Texture.fromUrl("./assets/oak_diffuse.webp");
-      oakNormal = await Texture.fromUrl("./assets/oak_normal.webp");
-      oakRoughness = await Texture.fromUrl("./assets/oak_roughness.webp");
 
       // Texturen kacheln (1 Repeat pro 2 World-Units)
       if (decoDiffuse) {
@@ -512,17 +701,17 @@ export class Showcase extends AbstractShowcase {
         steamDiffuse.repeat.x = 5; // Ceiling width 20
         steamDiffuse.repeat.y = 10; // Ceiling depth 40
       }
-      // Seitliche Wände (40x8)
+      // Seitliche Wände (40x8): larger panels (half repeat count)
       if (steamWallDiffuse) {
-        steamWallDiffuse.repeat.x = 20;
-        steamWallDiffuse.repeat.y = 4;
+        steamWallDiffuse.repeat.x = 10;
+        steamWallDiffuse.repeat.y = 2;
         if (steamWallNormal) {
-          steamWallNormal.repeat.x = 20;
-          steamWallNormal.repeat.y = 4;
+          steamWallNormal.repeat.x = 10;
+          steamWallNormal.repeat.y = 2;
         }
         if (steamWallRoughness) {
-          steamWallRoughness.repeat.x = 20;
-          steamWallRoughness.repeat.y = 4;
+          steamWallRoughness.repeat.x = 10;
+          steamWallRoughness.repeat.y = 2;
         }
       }
 
@@ -1023,46 +1212,237 @@ export class Showcase extends AbstractShowcase {
       this._waterDrops.push({ obj: drop, velocityY: 0, active: false });
     }
 
-    // 6.5 The Oil Puddle
-    // OilPuddleMaterial only has a WGSL implementation (no WebGL2/WebGL1 fallback shaders).
-    // Check the renderer that actually got resolved (not just whether the browser's WebGPU API
-    // exists) -- DeviceCaps.hasFeature(WEBGPU) can be true even when RendererFactory fell back
-    // to WebGL2/WebGL1 (e.g. no real adapter, or an explicit ?rendererType= override), which
-    // would otherwise try to compile this material's empty GLSL source and crash.
-    if (this.renderer.type === RendererType.WEB_GPU) {
-      const oilMaterial = new OilPuddleMaterial();
-      this._oilMaterial = oilMaterial;
+    // 6.5 Round Oil Basin & Waterworld-style Liquid Surface
+    const basin = new Object3D("OilBasin");
+    basin.position.set(BASIN_CENTER_X, 0, BASIN_CENTER_Z);
+    this.scene.add(basin);
 
-      // Teleporter Glow Material (Simplified to StandardMaterial for debugging)
-      const teleportGlowMaterial = new StandardMaterial({
-        color: new Color(0.351, 0.904, 1),
-        emissiveColor: new Color(0.351, 0.904, 1),
-        emissiveIntensity: 5.0,
-        transparent: true,
-      });
-      teleportGlowMaterial.color.a = 0.8;
-      teleportGlowMaterial.depthWrite = false;
+    const basinWall = new Object3D("OilBasin_Wall");
+    basinWall.geometry = new HollowCylinder({
+      radiusOuter: BASIN_OUTER_RADIUS,
+      radiusInner: BASIN_INNER_RADIUS,
+      height: BASIN_WALL_HEIGHT,
+      radialSegments: 48,
+    }).getGeometryData();
+    basinWall.position.set(0, BASIN_WALL_HEIGHT / 2, 0);
+    basinWall.material = steelMaterial;
+    basinWall.castShadow = true;
+    basinWall.receiveShadow = true;
+    basin.add(basinWall);
 
-      const puddle = new Object3D("OilPuddle");
+    const basinTopCollar = new Object3D("OilBasin_TopCollar");
+    basinTopCollar.geometry = new HollowCylinder({
+      radiusOuter: BASIN_OUTER_RADIUS + 0.08,
+      radiusInner: BASIN_INNER_RADIUS - 0.04,
+      height: 0.08,
+      radialSegments: 48,
+    }).getGeometryData();
+    basinTopCollar.position.set(0, BASIN_WALL_HEIGHT + 0.02, 0);
+    basinTopCollar.material = brassMaterial;
+    basinTopCollar.castShadow = true;
+    basinTopCollar.receiveShadow = true;
+    basin.add(basinTopCollar);
 
-      puddle.position.set(0, 0.05, 10.5);
-      puddle.rotation.set(-Math.PI / 2, 0, 0); // Lay flat on the ground
-      // High tessellation plane for ripples
-      puddle.geometry = new Plane({
-        width: 10,
-        height: 10,
-        widthSegments: 64,
-        heightSegments: 64,
-      }).getGeometryData();
-      puddle.material = oilMaterial;
-      puddle.receiveShadow = true;
-      puddle.addBehavior(
-        new CrateSpawnerBehavior(this.scene, teleportGlowMaterial, oilMaterial, createCrate),
+    const basinBaseRing = new Object3D("OilBasin_BaseRing");
+    basinBaseRing.geometry = new HollowCylinder({
+      radiusOuter: BASIN_OUTER_RADIUS + 0.14,
+      radiusInner: BASIN_OUTER_RADIUS - 0.02,
+      height: 0.14,
+      radialSegments: 48,
+    }).getGeometryData();
+    basinBaseRing.position.set(0, 0.07, 0);
+    basinBaseRing.material = brassMaterial;
+    basinBaseRing.castShadow = true;
+    basinBaseRing.receiveShadow = true;
+    basin.add(basinBaseRing);
+
+    const rivetGeo = new Cylinder({
+      radiusTop: 0.05,
+      radiusBottom: 0.06,
+      height: 0.04,
+      radialSegments: 8,
+    }).getGeometryData();
+    const rivetRadius = (BASIN_OUTER_RADIUS + BASIN_INNER_RADIUS) / 2;
+    for (let i = 0; i < BASIN_RIVET_COUNT; i++) {
+      const angle = (i / BASIN_RIVET_COUNT) * Math.PI * 2;
+      const rivet = new Object3D(`OilBasin_Rivet_${i}`);
+      rivet.geometry = rivetGeo;
+      rivet.position.set(
+        Math.cos(angle) * rivetRadius,
+        BASIN_WALL_HEIGHT + 0.07,
+        Math.sin(angle) * rivetRadius,
       );
-      this.scene.add(puddle);
-    } else {
-      console.warn("[Showcase12] WebGPU not available — skipping WGSL-only Oil Puddle feature.");
+      rivet.material = steelMaterial;
+      rivet.castShadow = true;
+      basin.add(rivet);
     }
+
+    const basinFloor = new Object3D("OilBasin_Floor");
+    basinFloor.geometry = new Cylinder({
+      radiusTop: BASIN_INNER_RADIUS + 0.02,
+      radiusBottom: BASIN_INNER_RADIUS + 0.02,
+      height: BASIN_FLOOR_TOP_Y,
+      radialSegments: 48,
+    }).getGeometryData();
+    basinFloor.position.set(0, BASIN_FLOOR_TOP_Y / 2, 0);
+    basinFloor.material = floorMaterial;
+    basinFloor.receiveShadow = true;
+    basin.add(basinFloor);
+
+    const reflection = new PlanarReflectionNode({
+      name: "BasinReflection",
+      width: 512,
+      height: 512,
+      resolutionScale: this.renderer.quality.reflectionResolutionScale ?? 1,
+    });
+    reflection.position.set(BASIN_CENTER_X, BASIN_LIQUID_Y, BASIN_CENTER_Z);
+    reflection.clipPlaneOffset = -0.15;
+    this.scene.add(reflection);
+    this._reflection = reflection;
+
+    const liquidMaterial = new StylizedWaterMaterial({
+      style: "soft",
+      shallowWaterColor: new Color(0.14, 0.62, 0.72),
+      deepWaterColor: new Color(0.015, 0.12, 0.24),
+      edgeColor: new Color(0.76, 0.95, 0.98),
+      edgeSoftness: 0.55,
+      causticStrength: 0.7,
+      rampSoftness: 0.88,
+      washAmount: 0.45,
+      lineDensity: 0.22,
+      lineWidth: 0.18,
+      foamDistance: 0.45,
+      foamCutoff: 0.48,
+      foamNoiseScale: 4.0,
+      foamNoiseSpeed: 0.45,
+      specularStrength: 0.25,
+      refractionStrength: 0.03,
+      waterAbsorption: [0.55, 0.18, 0.12],
+      speed: 0.75,
+      wave1: [0.85, 0.35, 0.045, 2.8],
+      wave2: [0.3, 0.85, 0.032, 1.8],
+      wave3: [-0.45, 0.55, 0.02, 1.2],
+      reflectionMap: reflection.renderTarget,
+      reflectionStrength: 0.45,
+      reflectionDistortion: 0.07,
+      reflectionRoughness: 0.08,
+    });
+    this._liquidMaterial = liquidMaterial;
+
+    const teleportGlowMaterial = new StandardMaterial({
+      color: new Color(0.351, 0.904, 1),
+      emissiveColor: new Color(0.351, 0.904, 1),
+      emissiveIntensity: 5.0,
+      transparent: true,
+    });
+    teleportGlowMaterial.color.a = 0.8;
+    teleportGlowMaterial.depthWrite = false;
+
+    const liquidDisk = new Disk({
+      radius: BASIN_INNER_RADIUS + 0.02,
+      segments: 48,
+      rings: 24,
+    });
+    liquidDisk.computeTangents();
+
+    const oilLiquid = new Object3D("OilBasin_Liquid");
+    oilLiquid.position.set(0, BASIN_LIQUID_Y, 0);
+    oilLiquid.geometry = liquidDisk.getGeometryData();
+    oilLiquid.material = liquidMaterial;
+    oilLiquid.isCollidable = false;
+    oilLiquid.receiveShadow = true;
+    this._crateSpawner = new CrateSpawnerBehavior(
+      this.scene,
+      teleportGlowMaterial,
+      BASIN_LIQUID_Y,
+      createCrate,
+    );
+    oilLiquid.addBehavior(this._crateSpawner);
+    basin.add(oilLiquid);
+    reflection.excludedObjects.push(oilLiquid);
+
+    const basinLight = new PointLight({
+      color: new Color(0.85, 0.94, 1.0),
+      intensity: 5.0,
+      distance: 18.0,
+    });
+    basinLight.position.set(BASIN_CENTER_X, 5.5, BASIN_CENTER_Z);
+    this.scene.add(basinLight);
+    this._basinLight = basinLight;
+
+    const basinRimFillLight = new PointLight({
+      color: new Color(0.6, 0.85, 0.98),
+      intensity: 2.2,
+      distance: 14.0,
+    });
+    basinRimFillLight.position.set(0, 2.8, 15.8);
+    this.scene.add(basinRimFillLight);
+    this._basinRimFillLight = basinRimFillLight;
+
+    // 6.6 Overflow puddles around the basin (7 basins split across two non-overlapping floor layers,
+    // staying within RAIN_PUDDLE_MAX_BASINS = 4 per material while sharing BasinReflection)
+    const overflowFluid: FluidProperties = {
+      ...FLUID_PRESETS[FluidPreset.SEAWATER],
+      absorptionPerMm: [0.32, 0.07, 0.05],
+      scatterAlbedo: [0.055, 0.36, 0.44],
+      scatteringPerMm: 0.32,
+      surfactant: 0.15,
+    };
+    const overflowSurface = deriveSurfaceParams(
+      overflowFluid,
+      DROP_PRESETS[DropPreset.BRANCH_DRIPS],
+    );
+
+    const createOverflowLayer = (
+      name: string,
+      centerZ: number,
+      depth: number,
+      basins: RainPuddleBasin[],
+    ): void => {
+      const puddleMat = new RainPuddleMaterial({
+        reflectionMap: reflection.renderTarget,
+        asphaltMap: decoDiffuse,
+        asphaltTilePeriod: new Vector2D(2, -2),
+        basins,
+        basinDepthMm: 9.5,
+        heightContrastMm: 2.4,
+        edgeNoise: 0.78,
+        dampWidthMm: 1.5,
+        dampDarkening: 0.45,
+        bottomTransmission: 0.78,
+        reflectionDistortion: 0.25,
+        reflectionBlur: 0.18,
+        rainIntensity: 0,
+        dripIntensity: 0.45,
+        specularStrength: 4.5,
+      });
+      puddleMat.setDropSurfaceParams(overflowSurface);
+      this._puddleMaterials.push(puddleMat);
+
+      const layer = new Object3D(name);
+      layer.geometry = new Plane({ width: 19, height: depth }).getGeometryData();
+      layer.rotation.x = -Math.PI / 2;
+      layer.position.set(0, 0.005, centerZ);
+      layer.material = puddleMat;
+      layer.isCollidable = false;
+      this.scene.add(layer);
+      reflection.excludedObjects.push(layer);
+    };
+
+    const overflowFrontBasins: RainPuddleBasin[] = [
+      { x: -1.65, z: 14.55, radiusX: 0.82, radiusZ: 0.58 },
+      { x: 1.05, z: 14.85, radiusX: 0.68, radiusZ: 0.5 },
+      { x: 3.45, z: 13.45, radiusX: 0.85, radiusZ: 0.62 },
+      { x: -4.05, z: 12.25, radiusX: 0.62, radiusZ: 0.76 },
+    ];
+    const overflowBackBasins: RainPuddleBasin[] = [
+      { x: 4.35, z: 9.35, radiusX: 0.68, radiusZ: 0.52 },
+      { x: -4.35, z: 8.75, radiusX: 0.58, radiusZ: 0.72 },
+      { x: 1.95, z: 6.15, radiusX: 0.78, radiusZ: 0.52 },
+    ];
+    createOverflowLayer("OverflowPuddles_Front", 14.75, 8.5, overflowFrontBasins);
+    createOverflowLayer("OverflowPuddles_Back", 7.25, 6.5, overflowBackBasins);
+    reflection.excludedObjects.push(floor);
 
     // 7. Baulicht (Construction Light) on the Right Wall
     const baulichtGroup = new Object3D("BaulichtGroup").setPosition(9.49, 4, -5);
@@ -1124,7 +1504,7 @@ export class Showcase extends AbstractShowcase {
       penumbra: 0.5,
       distance: 40.0,
     });
-    portLight.position.set(9.4, 4, -5); // Positioned slightly in front of the decal
+    portLight.position.set(8.85, 4, -5); // In front of Baulicht_Surface (x=8.98) so Baulicht_Sockel does not self-occlude shadows in WebGL2
     portLight.castShadow = true;
     portLight.shadowResolution = 1024;
     portLight.shadowBias = 0.015;
@@ -1143,6 +1523,10 @@ export class Showcase extends AbstractShowcase {
           target.color.r = lerp(this._portLightBaseColor.r, flickerColor.r, blendFactor);
           target.color.g = lerp(this._portLightBaseColor.g, flickerColor.g, blendFactor);
           target.color.b = lerp(this._portLightBaseColor.b, flickerColor.b, blendFactor);
+
+          if (this._portMaterial) {
+            this._portMaterial.emissiveIntensity = (target.intensity / 10.0) * 3.0;
+          }
         }
       },
     });
@@ -1155,10 +1539,10 @@ export class Showcase extends AbstractShowcase {
         radius: 15.0, // Start reacting at 15 units away so it's easier to notice
         minDistance: 2.0, // Max intensity at 2 unit distance
         onUpdate: (factor: number): void => {
-          // factor is 0.0 (far) to 1.0 (very close)
-
-          // Boost base intensity up to 250% (10.0 * 2.5) for extreme debugging visibility
-          this._portLightBaseIntensity = 10.0 * (1.0 + 1.5 * factor);
+          // Compose with the HUD base intensity instead of overwriting it.
+          this._portProximityBoost = 1.0 + 1.5 * factor;
+          this._portLightBaseIntensity =
+            this._hudState.portLightIntensity * this._portProximityBoost;
 
           // Reduce stable time (0% at full proximity, i.e., constant flickering)
           this._portLightBehavior.options.minStableTime = 2.0 * (1.0 - factor);
@@ -1359,7 +1743,11 @@ export class Showcase extends AbstractShowcase {
     }
 
     // 7. Lighting: Ambient (Increased to balance contrast and prevent pitch-black shadows)
-    this.scene.add(new AmbientLight({ color: new Color(0.351, 0.351, 0.422), intensity: 1.26 }));
+    this._ambientLight = new AmbientLight({
+      color: new Color(0.351, 0.351, 0.422),
+      intensity: 1.26,
+    });
+    this.scene.add(this._ambientLight);
 
     // 7. Lighting: Moon/Ocean rays coming from above/side (Dimmed)
     const oceanLight = new DirectionalLight({ color: new Color(0.659, 0.85, 1), intensity: 1.0 }); // Increased for visibility
@@ -1367,12 +1755,11 @@ export class Showcase extends AbstractShowcase {
     oceanLight.castShadow = true; // Enable CSM Shadows
     oceanLight.shadowBias = 0.005;
     this.scene.add(oceanLight);
+    this._oceanLight = oceanLight;
 
     // 7. Camera & Controls (FPS)
     this.camera.setStrategy(CameraStrategyType.FPS);
-    this.camera.position.set(0, 2, 10);
-    this.camera.target.set(0, 2, 0);
-    this.camera.updateViewMatrix();
+    this._resetCameraView();
 
     // Initialize collision octree (world boundaries: -30 to 30)
     this.scene.initOctrees(new BoundingBox(new Vector3D(-30, -5, -50), new Vector3D(30, 15, 50)));
@@ -1393,6 +1780,200 @@ export class Showcase extends AbstractShowcase {
         this.input.requestPointerLock(this.canvas);
       }
     });
+
+    this._createHud();
+  }
+
+  private _resetCameraView(): void {
+    this.camera.position.set(START_CAMERA_POS[0], START_CAMERA_POS[1], START_CAMERA_POS[2]);
+    this.camera.theta = START_CAMERA_THETA;
+    this.camera.phi = START_CAMERA_PHI;
+    this.camera.updateViewMatrix();
+  }
+
+  private _applyFluidPreset(fluidId: HideoutFluidId): void {
+    const preset = HIDEOUT_FLUID_PRESETS[fluidId];
+    this._hudState.fluidId = fluidId;
+    this._hudState.causticStrength = preset.causticStrength;
+
+    if (this._liquidMaterial) {
+      this._liquidMaterial.color.set(
+        preset.shallowColor[0],
+        preset.shallowColor[1],
+        preset.shallowColor[2],
+      );
+      this._liquidMaterial.deepWaterColor.set(
+        preset.deepColor[0],
+        preset.deepColor[1],
+        preset.deepColor[2],
+      );
+      this._liquidMaterial.edgeColor.set(
+        preset.edgeColor[0],
+        preset.edgeColor[1],
+        preset.edgeColor[2],
+      );
+      this._liquidMaterial.waterAbsorption = [...preset.waterAbsorption];
+      this._liquidMaterial.causticStrength = preset.causticStrength;
+      this._liquidMaterial.styleId = preset.styleId;
+    }
+
+    const overflowFluid: FluidProperties = {
+      ...FLUID_PRESETS[FluidPreset.SEAWATER],
+      dynamicViscosity: preset.viscosity,
+      ior: preset.ior,
+      absorptionPerMm: preset.puddleAbsorption,
+      scatterAlbedo: preset.puddleScatterAlbedo,
+      scatteringPerMm: preset.puddleScatteringPerMm,
+      surfactant: fluidId === "oil" ? 0.35 : 0.15,
+    };
+    const overflowSurface = deriveSurfaceParams(
+      overflowFluid,
+      DROP_PRESETS[DropPreset.BRANCH_DRIPS],
+    );
+    for (const puddleMat of this._puddleMaterials) {
+      puddleMat.setDropSurfaceParams(overflowSurface);
+    }
+    this._hud?.sync(this._hudState);
+  }
+
+  private _createHud(): void {
+    this._hud?.dispose();
+    this._hud = new Hud({
+      initialState: this._hudState,
+      engine: this,
+      actions: {
+        onFluidChange: (fluidId: HideoutFluidId): void => this._applyFluidPreset(fluidId),
+        onWaveSpeed: (value: number): void => {
+          this._hudState.waveSpeed = value;
+          if (this._liquidMaterial) this._liquidMaterial.speed = value;
+        },
+        onCausticStrength: (value: number): void => {
+          this._hudState.causticStrength = value;
+          if (this._liquidMaterial) this._liquidMaterial.causticStrength = value;
+        },
+        onDripIntensity: (value: number): void => {
+          this._hudState.dripIntensity = value;
+          for (const puddleMat of this._puddleMaterials) {
+            puddleMat.dripIntensity = value;
+          }
+        },
+        onOceanLightColor: (hex: string): void => {
+          this._hudState.oceanLightColor = hex;
+          this._oceanLight.color = Color.fromHex(hex);
+        },
+        onOceanLightIntensity: (value: number): void => {
+          this._hudState.oceanLightIntensity = value;
+          this._oceanLight.intensity = value;
+        },
+        onBasinLightColor: (hex: string): void => {
+          this._hudState.basinLightColor = hex;
+          const col = Color.fromHex(hex);
+          this._basinLight.color = col;
+          this._basinRimFillLight.color = col.clone();
+        },
+        onBasinLightIntensity: (value: number): void => {
+          this._hudState.basinLightIntensity = value;
+          this._basinLight.intensity = value;
+          this._basinRimFillLight.intensity = value * 0.44;
+        },
+        onPortLightColor: (hex: string): void => {
+          this._hudState.portLightColor = hex;
+          this._portLightBaseColor = Color.fromHex(hex);
+          if (this._portMaterial) {
+            this._portMaterial.emissiveColor = this._portLightBaseColor.clone();
+          }
+        },
+        onPortLightIntensity: (value: number): void => {
+          this._hudState.portLightIntensity = value;
+          this._portLightBaseIntensity = value * this._portProximityBoost;
+        },
+        onAmbientColor: (hex: string): void => {
+          this._hudState.ambientColor = hex;
+          this._ambientLight.color = Color.fromHex(hex);
+        },
+        onAmbientIntensity: (value: number): void => {
+          this._hudState.ambientIntensity = value;
+          this._ambientLight.intensity = value;
+        },
+        onCratesEnabled: (enabled: boolean): void => {
+          this._hudState.cratesEnabled = enabled;
+          if (this._crateSpawner) this._crateSpawner.enabled = enabled;
+        },
+        onCrateInterval: (value: number): void => {
+          this._hudState.crateInterval = value;
+          if (this._crateSpawner) this._crateSpawner.interval = value;
+        },
+        onDropCrateNow: (): void => {
+          this._crateSpawner?.triggerNow();
+        },
+        onGearSpeedScale: (value: number): void => {
+          this._hudState.gearSpeedScale = value;
+          this._gearSpeedScale = value;
+        },
+        onCeilingDropsEnabled: (enabled: boolean): void => {
+          this._hudState.ceilingDropsEnabled = enabled;
+          this._ceilingDropsEnabled = enabled;
+          if (!enabled) {
+            for (const drop of this._waterDrops) {
+              drop.active = false;
+              drop.obj.position.y = -4;
+            }
+          }
+        },
+        onResetAll: (): void => {
+          this._resetAll();
+        },
+        onToggleOpen: (open: boolean): void => {
+          if (open && document.pointerLockElement === this.canvas) {
+            document.exitPointerLock();
+          }
+        },
+      },
+    });
+  }
+
+  private _resetAll(): void {
+    const defaults = defaultHudState();
+    this._hudState = defaults;
+    this._applyFluidPreset(defaults.fluidId);
+    if (this._liquidMaterial) this._liquidMaterial.speed = defaults.waveSpeed;
+    for (const puddleMat of this._puddleMaterials) {
+      puddleMat.dripIntensity = defaults.dripIntensity;
+    }
+
+    this._oceanLight.color = Color.fromHex(defaults.oceanLightColor);
+    this._oceanLight.intensity = defaults.oceanLightIntensity;
+    this._basinLight.color = Color.fromHex(defaults.basinLightColor);
+    this._basinLight.intensity = defaults.basinLightIntensity;
+    this._basinRimFillLight.color = new Color(0.6, 0.85, 0.98);
+    this._basinRimFillLight.intensity = 2.2;
+    this._portLightBaseColor = Color.fromHex(defaults.portLightColor);
+    this._portProximityBoost = 1.0;
+    this._portLightBaseIntensity = defaults.portLightIntensity;
+    if (this._portMaterial) this._portMaterial.emissiveColor = this._portLightBaseColor.clone();
+    this._ambientLight.color = Color.fromHex(defaults.ambientColor);
+    this._ambientLight.intensity = defaults.ambientIntensity;
+
+    if (this._crateSpawner) {
+      this._crateSpawner.enabled = defaults.cratesEnabled;
+      this._crateSpawner.interval = defaults.crateInterval;
+    }
+    this._gearSpeedScale = defaults.gearSpeedScale;
+    this._ceilingDropsEnabled = defaults.ceilingDropsEnabled;
+    this._resetCameraView();
+    this._hud?.sync(this._hudState);
+  }
+
+  protected override onKeyDown(event: KeyboardEvent): void {
+    super.onKeyDown(event);
+    if (this._hud?.handleKey(event)) {
+      event.preventDefault();
+    }
+  }
+
+  public override destroy(): void {
+    this._hud?.dispose();
+    super.destroy();
   }
 
   protected override update(deltaTime: number): void {
@@ -1409,32 +1990,45 @@ export class Showcase extends AbstractShowcase {
       this.input.isPressed("Equal") ||
       this.input.isPressed("BracketRight")
     ) {
-      this._portLightBaseIntensity += deltaTime * 5.0;
-      console.log(`[Porthole] Base Intensity: ${this._portLightBaseIntensity.toFixed(2)}`);
+      this._hudState.portLightIntensity += deltaTime * 5.0;
+      this._portLightBaseIntensity = this._hudState.portLightIntensity * this._portProximityBoost;
+      this._hud?.sync(this._hudState);
+      console.log(`[Porthole] Base Intensity: ${this._hudState.portLightIntensity.toFixed(2)}`);
     }
     if (
       this.input.isPressed("NumpadSubtract") ||
       this.input.isPressed("Minus") ||
       this.input.isPressed("Slash")
     ) {
-      this._portLightBaseIntensity = Math.max(0.0, this._portLightBaseIntensity - deltaTime * 5.0);
-      console.log(`[Porthole] Base Intensity: ${this._portLightBaseIntensity.toFixed(2)}`);
+      this._hudState.portLightIntensity = Math.max(
+        0.0,
+        this._hudState.portLightIntensity - deltaTime * 5.0,
+      );
+      this._portLightBaseIntensity = this._hudState.portLightIntensity * this._portProximityBoost;
+      this._hud?.sync(this._hudState);
+      console.log(`[Porthole] Base Intensity: ${this._hudState.portLightIntensity.toFixed(2)}`);
     }
 
     // Update gears
-    // Rotate gears
     for (let i = 0; i < this._gears.length; i++) {
       const g = this._gears[i]!;
-      g.obj.rotation.z += g.speed * deltaTime;
+      g.obj.rotation.z += g.speed * this._gearSpeedScale * deltaTime;
     }
 
-    // Update oil material time
-    if (this._oilMaterial) {
-      this._oilMaterial.time = this._time;
+    // Update liquid material time & planar reflections
+    if (this._liquidMaterial) {
+      this._liquidMaterial.time = this._time;
+    }
+    this._reflection?.updateReflection(this.scene, this.camera, this.renderer);
+    for (let i = 0; i < this._puddleMaterials.length; i++) {
+      const puddleMat = this._puddleMaterials[i]!;
+      puddleMat.time = this._time;
+      puddleMat.setCameraFootprint(this.defaultFov, this.canvas.height);
     }
 
     // Update Water Drops
-    for (const drop of this._waterDrops) {
+    for (let i = 0; i < this._waterDrops.length; i++) {
+      const drop = this._waterDrops[i]!;
       if (drop.active) {
         drop.velocityY -= 15.0 * deltaTime; // Gravity
         drop.obj.position.y += drop.velocityY * deltaTime;
@@ -1447,7 +2041,7 @@ export class Showcase extends AbstractShowcase {
           drop.active = false;
           drop.obj.position.y = -4; // Hide (but stay within Octree Y > -5)
         }
-      } else {
+      } else if (this._ceilingDropsEnabled) {
         // Spawn chance based on time
         if (Math.random() < 1.0 * deltaTime) {
           // e.g. at 60 FPS, 1.6% chance per frame per drop

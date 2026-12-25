@@ -130,6 +130,11 @@
       "webgpu": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gpu/base.vert.wgsl", "pattern": "USE_UV1" },
       "webgl2": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gl2/chunks/base_vertex_main.vert.glsl", "pattern": "USE_UV1" },
       "webgl1": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gl1/base.vert.glsl", "pattern": "USE_UV1" }
+    },
+    "pbr_spot_lights": {
+      "webgpu": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gpu/chunks/lighting_pbr.wgsl", "pattern": "sLights\\[" },
+      "webgl2": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gl2/chunks/light_calc_pbr.frag.glsl", "pattern": "u_spotLights\\[" },
+      "webgl1": { "state": "present", "file": "packages/engine/src/renderers/shaders/source/web_gl1/chunks/light_calc_pbr.frag.glsl", "pattern": "u_spotLightPos\\[" }
     }
   }
 }

@@ -231,12 +231,45 @@ export abstract class AbstractShowcase extends SmallWorldMachine {
   private _readyResolve: (() => void) | null = null;
 
   /**
-   * Resolves after `requestAnimationFrame` has been called once, i.e. after the render loop has
-   * painted at least one frame. Falls back to a short timeout in environments where
-   * `requestAnimationFrame` is unavailable (e.g. old jsdom test environments) or never fires
-   * (e.g. throttled headless setups), so readiness signalling can never dead-lock.
+   * Resolves after `requestAnimationFrame` has produced a stable frame, waiting for any pending
+   * WebGPU queue work (e.g. cold pipeline compilation under SwiftShader) so `SHOWCASE_READY_EVENT`
+   * never fires before frame 1 has finished on the GPU. Falls back to a short timeout when
+   * `requestAnimationFrame` is unavailable or never fires so readiness cannot dead-lock.
    */
   private async _waitForStableFrame(): Promise<void> {
+    if (this._isShowcaseDestroyed) return;
+    if (
+      "function" !== typeof (window as unknown as Record<string, unknown>)["requestAnimationFrame"]
+    ) {
+      await this._waitForSingleFrame();
+      return;
+    }
+
+    await this._waitForSingleFrame();
+    if (this._isShowcaseDestroyed) return;
+
+    const gpuQueue = this.renderer?.gpuDevice?.queue;
+    if (gpuQueue && "function" === typeof gpuQueue.onSubmittedWorkDone) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          this._readyResolve = null;
+          resolve();
+        };
+        this._readyResolve = finish;
+        gpuQueue.onSubmittedWorkDone().then(finish, finish);
+      });
+      if (this._isShowcaseDestroyed) return;
+    }
+
+    // Wait one more frame so the finished frame (and TAA history init / swapchain present)
+    // has landed before announcing readiness.
+    await this._waitForSingleFrame();
+  }
+
+  private async _waitForSingleFrame(): Promise<void> {
     if (this._isShowcaseDestroyed) return;
     await new Promise<void>((resolve) => {
       let settled = false;
@@ -262,30 +295,10 @@ export abstract class AbstractShowcase extends SmallWorldMachine {
         this._readyTimeoutId = window.setTimeout(finish, 500);
         return;
       }
-      // Each wait gets its own dead-lock backstop: clearing the timeout after the first rAF and
-      // not re-arming it left the second rAF wait unprotected -- if the tab was backgrounded
-      // between frame 1 and 2, `resolve` would never run and readiness signalling would hang.
-      // The second rAF clears this new timeout, so it is the last clear/resolve on the happy path.
-      const armBackstop = (): void => {
-        if (this._readyTimeoutId !== null) {
-          window.clearTimeout(this._readyTimeoutId);
-        }
-        this._readyTimeoutId = window.setTimeout(finish, 1500);
-      };
-      armBackstop();
+      this._readyTimeoutId = window.setTimeout(finish, 1500);
       this._readyRafId = raf((): void => {
         this._readyRafId = null;
-        if (settled || this._isShowcaseDestroyed) {
-          finish();
-          return;
-        }
-        // Wait one more frame so the first painted frame — including any one-shot
-        // post-processing like TAA history init — has fully landed before signalling.
-        armBackstop();
-        this._readyRafId = raf((): void => {
-          this._readyRafId = null;
-          finish();
-        });
+        finish();
       });
     });
   }

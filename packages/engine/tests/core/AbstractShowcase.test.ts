@@ -171,6 +171,41 @@ describe("AbstractShowcase Scene-Ready Signal", () => {
 
     window.removeEventListener(SHOWCASE_READY_EVENT, listener);
   });
+
+  it("waits for renderer.gpuDevice.queue.onSubmittedWorkDone before dispatching SHOWCASE_READY_EVENT", async () => {
+    let resolveGpuWork!: () => void;
+    const gpuWorkPromise = new Promise<void>((resolve) => {
+      resolveGpuWork = resolve;
+    });
+    const onSubmittedWorkDone = vi.fn(() => gpuWorkPromise);
+
+    const showcase = new TestShowcase();
+    (
+      showcase as unknown as {
+        renderer: { gpuDevice: { queue: { onSubmittedWorkDone: () => Promise<void> } } };
+      }
+    ).renderer = {
+      gpuDevice: { queue: { onSubmittedWorkDone } },
+    };
+
+    const listener = vi.fn();
+    window.addEventListener(SHOWCASE_READY_EVENT, listener);
+
+    const startPromise = showcase.start();
+    // Flush microtasks so frame 1 rAF finishes and waits on onSubmittedWorkDone.
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(onSubmittedWorkDone).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+
+    resolveGpuWork();
+    await startPromise;
+
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener(SHOWCASE_READY_EVENT, listener);
+    showcase.destroy();
+  });
 });
 
 describe("AbstractShowcase Camera Configuration (aspect from canvas size)", () => {

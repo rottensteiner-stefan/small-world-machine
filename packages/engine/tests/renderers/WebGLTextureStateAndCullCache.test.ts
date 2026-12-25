@@ -129,4 +129,21 @@ describe("B8: WebGL Texture Unit State Cache, Conflict Unbinding and Cull Face S
     expect(bindTexture).toHaveBeenCalledWith(mockGl.TEXTURE_2D, dummyTex);
     expect(enable).toHaveBeenCalledWith(mockGl.CULL_FACE);
   });
+
+  it("invalidateActiveTextureUnit clears only the active unit so the next bindTextureUnit rebinds", () => {
+    const { renderer, bindTexture, mockGl } = createMockRenderer();
+    const tex0 = { id: "tex0" } as unknown as WebGLTexture;
+    const tex1 = { id: "tex1" } as unknown as WebGLTexture;
+
+    renderer.bindTextureUnit(0, mockGl.TEXTURE_2D, tex0);
+    renderer.bindTextureUnit(1, mockGl.TEXTURE_2D, tex1);
+    renderer.invalidateActiveTextureUnit();
+
+    bindTexture.mockClear();
+    renderer.bindTextureUnit(0, mockGl.TEXTURE_2D, tex0);
+    expect(bindTexture).not.toHaveBeenCalled();
+
+    renderer.bindTextureUnit(1, mockGl.TEXTURE_2D, tex1);
+    expect(bindTexture).toHaveBeenCalledWith(mockGl.TEXTURE_2D, tex1);
+  });
 });

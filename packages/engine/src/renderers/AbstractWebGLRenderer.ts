@@ -398,6 +398,19 @@ export abstract class AbstractWebGLRenderer extends AbstractRenderer {
     }
   }
 
+  /**
+   * Clears cached texture bindings for the currently active unit after a raw `gl.bindTexture`
+   * call (texture uploads, FBO setup, mipmap generation) bypasses `bindTextureUnit`.
+   */
+  public invalidateActiveTextureUnit(): void {
+    const unit = this._activeTextureUnit;
+    if (unit >= 0 && unit < 32) {
+      this._boundTex2D[unit] = null;
+      this._boundTexCube[unit] = null;
+      this._boundTex2DArray[unit] = null;
+    }
+  }
+
   public setCullFaceEnabled(enabled: boolean): void {
     if (this._stateCullFaceEnabled !== enabled) {
       const gl =

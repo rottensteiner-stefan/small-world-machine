@@ -16,6 +16,8 @@ export type GlslDialect = "glsl100" | "glsl300";
 export interface WebGLTextureManagerOptions {
   /** GLSL dialect to upload for -- `glsl300` (WebGL2) unless WebGL1 selects `glsl100`. */
   dialect?: GlslDialect;
+  /** Called when an upload/update issues a raw `gl.bindTexture` on the active texture unit. */
+  onMutateActiveUnit?: () => void;
 }
 
 /**
@@ -43,6 +45,7 @@ export class WebGLTextureManager {
   private _texRefCounts = new Map<Texture, number>();
   private _texCubeRefCounts = new Map<CubeTexture, number>();
   private readonly _holdings: TextureHoldings<Texture | CubeTexture>;
+  private readonly _onMutateActiveUnit: (() => void) | undefined;
 
   constructor(
     gl: WebGLRenderingContext | WebGL2RenderingContext,
@@ -60,6 +63,7 @@ export class WebGLTextureManager {
     this._defaultTexture = defaultTexture;
     this._defaultCubeTexture = defaultCubeTexture;
     this._dialect = options.dialect ?? "glsl300";
+    this._onMutateActiveUnit = options.onMutateActiveUnit;
   }
 
   /** The context narrowed to WebGL2 -- only valid on the `glsl300` (WebGL2) path, where the
@@ -221,6 +225,7 @@ export class WebGLTextureManager {
     glTex: WebGLTexture,
     quality: QualityConfig | undefined,
   ): void {
+    this._onMutateActiveUnit?.();
     this._gl.bindTexture(this._gl2.TEXTURE_2D_ARRAY, glTex);
     const width = texArray.image!.width;
     const height = texArray.image!.height;
@@ -268,6 +273,7 @@ export class WebGLTextureManager {
    */
   private _uploadCompressedTexture(tex: Texture, glTex: WebGLTexture): void {
     const compressed = tex.compressedImage!;
+    this._onMutateActiveUnit?.();
     this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
 
     for (let level = 0; level < compressed.mipData.length; level++) {
@@ -302,6 +308,7 @@ export class WebGLTextureManager {
    * actionable error instead of rendering the old white placeholder (K01). */
   private _uploadCompressedTexture100(tex: Texture, glTex: WebGLTexture): void {
     const compressed = tex.compressedImage!;
+    this._onMutateActiveUnit?.();
     this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
 
     for (let level = 0; level < compressed.mipData.length; level++) {
@@ -328,6 +335,7 @@ export class WebGLTextureManager {
     quality: QualityConfig | undefined,
   ): void {
     const chain = tex.rawMipChain!;
+    this._onMutateActiveUnit?.();
     this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
     const hasAuthoredMips = chain.mipData.length > 1;
     if (hasAuthoredMips) {
@@ -376,6 +384,7 @@ export class WebGLTextureManager {
     const chain = tex.rawMipChain!;
     const isPOT =
       0 === (chain.width & (chain.width - 1)) && 0 === (chain.height & (chain.height - 1));
+    this._onMutateActiveUnit?.();
     this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
     const levels = isPOT && quality?.mipmapping !== false ? chain.mipData.length : 1;
     for (let level = 0; level < levels; level++) {
@@ -469,6 +478,7 @@ export class WebGLTextureManager {
         // Guaranteed defined here: `_fastPath100()` already returned early for a
         // texture with no `.image` (TS can't carry that narrowing across the method call).
         const img = tex.image!;
+        this._onMutateActiveUnit?.();
         this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
         this._gl.texImage2D(
           this._gl.TEXTURE_2D,
@@ -488,6 +498,7 @@ export class WebGLTextureManager {
         // Guaranteed defined here: `_fastPath100()` already returned early for a
         // texture with no `.image` (TS can't carry that narrowing across the method call).
         const img = tex.image!;
+        this._onMutateActiveUnit?.();
         this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
         this._gl.texImage2D(
           this._gl.TEXTURE_2D,
@@ -532,6 +543,7 @@ export class WebGLTextureManager {
       } else if (tex.rawMipChain) {
         this._uploadRawMipChain(tex, glTex, quality);
       } else {
+        this._onMutateActiveUnit?.();
         this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
         this._gl.texImage2D(
           this._gl.TEXTURE_2D,
@@ -557,6 +569,7 @@ export class WebGLTextureManager {
       } else if (tex.rawMipChain) {
         this._uploadRawMipChain(tex, glTex, quality);
       } else {
+        this._onMutateActiveUnit?.();
         this._gl.bindTexture(this._gl.TEXTURE_2D, glTex);
         this._gl.texImage2D(
           this._gl.TEXTURE_2D,
@@ -602,6 +615,7 @@ export class WebGLTextureManager {
     let glTex: WebGLTexture | undefined = this._texCubeCache.get(tex);
     if (!glTex) {
       glTex = gl.createTexture()!;
+      this._onMutateActiveUnit?.();
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, glTex);
       for (let i: number = 0; i < 6; i++) {
         gl.texImage2D(
@@ -637,6 +651,7 @@ export class WebGLTextureManager {
     let glTex: WebGLTexture | undefined = this._texCubeCache.get(tex);
     if (!glTex) {
       glTex = this._gl.createTexture()!;
+      this._onMutateActiveUnit?.();
       this._gl.bindTexture(this._gl.TEXTURE_CUBE_MAP, glTex);
 
       const baseImages = tex.mipmaps.length > 0 ? tex.mipmaps[0]! : tex.images;

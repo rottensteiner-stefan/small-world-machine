@@ -484,7 +484,7 @@ export class WebGL2ShadowManager {
         }
       }
     } else {
-      this._bindEvsmShadowUniforms(gl, cache, false, quality.shadowMode, maxUnits);
+      this._bindEvsmShadowUniforms(gl, cache, false, quality.shadowMode, maxUnits, binder);
       const mapLoc = cache.uniforms.get("u_dirShadowMap");
       if (mapLoc) gl.uniform1i(mapLoc, 12);
       const mapRawLoc = cache.uniforms.get("u_dirShadowMapRaw");

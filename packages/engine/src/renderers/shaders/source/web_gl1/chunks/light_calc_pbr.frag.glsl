@@ -193,6 +193,68 @@ for(int i = 0; i < 16; i++) {
     Lo += directLight;
 }
 
+// -- Spot Lights --
+for(int i = 0; i < 16; i++) {
+    if (i >= u_numSpotLights) break;
+    vec3 lightVec = u_spotLightPos[i] - v_worldPos;
+    float dist = length(lightVec);
+    vec3 L = lightVec / max(dist, 0.0001);
+
+    vec3 spotDir = safeNormalize(u_spotLightDir[i], vec3(0.0, -1.0, 0.0));
+    float cosOuter = u_spotLightParams[i].x;
+    float cosInner = u_spotLightParams[i].y;
+    float maxDist = u_spotLightParams[i].z;
+    float decay = u_spotLightParams[i].w;
+
+    float theta = dot(-L, spotDir);
+    float epsilon = max(cosInner - cosOuter, 0.0001);
+    float spotIntensity = clamp((theta - cosOuter) / epsilon, 0.0, 1.0);
+
+    if (spotIntensity > 0.0 && (maxDist <= 0.0 || dist < maxDist)) {
+        float dotNL = max(dot(N, L), 0.0);
+        if (dotNL > 0.0) {
+            vec3 H = safeNormalize(V + L, N);
+            float distanceAttenuation = (maxDist > 0.0)
+                ? ((decay > 0.0) ? pow(max(1.0 - dist / maxDist, 1e-6), decay) : 1.0)
+                : (1.0 / max(dist * dist, 0.01));
+            vec3 radiance = u_spotLightColor[i] * (distanceAttenuation * spotIntensity);
+
+            float dotNH = max(dot(N, H), 0.0);
+            float dotVH = max(dot(V, H), 0.0);
+
+            float D = D_GGX(dotNH, roughness);
+            float G = G_SchlickGGX(dotNL, dotNV, roughness);
+            vec3 F = F_Schlick90(dotVH, F0, F90);
+
+            vec3 kS = F;
+            vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+
+            vec3 specular = (D * G * F) / (4.0 * dotNV * dotNL + 0.0001);
+#ifdef USE_ANISOTROPY
+            specular = F * specularAnisotropic(anisoT, anisoB, V, L, H, dotNL, dotNV, dotNH, anisoAlphaT, anisoAlpha);
+#endif
+            vec3 directLight = (kD * diffuseAlbedo / 3.14159265359 + specular) * radiance * dotNL;
+
+            if (sheenOn) {
+                float D_s = D_Charlie(dotNH, sheenRoughness);
+                float V_s = V_Neubelt(dotNL, dotNV);
+                vec3 sheenSpecular = sheenColor * (D_s * V_s);
+                directLight = directLight * sheenEnergyComp + sheenSpecular * radiance * dotNL;
+            }
+
+            if (clearcoat > 0.0) {
+                float D_cc = D_GGX(dotNH, clearcoatRoughness);
+                float G_cc = G_Kelemen(dotVH);
+                vec3 F_cc = F_Schlick(dotVH, vec3(0.04));
+                vec3 clearcoatSpecular = (D_cc * G_cc * F_cc) * clearcoat;
+                directLight = directLight * (1.0 - clearcoat * F_cc.r) + clearcoatSpecular * radiance * dotNL;
+            }
+
+            Lo += directLight;
+        }
+    }
+}
+
 // -- Area Lights --
 for(int i = 0; i < 4; i++) {
     if (i >= u_numAreaLights) break;

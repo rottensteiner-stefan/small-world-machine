@@ -241,6 +241,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
 
   public bindMainRenderTarget(): boolean {
     let isOffscreen = false;
+    this.setActiveTexture(0);
 
     // Reconcile the HDR post pipeline on every frame: showcases enable post-processing in
     // `setupScene()`, i.e. after the renderer's initial `setSize()`, so without this the FBO +
@@ -410,6 +411,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
       this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height);
     }
 
+    this.invalidateActiveTextureUnit();
     return isOffscreen;
   }
 
@@ -418,6 +420,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
   }
 
   public copyToOpaqueTexture(): void {
+    this.setActiveTexture(0);
     if (!this._opaqueTexture) {
       const tex = this.gl.createTexture();
       this.gl.bindTexture(this.gl.TEXTURE_2D, tex);
@@ -443,6 +446,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
       this.gl.canvas.height,
       0,
     );
+    this.invalidateActiveTextureUnit();
   }
 
   /**
@@ -668,6 +672,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
     // --- 3. Bind Textures ---
     if (shaderId === MaterialType.SKYBOX) {
       const skyTex = texs["u_skybox"] as CubeTexture;
+      this.setActiveTexture(0);
       const tex = skyTex
         ? this._textures.getWebGLCubeTexture(skyTex, this._quality)
         : this.defaultCubeTexture;
@@ -677,6 +682,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
         const loc = u.get(uniformName);
         if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
 
+        this.setActiveTexture(unit);
         if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
           const ct = texs[uniformName] as CubeTexture;
           const tex = ct
@@ -983,7 +989,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
       this._texCache,
       this.defaultTexture,
       this.defaultCubeTexture,
-      { dialect: "glsl100" },
+      { dialect: "glsl100", onMutateActiveUnit: (): void => this.invalidateActiveTextureUnit() },
     );
     this._programCache = new WebGLProgramCache(this.gl, this.context.shaderRegistry, {
       dialect: "glsl100",
@@ -1272,6 +1278,7 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
     for (const [uniformName, unit] of cache.samplerUnits) {
       const loc = u.get(uniformName);
       if (!loc || !this._isTextureUnitAvailable(unit, uniformName)) continue;
+      this.setActiveTexture(unit);
       if (this.gl.SAMPLER_CUBE === cache.samplerTypes.get(uniformName)) {
         const ct = texs[uniformName] as CubeTexture;
         const tex = ct

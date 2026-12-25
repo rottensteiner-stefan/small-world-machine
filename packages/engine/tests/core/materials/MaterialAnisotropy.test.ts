@@ -105,7 +105,7 @@ describe("KHR_materials_anisotropy: shader parity across the three tiers", () =>
   const chunks: ReadonlyArray<readonly [string, string, number]> = [
     ["WGSL", "renderers/shaders/source/web_gpu/chunks/lighting_pbr.wgsl", 4],
     ["WebGL2", "renderers/shaders/source/web_gl2/chunks/light_calc_pbr.frag.glsl", 4],
-    ["WebGL1", "renderers/shaders/source/web_gl1/chunks/light_calc_pbr.frag.glsl", 3],
+    ["WebGL1", "renderers/shaders/source/web_gl1/chunks/light_calc_pbr.frag.glsl", 4],
   ];
 
   for (const [tier, file, lightSites] of chunks) {
