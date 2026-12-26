@@ -8,6 +8,7 @@ in vec4 a_tangent; // (tx, ty, tz, w), w = ±1 bitangent handedness (MikkTSpace/
 in vec4 a_joints;
 in vec4 a_weights;
 uniform mat4 u_boneMatrices[64];
+uniform float u_skinningMode;
 #endif
 
 #ifdef USE_INSTANCING

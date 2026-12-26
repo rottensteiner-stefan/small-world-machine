@@ -2575,9 +2575,11 @@ export class WebGPURenderer
     if (isSkinnedMesh(o) && o.skeleton) {
       values["u_isSkinned"] = 1.0;
       values["u_boneOffset"] = this._getBoneMatrixOffset(o);
+      values["u_skinningMode"] = o.skeleton.skinningMode;
     } else {
       values["u_isSkinned"] = 0.0;
       values["u_boneOffset"] = 0.0;
+      values["u_skinningMode"] = 0.0;
     }
 
     UniformPacker.packInto(shaderDef.layout, values, this._scratchObjBufferData);

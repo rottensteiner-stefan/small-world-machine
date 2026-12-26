@@ -108,7 +108,7 @@ struct ObjectUniforms {
     isSkinned: f32,
     boneOffset: f32,
     texRotation: f32,     // UV rotation in radians (KHR_texture_transform); 0 = identity
-    pad2: f32,
+    skinningMode: f32,    // 0 = LBS (default), 1 = Dual Quaternion Skinning (DLB)
     pad3: f32,
     styleA: vec4f,
     styleB: vec4f,

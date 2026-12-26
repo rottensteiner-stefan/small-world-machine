@@ -1,4 +1,5 @@
 import type { Bone } from "./Bone.js";
+import { SkinningMode } from "../../enums/SkinningMode.js";
 import { Matrix4 } from "../../math/Matrix4.js";
 
 /**
@@ -24,6 +25,11 @@ export class Skeleton {
   public boneWorldMatrices: Float32Array;
   /** Inverse bind matrices for each bone. */
   public boneInverses: Matrix4[];
+  /**
+   * @domain Selects Linear Blend Skinning (default) or Dual Quaternion Skinning (DLB)
+   * for meshes bound to this skeleton.
+   */
+  public skinningMode: SkinningMode = SkinningMode.LINEAR_BLEND;
 
   private _identityMatrix: Matrix4 = new Matrix4();
   private _invMeshWorld: Matrix4 = new Matrix4();

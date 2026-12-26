@@ -851,6 +851,14 @@ export class WebGL1Renderer extends AbstractWebGLRenderer {
               boneMatrices.length > maxFloats ? boneMatrices.subarray(0, maxFloats) : boneMatrices;
             this.gl.uniformMatrix4fv(boneLoc, false, boneData);
           }
+          let modeLoc = u.get("u_skinningMode");
+          if (modeLoc === undefined && !u.has("u_skinningMode")) {
+            modeLoc = this.gl.getUniformLocation(cache.prog, "u_skinningMode") ?? undefined;
+            u.set("u_skinningMode", modeLoc);
+          }
+          if (modeLoc) {
+            this.gl.uniform1f(modeLoc, o.skeleton.skinningMode);
+          }
         }
 
         const morphEntry = this._morphEntries.get(o);

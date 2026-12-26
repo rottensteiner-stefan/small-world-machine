@@ -1543,6 +1543,14 @@ export class WebGL2Renderer extends AbstractWebGLRenderer {
           boneMatrices.length > maxFloats ? boneMatrices.subarray(0, maxFloats) : boneMatrices;
         this.gl.uniformMatrix4fv(boneLoc, false, boneData);
       }
+      let modeLoc = cache.uniforms.get("u_skinningMode");
+      if (modeLoc === undefined && !cache.uniforms.has("u_skinningMode")) {
+        modeLoc = this.gl.getUniformLocation(cache.prog, "u_skinningMode") ?? undefined;
+        cache.uniforms.set("u_skinningMode", modeLoc);
+      }
+      if (modeLoc) {
+        this.gl.uniform1f(modeLoc, o.skeleton.skinningMode);
+      }
     }
 
     // Bind and Draw Geometry
