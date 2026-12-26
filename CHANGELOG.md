@@ -2,6 +2,15 @@
 
 > Active releases (`0.100.0+`). For earlier releases (`0.8.46 – 0.99.0`), see [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## [0.134.0] - 2026-12-26
+
+### "Strength does not come from rigidity, but from keeping form under pressure." - Lao Tzu
+
+- **Features:**
+  - _Dual Quaternion Skinning (DQS / DLB, Kavan et al. 2008):_ added `SkinningMode` (`LINEAR_BLEND = 0` default, `DUAL_QUATERNION = 1`) on `Skeleton.skinningMode` plus zero-allocation shader-parity helpers (`DualQuaternion.ts`) across `WEB_GPU`, `WEB_GL2`, and `WEB_GL1` vertex shaders, reusing `ObjectUniforms.pad2` as `skinningMode` / `u_skinningMode` with zero extra GPU buffers and automatic per-vertex LBS fallback on mirrored or non-uniformly scaled matrices.
+- **Housekeeping & Docs:**
+  - _Test coverage (`DualQuaternion.test.ts`):_ added unit tests covering default skinning mode, identity conversion, all four Shepperd quaternion branches, 180-degree twist radius preservation, antipodality invariance, zero-weight dominant pivot selection, uniform scale, and LBS fallback rejection.
+
 ## [0.133.0] - 2026-12-25
 
 ### "The breaking of a wave cannot explain the whole sea." - Vladimir Nabokov
